@@ -2,11 +2,19 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { DOTA_SEQUENCE_WINDOW_MS } from '../core/game-events.js';
 
 const SEGMENT_SECONDS = 2;
 const MAX_PENDING = 12;
-const MAX_EXPORTS = 2;
+const MAX_EXPORTS = 1;
 const SEGMENT_NAME = /^segment-\d{9}\.mp4$/;
+const MULTIKILL_TIERS = new Map([
+  ['double-kill', 2],
+  ['triple-kill', 3],
+  ['ultra-kill', 4],
+  ['rampage', 5],
+  ['ace', 5],
+]);
 
 function boundedNumber(value, fallback, minimum, maximum) {
   const number = Number(value ?? fallback);
@@ -160,6 +168,7 @@ export class CaptureEngine {
         stopping: false,
         segments: new Map(),
         pending: new Map(),
+        groups: new Map(),
         exports: new Set(),
         writeTail: Promise.resolve(),
         pollPromise: null,
@@ -291,28 +300,90 @@ export class CaptureEngine {
     return operation;
   }
 
-  trigger({ id = randomUUID(), label = 'Highlight', timestamp = this.now(), game } = {}) {
+  trigger({
+    id = randomUUID(),
+    label = 'Highlight',
+    timestamp = this.now(),
+    game,
+    type,
+    sequenceId,
+    sequenceKind,
+    sequenceExpiresAt,
+    settleAt,
+    sequenceClosed = false,
+  } = {}) {
     const session = this.session;
     if (!session?.accepting) throw new Error('Start recording before saving a highlight.');
-    if (session.pending.size >= MAX_PENDING)
-      throw new Error('Twelve highlights are already being processed.');
+    const eventGame = String(game || session.game);
+    if (eventGame !== session.game) throw new Error('The highlight belongs to another game.');
     const eventTime = Number(timestamp);
     if (!Number.isFinite(eventTime)) throw new TypeError('Highlight timestamps must be finite.');
-    const eventSeconds = Math.max(0, (Math.min(eventTime, this.now()) - session.startedAt) / 1000);
+    const actualTime = Math.min(eventTime, this.now());
+    const eventSeconds = Math.max(0, (actualTime - session.startedAt) / 1000);
+    const tier = MULTIKILL_TIERS.get(type) || 0;
+    // Manual marks never join a group, even when supplied with a sequence ID.
+    const groupKey =
+      tier && typeof sequenceId === 'string' && sequenceId.length > 0
+        ? `${eventGame}:${sequenceId.slice(0, 200)}`
+        : null;
+    const group = groupKey ? session.groups.get(groupKey) : null;
+    if (group?.completed) return { id: group.id, status: 'saved' };
+    const existing = group ? session.pending.get(group.token) : null;
+    if (existing?.exporting || (existing && tier <= existing.tier)) {
+      return this.pendingResult(existing);
+    }
+    if (!existing && session.pending.size >= MAX_PENDING)
+      throw new Error('Twelve highlights are already being processed.');
+    const waitForClose = Boolean(groupKey && eventGame === 'cs2');
+    const requestedExpiry = sequenceExpiresAt ?? settleAt;
+    // null means that CS2 waits for a round/context/connection closure. Never
+    // coerce it with Number(null), which would turn it into an expired deadline.
+    const expiry = waitForClose
+      ? Infinity
+      : Number.isFinite(requestedExpiry)
+        ? Math.max(actualTime, requestedExpiry)
+        : actualTime + DOTA_SEQUENCE_WINDOW_MS;
+    const values = {
+      id: String(id).slice(0, 200),
+      label: String(label).slice(0, 200),
+      game: eventGame.slice(0, 80),
+      timestamp: actualTime,
+      start: Math.max(0, eventSeconds - session.preSeconds),
+      end: eventSeconds + session.postSeconds,
+      tier,
+      groupKey,
+      sequenceId: groupKey ? sequenceId.slice(0, 200) : null,
+      sequenceKind: groupKey
+        ? String(sequenceKind || (eventGame === 'cs2' ? 'cs2-round' : 'dota-multikill'))
+        : null,
+      settleAt: expiry,
+      waitForClose,
+      closed: Boolean(existing?.closed || sequenceClosed || tier === 5),
+      closureReason:
+        tier === 5
+          ? 'max-tier'
+          : existing?.closureReason || (sequenceClosed ? 'sequence-ended' : null),
+    };
+    if (existing) {
+      Object.assign(existing, values);
+      this.processPending(session);
+      this.emitStatus();
+      return this.pendingResult(existing);
+    }
     const token = randomUUID();
     const pending = {
       token,
-      id: String(id).slice(0, 200),
-      label: String(label).slice(0, 200),
-      game: String(game || session.game).slice(0, 80),
-      timestamp: Math.min(eventTime, this.now()),
-      start: Math.max(0, eventSeconds - session.preSeconds),
-      end: eventSeconds + session.postSeconds,
+      ...values,
       exporting: false,
     };
     session.pending.set(token, pending);
+    if (groupKey) session.groups.set(groupKey, { token, completed: false });
     this.processPending(session);
     this.emitStatus();
+    return this.pendingResult(pending);
+  }
+
+  pendingResult(pending) {
     return {
       id: pending.id,
       label: pending.label,
@@ -320,6 +391,40 @@ export class CaptureEngine {
       timestamp: pending.timestamp,
       status: 'pending',
     };
+  }
+
+  extendSequence({ sequenceId, game, sequenceExpiresAt } = {}) {
+    const session = this.session;
+    if (!session || session.game !== game) return false;
+    const group = session.groups.get(`${game}:${sequenceId}`);
+    const pending = group && session.pending.get(group.token);
+    const expiresAt = Number(sequenceExpiresAt);
+    if (
+      !pending ||
+      pending.waitForClose ||
+      pending.closed ||
+      pending.exporting ||
+      !Number.isFinite(expiresAt)
+    )
+      return false;
+    pending.settleAt = Math.max(pending.settleAt, expiresAt);
+    return true;
+  }
+
+  closeSequence({ sequenceId, game, reason = 'sequence-ended' } = {}) {
+    const session = this.session;
+    if (!session || session.game !== game) return false;
+    const group = session.groups.get(`${game}:${sequenceId}`);
+    const pending = group && session.pending.get(group.token);
+    if (!pending || pending.exporting) return false;
+    pending.closed = true;
+    pending.closureReason = String(reason).slice(0, 80);
+    // A round-over snapshot may also contain its final kill. Its new tier is
+    // returned by detector.ingest() and applied before this microtask runs.
+    queueMicrotask(() => {
+      if (this.session === session) this.processPending(session);
+    });
+    return true;
   }
 
   async stop() {
@@ -397,6 +502,12 @@ export class CaptureEngine {
     const availableEnd = segments.at(-1)?.end || 0;
     for (const pending of session.pending.values()) {
       if (pending.exporting) continue;
+      if (pending.groupKey && !pending.closed) {
+        if (!session.finalizing && (pending.waitForClose || this.now() < pending.settleAt))
+          continue;
+        pending.closed = true;
+        pending.closureReason = session.finalizing ? 'recording-stopped' : 'window-expired';
+      }
       if (!session.finalizing && availableEnd + 0.001 < pending.end) continue;
       const start = Math.max(pending.start, segments[0]?.start || 0);
       const end = Math.min(pending.end, availableEnd);
@@ -414,6 +525,21 @@ export class CaptureEngine {
         .finally(() => {
           for (const segment of selected) segment.users -= 1;
           session.pending.delete(pending.token);
+          if (pending.groupKey) {
+            session.groups.set(pending.groupKey, {
+              token: pending.token,
+              id: pending.id,
+              completed: true,
+            });
+            // Keep recent tombstones to reject late duplicate snapshots without
+            // retaining an unbounded map over many hours of play.
+            if (session.groups.size > 512) {
+              for (const [key, group] of session.groups) {
+                if (group.completed && key !== pending.groupKey) session.groups.delete(key);
+                if (session.groups.size <= 512) break;
+              }
+            }
+          }
           session.exports.delete(job);
           this.processPending(session);
           this.emitStatus();
@@ -489,6 +615,14 @@ export class CaptureEngine {
         createdAt: new Date(pending.timestamp).toISOString(),
         durationSeconds: Math.round(duration * 1000) / 1000,
         path: clipPath,
+        ...(pending.groupKey
+          ? {
+              sequenceId: pending.sequenceId,
+              sequenceKind: pending.sequenceKind,
+              kills: pending.tier,
+              closureReason: pending.closureReason,
+            }
+          : {}),
       };
       await writeFile(`${metadataPath}.tmp`, JSON.stringify(clip, null, 2));
       await rename(`${metadataPath}.tmp`, metadataPath);

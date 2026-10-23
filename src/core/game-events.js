@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 const GAMES = new Set(['dota2', 'cs2']);
 const APP_IDS = { dota2: 570, cs2: 730 };
 const CONNECTION_TIMEOUT_MS = 30_000;
+export const DOTA_SEQUENCE_WINDOW_MS = 18_000;
 const LABELS = {
   'double-kill': 'Double kill',
   'triple-kill': 'Triple kill',
@@ -34,7 +35,14 @@ function eventType(game, kills) {
 
 /** Detect local-player multi-kills from complete GSI snapshots, without memory access. */
 export class GameEventDetector {
-  constructor({ game, now = Date.now, windowMs = 18_000, steamId: localSteamId = '' }) {
+  constructor({
+    game,
+    now = Date.now,
+    windowMs = DOTA_SEQUENCE_WINDOW_MS,
+    steamId: localSteamId = '',
+    onSequenceClosed,
+    onSequenceActivity,
+  }) {
     if (!GAMES.has(game)) throw new TypeError('Unsupported game.');
     if (typeof now !== 'function') throw new TypeError('now must be a function.');
     if (!Number.isFinite(windowMs) || windowMs <= 0) throw new TypeError('Invalid kill window.');
@@ -43,6 +51,8 @@ export class GameEventDetector {
     this.now = now;
     this.windowMs = windowMs;
     this.localSteamId = localSteamId;
+    this.onSequenceClosed = onSequenceClosed;
+    this.onSequenceActivity = onSequenceActivity;
     this.reset();
   }
 
@@ -54,11 +64,39 @@ export class GameEventDetector {
     this.clearSequence();
   }
 
-  clearSequence() {
+  clearSequence(reason = 'reset', timestamp = this.now()) {
+    this.closeSequence(reason, timestamp);
     this.previousKills = null;
     this.previousProviderTime = null;
     this.killTimes = [];
     this.highestTier = 0;
+    this.sequence = null;
+  }
+
+  closeSequence(reason, timestamp = this.now()) {
+    const sequence = this.sequence;
+    if (!sequence || sequence.closed) return;
+    sequence.closed = true;
+    if (sequence.hadEvent) {
+      this.onSequenceClosed?.({
+        sequenceId: sequence.id,
+        game: this.game,
+        timestamp,
+        reason,
+      });
+    }
+  }
+
+  beginSequence(timestamp) {
+    this.sequence = {
+      // The public grouping key contains no SteamID, match ID or player name.
+      id: randomUUID(),
+      kind: this.game === 'dota2' ? 'dota-multikill' : 'cs2-round',
+      expiresAt: this.game === 'dota2' ? timestamp + this.windowMs : null,
+      closed: false,
+      hadEvent: false,
+    };
+    return this.sequence;
   }
 
   getStatus() {
@@ -69,6 +107,24 @@ export class GameEventDetector {
       steamId: this.playerSteamId || this.localSteamId,
       game: this.game,
     };
+  }
+
+  /** Call once a second so a silent GSI connection also closes pending groups. */
+  tick(timestamp = this.now()) {
+    if (this.lastSeen !== null && timestamp - this.lastSeen > CONNECTION_TIMEOUT_MS) {
+      this.context = null;
+      this.clearSequence('connection-lost', timestamp);
+    } else if (
+      this.game === 'dota2' &&
+      this.sequence?.expiresAt !== null &&
+      this.sequence?.expiresAt <= timestamp
+    ) {
+      this.closeSequence('window-expired', timestamp);
+      this.sequence = null;
+      this.killTimes = [];
+      this.highestTier = 0;
+    }
+    return this.getStatus();
   }
 
   localPlayer(payload) {
@@ -114,15 +170,12 @@ export class GameEventDetector {
     )
       return [];
     const timestamp = this.now();
-    if (this.lastSeen !== null && timestamp - this.lastSeen > CONNECTION_TIMEOUT_MS) {
-      this.context = null;
-      this.clearSequence();
-    }
+    this.tick(timestamp);
     this.lastSeen = timestamp;
     const player = this.localPlayer(payload);
     if (!player || (player.activity !== undefined && player.activity !== 'playing')) {
       this.context = null;
-      this.clearSequence();
+      this.clearSequence('player-unavailable', timestamp);
       return [];
     }
 
@@ -139,7 +192,7 @@ export class GameEventDetector {
           );
     if (unavailable) {
       this.context = null;
-      this.clearSequence();
+      this.clearSequence(this.game === 'cs2' ? 'round-ended' : 'game-unavailable', timestamp);
       return [];
     }
 
@@ -148,7 +201,7 @@ export class GameEventDetector {
     const roundId = this.game === 'cs2' ? String(map.round ?? '') : '';
     const context = `${id}:${match}:${roundId}`;
     if (context !== this.context) {
-      this.clearSequence();
+      this.clearSequence('context-changed', timestamp);
       this.context = context;
     }
     this.playerSteamId = id;
@@ -166,37 +219,61 @@ export class GameEventDetector {
       return [];
     const kills = counter(this.game === 'cs2' ? player.state?.round_kills : player.kills);
     if (kills === null) {
-      this.clearSequence();
+      this.clearSequence('invalid-state', timestamp);
       return [];
     }
     this.previousProviderTime = providerTime;
+    const finish = (detected) => {
+      if (this.game === 'cs2' && round.phase === 'over') {
+        this.closeSequence('round-ended', timestamp);
+      }
+      return detected;
+    };
     if (this.previousKills === null || kills < this.previousKills) {
+      this.closeSequence('counter-reset', timestamp);
+      this.sequence = null;
       this.previousKills = kills;
       this.killTimes = [];
       this.highestTier = 0;
-      return [];
+      return finish([]);
     }
 
     const added = kills - this.previousKills;
     this.previousKills = kills;
-    if (!added) return [];
+    if (!added) return finish([]);
     let highlightKills;
     if (this.game === 'cs2') {
       // Round kills are more reliable than a time window for Counter-Strike.
       highlightKills = kills;
     } else {
       this.killTimes = this.killTimes.filter((time) => timestamp - time <= this.windowMs);
-      if (!this.killTimes.length) this.highestTier = 0;
+      if (!this.killTimes.length) {
+        this.closeSequence('window-expired', timestamp);
+        this.sequence = null;
+        this.highestTier = 0;
+      }
       // Only five kills are needed for the highest tier; keep memory bounded.
       const recent = Array(Math.min(added, 5)).fill(timestamp);
       this.killTimes = [...this.killTimes, ...recent].slice(-5);
       highlightKills = this.killTimes.length;
     }
+    const sequence = this.sequence || this.beginSequence(timestamp);
+    if (this.game === 'dota2' && !sequence.closed) {
+      sequence.expiresAt = timestamp + this.windowMs;
+      if (sequence.hadEvent) {
+        this.onSequenceActivity?.({
+          sequenceId: sequence.id,
+          game: this.game,
+          sequenceExpiresAt: sequence.expiresAt,
+        });
+      }
+    }
     const tier = Math.min(highlightKills, 5);
     const type = eventType(this.game, tier);
-    if (!type || tier <= this.highestTier) return [];
+    if (!type || tier <= this.highestTier || sequence.closed) return finish([]);
     this.highestTier = tier;
-    return [
+    sequence.hadEvent = true;
+    const detected = [
       {
         id: randomUUID(),
         game: this.game,
@@ -204,7 +281,15 @@ export class GameEventDetector {
         label: LABELS[type],
         kills: highlightKills,
         timestamp,
+        sequenceId: sequence.id,
+        sequenceKind: sequence.kind,
+        sequenceExpiresAt: sequence.expiresAt,
+        settleAt: sequence.expiresAt,
+        waitForClose: this.game === 'cs2',
+        sequenceClosed: tier === 5 || (this.game === 'cs2' && round.phase === 'over'),
       },
     ];
+    if (tier === 5) this.closeSequence('max-tier', timestamp);
+    return finish(detected);
   }
 }

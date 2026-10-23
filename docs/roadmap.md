@@ -3,7 +3,8 @@
 ## Validação com Guilherme
 
 - [x] Instalar a configuração GSI na instalação real de cada jogo.
-- [ ] Validar a webcam física junto do jogo, microfone e áudio do PC.
+- [x] Inspecionar clipes reais de demonstração do Dota com webcam e áudio; usuário identificou eco e câmera lenta.
+- [ ] Revalidar áudio e fluidez da câmera física com os ajustes da versão 0.3.
 - [ ] Capturar uma partida Dota 2 e uma sessão CS2 em tela cheia exclusiva.
 - [ ] Confirmar áudio do PC, Discord e microfone no arquivo final.
 - [ ] Conferir cortes 20s antes/10s depois, sincronização e primeiros segundos de buffer.
@@ -13,8 +14,10 @@
 ## Depois da primeira partida
 
 - [ ] Codificador por hardware (NVENC/AMF/Quick Sync) com detecção e fallback.
-- [ ] Mesclar double → triple → rampage em um highlight, com duração máxima definida.
-- [ ] Escolher microfone e volumes separados, com medidores e teste de áudio.
+- [x] Consolidar double → triple → rampage em um único highlight do maior tier.
+- [x] Escolher microfone e volumes separados, com medidores e regressão de mistura sintética.
+- [x] Excluir highlights pelo app com confirmação e Lixeira do Windows.
+- [ ] Teste de áudio guiado para isolar eco entre loopback, microfone e rotas de outros aplicativos.
 - [ ] Usar monitor do jogo e posição ajustável no overlay.
 - [ ] Miniaturas reais, player integrado e organização de clipes.
 - [ ] Validação de disco livre e recuperação de temporários após crash.

@@ -4,10 +4,16 @@ export const DEFAULT_SETTINGS = Object.freeze({
   postSeconds: 10,
   fps: 60,
   micEnabled: true,
+  micDeviceId: '',
+  micEchoCancellation: true,
+  micNoiseSuppression: true,
+  micVolume: 80,
   systemAudioEnabled: true,
+  systemAudioVolume: 80,
   overlayEnabled: true,
   webcamEnabled: false,
   webcamDeviceId: '',
+  webcamQuality: 'smooth',
   webcamPosition: 'bottom-right',
   webcamSize: 22,
   webcamMirror: true,
@@ -32,14 +38,23 @@ export function normalizeSettings(value = {}) {
     preSeconds: integer('preSeconds', 5, 60),
     postSeconds: integer('postSeconds', 5, 30),
     micEnabled: typeof value.micEnabled === 'boolean' ? value.micEnabled : true,
+    micDeviceId:
+      typeof value.micDeviceId === 'string' && value.micDeviceId.length <= 256
+        ? value.micDeviceId
+        : '',
+    micEchoCancellation: value.micEchoCancellation !== false,
+    micNoiseSuppression: value.micNoiseSuppression !== false,
+    micVolume: integer('micVolume', 0, 100),
     systemAudioEnabled:
       typeof value.systemAudioEnabled === 'boolean' ? value.systemAudioEnabled : true,
+    systemAudioVolume: integer('systemAudioVolume', 0, 100),
     overlayEnabled: typeof value.overlayEnabled === 'boolean' ? value.overlayEnabled : true,
     webcamEnabled: typeof value.webcamEnabled === 'boolean' ? value.webcamEnabled : false,
     webcamDeviceId:
       typeof value.webcamDeviceId === 'string' && value.webcamDeviceId.length <= 256
         ? value.webcamDeviceId
         : '',
+    webcamQuality: value.webcamQuality === 'hd' ? 'hd' : 'smooth',
     webcamPosition: ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(
       value.webcamPosition,
     )

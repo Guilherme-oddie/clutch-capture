@@ -16,14 +16,38 @@ test('bounds buffer durations and ignores arbitrary settings', () => {
     preSeconds: 60,
     postSeconds: 5,
     micEnabled: false,
+    micDeviceId: '',
+    micEchoCancellation: true,
+    micNoiseSuppression: true,
+    micVolume: 80,
     systemAudioEnabled: true,
+    systemAudioVolume: 80,
     overlayEnabled: true,
     webcamEnabled: false,
     webcamDeviceId: '',
+    webcamQuality: 'smooth',
     webcamPosition: 'bottom-right',
     webcamSize: 22,
     webcamMirror: true,
   });
+});
+test('audio devices and processing are explicit and mixer volumes stay bounded', () => {
+  const settings = normalizeSettings({
+    micDeviceId: 'hyperx-input',
+    micEchoCancellation: false,
+    micNoiseSuppression: false,
+    micVolume: 200,
+    systemAudioVolume: -20,
+    webcamQuality: 'hd',
+  });
+  assert.equal(settings.micDeviceId, 'hyperx-input');
+  assert.equal(settings.micEchoCancellation, false);
+  assert.equal(settings.micNoiseSuppression, false);
+  assert.equal(settings.micVolume, 100);
+  assert.equal(settings.systemAudioVolume, 0);
+  assert.equal(settings.webcamQuality, 'hd');
+  assert.equal(normalizeSettings({ micDeviceId: 'x'.repeat(257) }).micDeviceId, '');
+  assert.equal(normalizeSettings({ webcamQuality: 'unknown' }).webcamQuality, 'smooth');
 });
 test('webcam defaults stay off and invalid persisted layouts are normalized', () => {
   const settings = normalizeSettings({

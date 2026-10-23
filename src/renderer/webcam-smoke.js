@@ -3,6 +3,184 @@ import { getWebcamLayout } from '../core/webcam-layout.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function toneAmplitude(samples, sampleRate, frequency) {
+  let real = 0;
+  let imaginary = 0;
+  const step = (2 * Math.PI * frequency) / sampleRate;
+  for (let index = 0; index < samples.length; index++) {
+    real += samples[index] * Math.cos(step * index);
+    imaginary -= samples[index] * Math.sin(step * index);
+  }
+  return (2 * Math.hypot(real, imaginary)) / samples.length;
+}
+
+async function inspectAudioOutput(pipeline) {
+  const context = new AudioContext({ sampleRate: 48000 });
+  const audioStream = new MediaStream(pipeline.stream.getAudioTracks());
+  const source = context.createMediaStreamSource(audioStream);
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 8192;
+  const silentDestination = context.createMediaStreamDestination();
+  // Render the analysis graph into a stream; never play test tones through the speakers.
+  source.connect(analyser).connect(silentDestination);
+  // Keep a real recording consumer attached as well; discard every encoded blob.
+  const consumer = new MediaRecorder(audioStream, { mimeType: 'audio/webm;codecs=opus' });
+  let consumerError;
+  consumer.ondataavailable = () => {};
+  consumer.onerror = (event) => {
+    consumerError = event.error || new Error('The synthetic audio consumer failed.');
+  };
+  try {
+    consumer.start(100);
+    await context.resume();
+    // MediaStream destinations cross audio rendering graphs; let their startup buffers settle.
+    await wait(700);
+    const samples = new Float32Array(analyser.fftSize);
+    let pc440 = 0;
+    let mic880 = 0;
+    const meters = { system: 0, microphone: 0 };
+    for (let index = 0; index < 8; index++) {
+      analyser.getFloatTimeDomainData(samples);
+      pc440 += toneAmplitude(samples, context.sampleRate, 440) / 8;
+      mic880 += toneAmplitude(samples, context.sampleRate, 880) / 8;
+      const currentMeters = pipeline.getStats().audio;
+      meters.system = Math.max(meters.system, currentMeters.system || 0);
+      meters.microphone = Math.max(meters.microphone, currentMeters.microphone || 0);
+      if (index < 7) await wait(40);
+    }
+    if (consumerError) throw consumerError;
+    const track = audioStream.getAudioTracks()[0];
+    return {
+      pc440,
+      mic880,
+      meters,
+      contextState: context.state,
+      sampleRate: context.sampleRate,
+      outputChannels: track.getSettings().channelCount,
+      outputTrackState: track.readyState,
+    };
+  } finally {
+    if (consumer.state !== 'inactive')
+      await new Promise((resolve) => {
+        consumer.onstop = resolve;
+        consumer.stop();
+      });
+    source.disconnect();
+    analyser.disconnect();
+    silentDestination.stream.getTracks().forEach((track) => track.stop());
+    await context.close();
+  }
+}
+
+async function verifyAudioMix(display, settings, checks) {
+  const context = new AudioContext({ sampleRate: 48000 });
+  const pcDestination = context.createMediaStreamDestination();
+  const micDestination = context.createMediaStreamDestination();
+  const oscillators = [];
+  const gains = [];
+  const pcStream = new MediaStream([
+    ...display.getVideoTracks(),
+    ...pcDestination.stream.getAudioTracks(),
+  ]);
+  const microphoneStream = micDestination.stream;
+  let pipeline;
+  const observations = {};
+  try {
+    await context.resume();
+    for (const [frequency, destination] of [
+      [440, pcDestination],
+      [880, micDestination],
+    ]) {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.frequency.value = frequency;
+      gain.gain.value = 0.08;
+      oscillator.connect(gain).connect(destination);
+      oscillator.start();
+      oscillators.push(oscillator);
+      gains.push(gain);
+    }
+    await wait(400);
+    for (const [name, systemAudioVolume, micVolume] of [
+      ['mixed', 25, 75],
+      ['pcMuted', 0, 75],
+      ['micMuted', 25, 0],
+    ]) {
+      pipeline = await createRecordingStream({
+        displayStream: pcStream,
+        microphoneStream,
+        settings: {
+          ...settings,
+          webcamEnabled: false,
+          systemAudioEnabled: true,
+          micEnabled: true,
+          systemAudioVolume,
+          micVolume,
+        },
+      });
+      observations[name] = await inspectAudioOutput(pipeline);
+      await pipeline.stop();
+      pipeline = null;
+      if (
+        [pcStream, microphoneStream].some((stream) =>
+          stream.getTracks().some((track) => track.readyState !== 'live'),
+        )
+      )
+        throw new Error('Audio pipeline cleanup stopped an input source.');
+    }
+    const { mixed, pcMuted, micMuted } = observations;
+    if (!(mixed.pc440 > 0.005 && mixed.mic880 > 0.005))
+      throw new Error(`The mixed output is missing a source tone: ${JSON.stringify(mixed)}.`);
+    if (!(mixed.meters.system > 0.005 && mixed.meters.microphone > 0.005))
+      throw new Error(
+        `The independent input meters did not detect both sources: ${JSON.stringify(mixed.meters)}.`,
+      );
+    const ratio = mixed.mic880 / mixed.pc440;
+    if (!(ratio > 2.5 && ratio < 3.5))
+      throw new Error(
+        `Independent 25%/75% audio gains produced an unexpected amplitude ratio: ${ratio}; ${JSON.stringify(observations)}.`,
+      );
+    if (!(
+      pcMuted.pc440 < mixed.pc440 * 0.05 &&
+      pcMuted.mic880 > mixed.mic880 * 0.85 &&
+      pcMuted.mic880 < mixed.mic880 * 1.15
+    ))
+      throw new Error(
+        `Muting PC audio changed the microphone or retained the PC tone: ${JSON.stringify(pcMuted)}.`,
+      );
+    if (!(pcMuted.meters.system < 0.00001 && pcMuted.meters.microphone > 0.005))
+      throw new Error('The PC input meter did not follow its independent mute.');
+    if (!(
+      micMuted.mic880 < mixed.mic880 * 0.05 &&
+      micMuted.pc440 > mixed.pc440 * 0.85 &&
+      micMuted.pc440 < mixed.pc440 * 1.15
+    ))
+      throw new Error(
+        `Muting the microphone changed PC audio or retained the microphone tone: ${JSON.stringify(micMuted)}.`,
+      );
+    if (!(micMuted.meters.microphone < 0.00001 && micMuted.meters.system > 0.005))
+      throw new Error('The microphone input meter did not follow its independent mute.');
+    checks.push(
+      'audio-two-source-tones',
+      'audio-independent-gains',
+      'audio-system-mute-only',
+      'audio-microphone-mute-only',
+      'audio-input-ownership',
+    );
+    return observations;
+  } finally {
+    await pipeline?.stop();
+    oscillators.forEach((oscillator) => {
+      oscillator.stop();
+      oscillator.disconnect();
+    });
+    gains.forEach((gain) => gain.disconnect());
+    pcDestination.stream.getTracks().forEach((track) => track.stop());
+    micDestination.stream.getTracks().forEach((track) => track.stop());
+    await context.close();
+  }
+}
+
 /** Synthetic only: do not add getUserMedia here. */
 export async function runWebcamSmoke(sourceId) {
   const api = window.clutch;
@@ -14,6 +192,7 @@ export async function runWebcamSmoke(sourceId) {
   let gameTimer;
   let queue = Promise.resolve();
   let failure;
+  let audioChecks;
   const checks = [];
   const started = performance.now();
   const paintCamera = () => {
@@ -108,6 +287,7 @@ export async function runWebcamSmoke(sourceId) {
     if (display.getVideoTracks()[0].readyState !== 'live')
       throw new Error('Pipeline cleanup stopped an input stream.');
     checks.push('webcam-off');
+    audioChecks = await verifyAudioMix(display, settings, checks);
     audioContext = new AudioContext({ sampleRate: 48000 });
     await audioContext.resume();
     const destination = audioContext.createMediaStreamDestination();
@@ -167,6 +347,7 @@ export async function runWebcamSmoke(sourceId) {
       recording: state.recording,
       webcam: true,
       checks,
+      audioChecks,
     };
   } finally {
     if (recorder && recorder.state !== 'inactive') {

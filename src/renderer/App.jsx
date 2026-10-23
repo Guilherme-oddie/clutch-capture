@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  Trash2,
   Video,
   Volume2,
   X,
@@ -87,24 +88,206 @@ function dateLabel(value) {
   });
 }
 
-function ClipCard({ clip, onOpen }) {
+function ClipCard({ clip, onOpen, onDelete, deleting = false }) {
   return (
-    <button className="clip-card" onClick={() => onOpen(clip.id)}>
-      <div className={`clip-cover ${clip.game}`}>
-        <GameMark game={clip.game} />
-        <span className="clip-play">
-          <Play size={18} fill="currentColor" />
-        </span>
-        <span className="clip-duration">{formatTime(clip.durationSeconds)}</span>
+    <article className="clip-card">
+      <button className="clip-open" onClick={() => onOpen(clip.id)}>
+        <div className={`clip-cover ${clip.game}`}>
+          <GameMark game={clip.game} />
+          <span className="clip-play">
+            <Play size={18} fill="currentColor" />
+          </span>
+          <span className="clip-duration">{formatTime(clip.durationSeconds)}</span>
+        </div>
+        <div className="clip-details">
+          <strong>{clip.label || 'Highlight'}</strong>
+          <ArrowUpRight size={16} />
+          <span>
+            {gameNames[clip.game] || 'Jogo'} · {dateLabel(clip.createdAt)}
+          </span>
+        </div>
+      </button>
+      <button
+        className="clip-delete"
+        disabled={deleting || !onDelete}
+        onClick={() => onDelete?.(clip.id)}
+        aria-label={`Excluir highlight ${clip.label || 'Highlight'}`}
+      >
+        {deleting ? <LoaderCircle size={13} className="spin" /> : <Trash2 size={13} />}
+        {deleting ? 'Excluindo…' : 'Excluir'}
+      </button>
+    </article>
+  );
+}
+
+function AudioSettings({ state, actions }) {
+  const {
+    recording,
+    busy,
+    settingsBusy,
+    micEnabled = true,
+    systemAudioEnabled = true,
+    micDeviceId = '',
+    microphones = [],
+    micEchoCancellation = true,
+    micNoiseSuppression = true,
+    micVolume = 80,
+    systemAudioVolume = 80,
+    captureDiagnostics,
+  } = state;
+  const locked = recording || busy || settingsBusy;
+  const volumeControl = (id, label, value, onChange, enabled, source) => (
+    <div className="camera-size-control audio-volume-control">
+      <div className="field-label-row">
+        <label className="field-label" htmlFor={id}>
+          {label}
+        </label>
+        <output htmlFor={id}>{value}%</output>
       </div>
-      <div className="clip-details">
-        <strong>{clip.label || 'Highlight'}</strong>
-        <ArrowUpRight size={16} />
-        <span>
-          {gameNames[clip.game] || 'Jogo'} · {dateLabel(clip.createdAt)}
+      <input
+        id={id}
+        type="range"
+        min="0"
+        max="100"
+        step="5"
+        value={value}
+        disabled={locked || !enabled}
+        onChange={(event) => onChange?.(Number(event.target.value))}
+        style={{ '--range-progress': `${value}%` }}
+      />
+      {recording && enabled && (
+        <meter
+          className="audio-source-meter"
+          min="0"
+          max="1"
+          high="0.9"
+          optimum="0.5"
+          value={captureDiagnostics?.audio?.[source] || 0}
+          aria-label={`Nível de ${label.toLowerCase()}`}
+        />
+      )}
+    </div>
+  );
+  return (
+    <div className="settings-group audio-group">
+      <label className="field-label">ÁUDIO DO CLIPE</label>
+      <div className="setting-row">
+        <span className="setting-row-icon">
+          <Volume2 size={17} />
         </span>
+        <div>
+          <strong>Áudio do computador</strong>
+          <span>Jogo, Discord e outros sons</span>
+        </div>
+        <Switch
+          checked={systemAudioEnabled}
+          onChange={actions.setSystemAudioEnabled}
+          label="Capturar todo o áudio do computador"
+          disabled={locked}
+        />
       </div>
-    </button>
+      {systemAudioEnabled &&
+        volumeControl(
+          'system-volume',
+          'VOLUME DO PC',
+          systemAudioVolume,
+          actions.setSystemAudioVolume,
+          systemAudioEnabled,
+          'system',
+        )}
+      <div className="setting-row audio-microphone-row">
+        <span className="setting-row-icon">
+          <Mic size={17} />
+        </span>
+        <div>
+          <strong>Seu microfone</strong>
+          <span>Sua reação também conta</span>
+        </div>
+        <Switch
+          checked={micEnabled}
+          onChange={actions.setMicEnabled}
+          label="Capturar microfone"
+          disabled={locked}
+        />
+      </div>
+      {micEnabled && (
+        <div className="microphone-controls">
+          <div className="field-label-row">
+            <label className="field-label" htmlFor="microphone-device">
+              MICROFONE
+            </label>
+            <button
+              className="text-button"
+              disabled={locked}
+              onClick={actions.refreshMicrophones}
+              aria-label="Atualizar microfones"
+            >
+              <RefreshCw size={13} />
+              Atualizar
+            </button>
+          </div>
+          <div className="select-wrap">
+            <Mic size={16} />
+            <select
+              id="microphone-device"
+              value={micDeviceId}
+              disabled={locked}
+              onChange={(event) => actions.setMicDeviceId?.(event.target.value)}
+            >
+              <option value="">Microfone padrão do Windows</option>
+              {micDeviceId && !microphones.some((mic) => mic.deviceId === micDeviceId) && (
+                <option value={micDeviceId}>Microfone escolhido indisponível</option>
+              )}
+              {microphones.map((mic) => (
+                <option key={mic.deviceId} value={mic.deviceId}>
+                  {mic.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} />
+          </div>
+          {captureDiagnostics?.microphoneName && (
+            <p className="field-help">Em uso: {captureDiagnostics.microphoneName}</p>
+          )}
+          {volumeControl(
+            'microphone-volume',
+            'VOLUME DO MICROFONE',
+            micVolume,
+            actions.setMicVolume,
+            micEnabled,
+            'microphone',
+          )}
+          <div className="setting-row">
+            <div>
+              <strong>Reduzir eco</strong>
+              <span>Processa apenas o microfone</span>
+            </div>
+            <Switch
+              checked={micEchoCancellation}
+              onChange={actions.setMicEchoCancellation}
+              label="Reduzir eco do microfone"
+              disabled={locked}
+            />
+          </div>
+          <div className="setting-row">
+            <div>
+              <strong>Reduzir ruído</strong>
+              <span>Teclado e sons do ambiente</span>
+            </div>
+            <Switch
+              checked={micNoiseSuppression}
+              onChange={actions.setMicNoiseSuppression}
+              label="Reduzir ruído do microfone"
+              disabled={locked}
+            />
+          </div>
+          <p className="field-help">
+            Use fones e escolha o microfone do headset. Se o jogo tiver eco, teste um clipe com o
+            microfone desligado para isolar a origem.
+          </p>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -114,6 +297,9 @@ function CameraSettings({ state, actions }) {
     busy = false,
     webcamEnabled = false,
     webcamDeviceId = '',
+    webcamQuality = 'smooth',
+    cameraInfo = null,
+    captureDiagnostics = null,
     webcamPosition = 'bottom-right',
     webcamSize = 22,
     webcamMirror = true,
@@ -201,6 +387,39 @@ function CameraSettings({ state, actions }) {
               ))}
             </select>
             <ChevronDown size={14} />
+          </div>
+          <div className="camera-size-control">
+            <label className="field-label" htmlFor="camera-quality">
+              MODO DA CÂMERA
+            </label>
+            <div className="select-wrap">
+              <Camera size={16} />
+              <select
+                id="camera-quality"
+                value={webcamQuality}
+                disabled={locked}
+                onChange={(event) => actions.setWebcamQuality?.(event.target.value)}
+              >
+                <option value="smooth">Fluidez · até 640 × 480 / 30 FPS</option>
+                <option value="hd">HD · até 1280 × 720 / 30 FPS</option>
+              </select>
+              <ChevronDown size={14} />
+            </div>
+            <p className="field-help">
+              Fluidez reduz o trabalho da câmera e mantém o enquadramento no vídeo.
+            </p>
+            {cameraInfo && (
+              <p className="field-help">
+                Câmera: {cameraInfo.width} × {cameraInfo.height} ·{' '}
+                {Math.round(cameraInfo.frameRate || 0)} FPS informados
+              </p>
+            )}
+            {captureDiagnostics?.video && (
+              <p className="field-help">
+                Recebidos: câmera {Math.round(captureDiagnostics.video.cameraFPS || 0)} FPS · jogo{' '}
+                {Math.round(captureDiagnostics.video.gameFPS || 0)} FPS
+              </p>
+            )}
           </div>
           <button
             className={`button camera-preview-button ${previewOpen ? 'preview-open' : ''}`}
@@ -342,9 +561,15 @@ export default function App({ controller }) {
   const bufferPercent = Math.min(100, (bufferSeconds / Math.max(1, preSeconds)) * 100);
 
   useEffect(() => {
-    if (!videoRef.current) return;
-    videoRef.current.srcObject = previewStream;
-    if (previewStream) videoRef.current.play().catch(() => {});
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = true;
+    video.srcObject = previewStream;
+    if (previewStream) video.play().catch(() => {});
+    return () => {
+      video.pause();
+      video.srcObject = null;
+    };
   }, [previewStream, page]);
 
   function openSetup() {
@@ -560,7 +785,13 @@ export default function App({ controller }) {
               {clips.length ? (
                 <div className="clips-grid">
                   {clips.map((clip) => (
-                    <ClipCard key={clip.id} clip={clip} onOpen={actions.openClip} />
+                    <ClipCard
+                      key={clip.id}
+                      clip={clip}
+                      onOpen={actions.openClip}
+                      onDelete={actions.deleteClip}
+                      deleting={state.deletingClipId === clip.id}
+                    />
                   ))}
                 </div>
               ) : (
@@ -761,7 +992,13 @@ export default function App({ controller }) {
                       {clips.length ? (
                         <div className="clips-grid recent-clips">
                           {clips.slice(0, 3).map((clip) => (
-                            <ClipCard key={clip.id} clip={clip} onOpen={actions.openClip} />
+                            <ClipCard
+                              key={clip.id}
+                              clip={clip}
+                              onOpen={actions.openClip}
+                              onDelete={actions.deleteClip}
+                              deleting={state.deletingClipId === clip.id}
+                            />
                           ))}
                         </div>
                       ) : (
@@ -914,39 +1151,7 @@ export default function App({ controller }) {
                         : 'Somente a janela escolhida entra no vídeo.'}
                     </p>
                   </div>
-                  <div className="settings-group audio-group">
-                    <label className="field-label">ÁUDIO DO CLIPE</label>
-                    <div className="setting-row">
-                      <span className="setting-row-icon">
-                        <Volume2 size={17} />
-                      </span>
-                      <div>
-                        <strong>Áudio do computador</strong>
-                        <span>Jogo, Discord e outros sons</span>
-                      </div>
-                      <Switch
-                        checked={systemAudioEnabled}
-                        onChange={actions.setSystemAudioEnabled}
-                        label="Capturar todo o áudio do computador"
-                        disabled={recording || busy}
-                      />
-                    </div>
-                    <div className="setting-row">
-                      <span className="setting-row-icon">
-                        <Mic size={17} />
-                      </span>
-                      <div>
-                        <strong>Seu microfone</strong>
-                        <span>Sua reação também conta</span>
-                      </div>
-                      <Switch
-                        checked={micEnabled}
-                        onChange={actions.setMicEnabled}
-                        label="Capturar microfone"
-                        disabled={recording || busy}
-                      />
-                    </div>
-                  </div>
+                  <AudioSettings state={state} actions={actions} />
                   <CameraSettings state={state} actions={actions} />
                   <div className="settings-group quality-group">
                     <div className="field-label-row">

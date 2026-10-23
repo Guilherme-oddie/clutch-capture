@@ -10,7 +10,17 @@ export async function createRecordingStream({
   let compositor;
   let context;
   let destination;
+  let meterTimer;
+  let stopped = false;
   const nodes = [];
+  const meters = [];
+  const sampleMeters = () => {
+    if (stopped) return;
+    for (const meter of meters) {
+      meter.analyser.getFloatTimeDomainData(meter.data);
+      for (const sample of meter.data) meter.peak = Math.max(meter.peak, Math.abs(sample));
+    }
+  };
   try {
     if (!displayStream?.getVideoTracks().some((track) => track.readyState === 'live')) {
       throw new Error(
@@ -40,7 +50,7 @@ export async function createRecordingStream({
           'O áudio do PC não está disponível. Confira a saída de áudio do Windows ou desative essa opção.',
         );
       }
-      inputs.push(displayStream);
+      inputs.push({ stream: displayStream, key: 'system', volume: settings.systemAudioVolume });
     }
     if (settings.micEnabled) {
       if (!microphoneStream?.getAudioTracks().some((track) => track.readyState === 'live')) {
@@ -48,30 +58,63 @@ export async function createRecordingStream({
           'O microfone não está disponível. Confira o dispositivo de áudio do Windows.',
         );
       }
-      inputs.push(microphoneStream);
+      inputs.push({ stream: microphoneStream, key: 'microphone', volume: settings.micVolume });
     }
     if (inputs.length) {
       context = new AudioContext({ sampleRate: 48000 });
       await context.resume();
       destination = context.createMediaStreamDestination();
       const compressor = context.createDynamicsCompressor();
+      // Only contain peaks near full scale; keep normal game dynamics intact.
+      compressor.threshold.value = -3;
+      compressor.knee.value = 0;
+      compressor.ratio.value = 20;
+      compressor.attack.value = 0.003;
+      compressor.release.value = 0.15;
       compressor.connect(destination);
       nodes.push(compressor);
       for (const input of inputs) {
-        const source = context.createMediaStreamSource(new MediaStream(input.getAudioTracks()));
+        const source = context.createMediaStreamSource(
+          new MediaStream(input.stream.getAudioTracks()),
+        );
         const gain = context.createGain();
-        gain.gain.value = inputs.length > 1 ? 0.8 : 1;
-        source.connect(gain).connect(compressor);
-        nodes.push(source, gain);
+        gain.gain.value = Number.isFinite(input.volume)
+          ? Math.max(0, Math.min(100, input.volume)) / 100
+          : 0.8;
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 2048;
+        source.connect(gain).connect(analyser).connect(compressor);
+        meters.push({
+          key: input.key,
+          analyser,
+          data: new Float32Array(analyser.fftSize),
+          peak: 0,
+        });
+        nodes.push(source, gain, analyser);
       }
       stream.addTrack(destination.stream.getAudioTracks()[0]);
+      // Cover the interval between UI reads without publishing React state at audio cadence.
+      sampleMeters();
+      meterTimer = setInterval(sampleMeters, 40);
     }
-    let stopped = false;
     return {
       stream,
+      getStats() {
+        const audio = {};
+        if (!stopped) {
+          sampleMeters();
+          for (const meter of meters) {
+            audio[meter.key] = Math.min(1, meter.peak);
+            meter.peak = 0;
+          }
+        }
+        return { audio, video: compositor?.getStats?.() || null };
+      },
       async stop() {
         if (stopped) return;
         stopped = true;
+        clearInterval(meterTimer);
+        meterTimer = undefined;
         compositor?.stop();
         destination?.stream.getTracks().forEach((track) => track.stop());
         nodes.forEach((node) => node.disconnect());
@@ -79,6 +122,8 @@ export async function createRecordingStream({
       },
     };
   } catch (error) {
+    stopped = true;
+    clearInterval(meterTimer);
     compositor?.stop();
     destination?.stream.getTracks().forEach((track) => track.stop());
     nodes.forEach((node) => node.disconnect());

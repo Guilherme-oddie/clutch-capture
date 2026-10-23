@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld(
     triggerHighlight: invoke('capture:trigger'),
     openClipsFolder: invoke('clips:folder'),
     openClip: invoke('clips:open'),
+    deleteClip: invoke('clips:delete'),
     exportGsiConfig: invoke('gsi:export'),
     finishClose: invoke('app:close-ready'),
     onState: subscribe('app:state'),

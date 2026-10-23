@@ -11,7 +11,7 @@ import {
   session,
   shell,
 } from 'electron';
-import { mkdir, readFile, readdir, writeFile, rename } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -27,6 +27,7 @@ import { GameEventDetector } from '../core/game-events.js';
 import { createGsiServer } from './gsi-server.js';
 import { CaptureEngine } from './capture-engine.js';
 import { listGameSources } from './game-sources.js';
+import { trashHighlight } from './highlight-files.js';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(dirname, '../..');
@@ -38,8 +39,9 @@ const indexURL = devURL || pathToFileURL(path.join(root, 'dist/index.html')).hre
 const captureSmoke = process.argv.includes('--capture-smoke-test');
 const webcamSmoke = process.argv.includes('--webcam-smoke-test');
 const smoke = process.argv.includes('--smoke-test') || captureSmoke || webcamSmoke;
-if (smoke) app.setPath('userData', path.join(os.tmpdir(), `clutch-smoke-${randomUUID()}`));
 app.setName('Clutch Capture');
+if (!smoke && !app.requestSingleInstanceLock()) app.exit(0);
+if (smoke) app.setPath('userData', path.join(os.tmpdir(), `clutch-smoke-${randomUUID()}`));
 let mainWindow, overlayWindow, engine, clipsDir, settingsFile, authToken;
 let settings = { ...DEFAULT_SETTINGS };
 let selectedSource = null;
@@ -48,6 +50,7 @@ let blocker = null;
 let closing = false;
 let statusTimer;
 let persistenceTail = Promise.resolve();
+const deletingClips = new Set();
 const detectors = new Map();
 const gsiServers = [];
 const serverStatuses = new Map();
@@ -126,6 +129,7 @@ async function loadClips() {
             path.extname(clip.path) !== '.mp4'
           )
             return null;
+          await access(clip.path);
           return clip;
         } catch {
           return null;
@@ -201,6 +205,35 @@ function installHandlers() {
       name: source.name,
     })),
   );
+  handle('clips:delete', async (id) => {
+    if (typeof id !== 'string' || deletingClips.has(id)) return { deleted: false };
+    const clip = clips.find((item) => item.id === id);
+    if (!clip) throw new Error('O highlight não foi encontrado.');
+    deletingClips.add(id);
+    try {
+      const confirmation = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: 'Excluir highlight',
+        message: `Mover “${clip.label || 'Highlight'}” para a Lixeira?`,
+        detail:
+          'O vídeo e seus metadados serão removidos da biblioteca. Você pode restaurá-los pela Lixeira do Windows.',
+        buttons: ['Cancelar', 'Mover para a Lixeira'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (confirmation.response !== 1) return { deleted: false };
+      const result = await trashHighlight(clip, {
+        clipsDir,
+        trashItem: (file) => shell.trashItem(file),
+      });
+      clips = clips.filter((item) => item.id !== id);
+      updateState();
+      return result;
+    } finally {
+      deletingClips.delete(id);
+    }
+  });
   handle('capture:prepare', async (id) => {
     if (engine.getStatus().recording) throw new Error('Uma captura já está ativa.');
     selectedSource = (await gameSources()).find((source) => source.id === id) || null;
@@ -367,7 +400,14 @@ async function createWindows() {
 }
 async function startGsi() {
   for (const game of Object.keys(GAME_INFO)) {
-    detectors.set(game, new GameEventDetector({ game }));
+    detectors.set(
+      game,
+      new GameEventDetector({
+        game,
+        onSequenceClosed: (value) => engine?.closeSequence(value),
+        onSequenceActivity: (value) => engine?.extendSequence(value),
+      }),
+    );
     const server = createGsiServer({
       game,
       port: smoke ? 0 : GAME_INFO[game].port,
@@ -448,7 +488,10 @@ app
       ])
         if (!globalShortcut.register(key, callback))
           reportError(new Error(`Atalho indisponível: ${key}`));
-      statusTimer = setInterval(updateState, 1000);
+      statusTimer = setInterval(() => {
+        for (const detector of detectors.values()) detector.tick();
+        updateState();
+      }, 1000);
     } else {
       await new Promise((resolve) => setTimeout(resolve, 1500));
       const check = await mainWindow.webContents.executeJavaScript(
@@ -479,6 +522,12 @@ app
     app.exit(1);
   });
 app.on('window-all-closed', () => app.quit());
+app.on('second-instance', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+});
 app.on('before-quit', (event) => {
   if (engine?.isBusy() && mainWindow && !mainWindow.isDestroyed()) {
     event.preventDefault();

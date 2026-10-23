@@ -146,3 +146,170 @@ test('malformed counters, unsafe numeric SteamIDs and invalid configuration are 
   assert.throws(() => new GameEventDetector({ game: 'unknown' }));
   assert.throws(() => new GameEventDetector({ game: 'cs2', steamId: Number(LOCAL) }));
 });
+
+test('all Dota tiers share an opaque sequence, with a deadline renewed by the final kill', () => {
+  let time = 0;
+  const closed = [];
+  const detector = new GameEventDetector({
+    game: 'dota2',
+    now: () => time,
+    onSequenceClosed: (value) => closed.push(value),
+  });
+  detector.ingest(dota(0));
+  detector.ingest(dota(1));
+  const tiers = [];
+  for (let kills = 2; kills <= 5; kills++) {
+    time += 3000;
+    tiers.push(detector.ingest(dota(kills))[0]);
+  }
+  assert.equal(new Set(tiers.map((event) => event.sequenceId)).size, 1);
+  assert.match(tiers[0].sequenceId, /^[a-f0-9-]{36}$/);
+  assert.ok(!tiers[0].sequenceId.includes(LOCAL));
+  assert.equal(tiers[0].sequenceKind, 'dota-multikill');
+  assert.equal(tiers[2].settleAt, tiers[2].timestamp + 18_000);
+  assert.equal(tiers[3].sequenceClosed, true);
+  assert.deepEqual(closed, [
+    { sequenceId: tiers[0].sequenceId, game: 'dota2', timestamp: time, reason: 'max-tier' },
+  ]);
+});
+
+test('unchanged Dota heartbeats close an expired chain and the next chain has a new ID', () => {
+  let time = 0;
+  const closed = [];
+  const detector = new GameEventDetector({
+    game: 'dota2',
+    now: () => time,
+    onSequenceClosed: (value) => closed.push(value),
+  });
+  detector.ingest(dota(0));
+  detector.ingest(dota(1));
+  time = 1000;
+  const [first] = detector.ingest(dota(2));
+  time = 18_999;
+  assert.deepEqual(detector.ingest(dota(2)), []);
+  assert.equal(closed.length, 0);
+  time = 19_000;
+  assert.deepEqual(detector.ingest(dota(2)), []);
+  assert.equal(closed[0].reason, 'window-expired');
+  time += 1;
+  detector.ingest(dota(3));
+  const [next] = detector.ingest(dota(4));
+  assert.notEqual(next.sequenceId, first.sequenceId);
+});
+
+test('Dota activity extends a live chain without adding duplicate lower-tier events', () => {
+  let time = 0;
+  const activity = [];
+  const closed = [];
+  const detector = new GameEventDetector({
+    game: 'dota2',
+    now: () => time,
+    onSequenceActivity: (value) => activity.push(value),
+    onSequenceClosed: (value) => closed.push(value),
+  });
+  detector.ingest(dota(0));
+  detector.ingest(dota(1));
+  time = 1000;
+  detector.ingest(dota(2));
+  time = 17_000;
+  const [triple] = detector.ingest(dota(3));
+  time = 20_000;
+  assert.deepEqual(detector.ingest(dota(4)), []);
+  assert.equal(activity.at(-1).sequenceId, triple.sequenceId);
+  assert.equal(activity.at(-1).sequenceExpiresAt, 38_000);
+  time = 37_000;
+  detector.ingest(dota(4));
+  assert.equal(closed.length, 0);
+  time = 38_000;
+  detector.ingest(dota(4));
+  assert.equal(closed.length, 1);
+});
+
+test('CS2 groups a connected long round until round-over without an artificial deadline', () => {
+  let time = 0;
+  const closed = [];
+  const detector = new GameEventDetector({
+    game: 'cs2',
+    now: () => time,
+    onSequenceClosed: (value) => closed.push(value),
+  });
+  detector.ingest(cs(0));
+  time = 1000;
+  const [double] = detector.ingest(cs(2));
+  for (let step = 1; step <= 10; step++) {
+    time += 20_000;
+    detector.ingest(cs(2));
+  }
+  const [triple] = detector.ingest(cs(3));
+  assert.equal(triple.sequenceId, double.sequenceId);
+  assert.equal(triple.sequenceExpiresAt, null);
+  assert.equal(triple.settleAt, null);
+  assert.equal(triple.waitForClose, true);
+  assert.equal(closed.length, 0);
+  assert.equal(triple.sequenceClosed, false);
+  assert.deepEqual(detector.ingest(cs(3, { round: { phase: 'over' } })), []);
+  assert.equal(closed[0].reason, 'round-ended');
+  assert.equal(closed[0].sequenceId, double.sequenceId);
+  detector.ingest(cs(0, { map: { name: 'de_dust2', round: 3, phase: 'live' } }));
+  const [next] = detector.ingest(cs(2, { map: { name: 'de_dust2', round: 3, phase: 'live' } }));
+  assert.notEqual(next.sequenceId, double.sequenceId);
+});
+
+test('tick closes a silent GSI connection once after 30 seconds and establishes a fresh baseline', () => {
+  let time = 0;
+  const closed = [];
+  const detector = new GameEventDetector({
+    game: 'cs2',
+    now: () => time,
+    onSequenceClosed: (value) => closed.push(value),
+  });
+  detector.ingest(cs(0));
+  time = 1000;
+  const [double] = detector.ingest(cs(2));
+  time = 31_000;
+  detector.tick();
+  assert.equal(closed.length, 0);
+  time = 31_001;
+  assert.equal(detector.tick().connected, false);
+  assert.deepEqual(closed, [
+    { sequenceId: double.sequenceId, game: 'cs2', timestamp: time, reason: 'connection-lost' },
+  ]);
+  detector.tick();
+  assert.equal(closed.length, 1);
+  assert.deepEqual(detector.ingest(cs(3)), [], 'reconnection cannot replay old kills');
+  const [next] = detector.ingest(cs(4));
+  assert.notEqual(next.sequenceId, double.sequenceId);
+});
+
+test('tick expires an idle Dota group even without a new GSI heartbeat', () => {
+  let time = 0;
+  const closed = [];
+  const detector = new GameEventDetector({
+    game: 'dota2',
+    now: () => time,
+    onSequenceClosed: (value) => closed.push(value),
+  });
+  detector.ingest(dota(0));
+  const [double] = detector.ingest(dota(2));
+  time = 18_000;
+  detector.tick();
+  assert.equal(closed[0].sequenceId, double.sequenceId);
+  assert.equal(closed[0].reason, 'window-expired');
+  detector.tick();
+  assert.equal(closed.length, 1);
+});
+
+test('a final CS2 kill in the round-over snapshot is marked closed with its highest tier', () => {
+  const closed = [];
+  const detector = new GameEventDetector({
+    game: 'cs2',
+    onSequenceClosed: (value) => closed.push(value),
+  });
+  detector.ingest(cs(0));
+  const [double] = detector.ingest(cs(2));
+  const [triple] = detector.ingest(cs(3, { round: { phase: 'over' } }));
+  assert.equal(triple.type, 'triple-kill');
+  assert.equal(triple.sequenceId, double.sequenceId);
+  assert.equal(triple.sequenceClosed, true);
+  assert.equal(closed.length, 1);
+});

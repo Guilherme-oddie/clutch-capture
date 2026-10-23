@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CaptureEngine, parseSegmentList } from '../src/main/capture-engine.js';
+import { GameEventDetector } from '../src/core/game-events.js';
 
 const require = createRequire(import.meta.url);
 let ffmpegPath = process.env.FFMPEG_PATH;
@@ -70,6 +71,71 @@ async function makeVideo(root, seconds) {
   return readFile(sourcePath);
 }
 
+// Exercise grouping and scheduling with a closed media timeline, without any
+// devices or encoder process. Real FFmpeg coverage below checks the saved file.
+function schedulingEngine(game = 'dota2') {
+  let clock = 0;
+  let activeExports = 0;
+  let peakExports = 0;
+  const exported = [];
+  const engine = new CaptureEngine({
+    ffmpegPath,
+    clipsDir: os.tmpdir(),
+    tempDir: os.tmpdir(),
+    now: () => clock,
+  });
+  const newSession = () => ({
+    game,
+    startedAt: 0,
+    preSeconds: 20,
+    postSeconds: 10,
+    accepting: true,
+    recording: true,
+    pending: new Map(),
+    groups: new Map(),
+    exports: new Set(),
+    finalizing: false,
+    segments: new Map(
+      Array.from({ length: 100 }, (_, index) => {
+        const name = `segment-${String(index).padStart(9, '0')}.mp4`;
+        return [name, { name, start: index * 2, end: index * 2 + 2, users: 0 }];
+      }),
+    ),
+  });
+  engine.session = newSession();
+  engine.exportClip = async (_session, pending, _segments, start, end) => {
+    activeExports++;
+    peakExports = Math.max(peakExports, activeExports);
+    exported.push({ ...pending, start, end });
+    await delay(1);
+    activeExports--;
+  };
+  return {
+    engine,
+    exported,
+    at: (time) => {
+      clock = time;
+    },
+    trigger: (time, event) => {
+      clock = time;
+      return engine.trigger({ timestamp: time, game, ...event });
+    },
+    poll: () => engine.processPending(engine.session),
+    resetSession: () => {
+      engine.session = newSession();
+    },
+    peakExports: () => peakExports,
+    flush: async () => {
+      await Promise.resolve();
+      while (engine.session.exports.size) await Promise.all([...engine.session.exports]);
+    },
+  };
+}
+
+function tier(sequenceId, type, label) {
+  return { id: `${sequenceId}-${type}`, sequenceId, type, label };
+}
+
 test('segment lists accept closed timestamps and reject paths outside the recording', () => {
   assert.deepEqual(
     parseSegmentList(
@@ -119,6 +185,140 @@ test('failed encoder startup reports an error and removes only its own session d
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('Dota upgrades one pending group after its post window, then saves only the Rampage window', async () => {
+  const model = schedulingEngine();
+  model.trigger(20_000, tier('chain-a', 'double-kill', 'Double kill'));
+  model.at(31_000); // The original post window ended at 30 s, but the chain is open.
+  model.poll();
+  assert.equal(model.exported.length, 0);
+  model.trigger(34_000, tier('chain-a', 'triple-kill', 'Triple kill'));
+  assert.equal(model.engine.getStatus().pendingCount, 1);
+  model.trigger(35_000, tier('chain-a', 'ultra-kill', 'Ultra kill'));
+  model.trigger(36_000, tier('chain-a', 'rampage', 'Rampage'));
+  await model.flush();
+  assert.equal(model.exported.length, 1);
+  assert.equal(model.exported[0].label, 'Rampage');
+  assert.equal(model.exported[0].tier, 5);
+  assert.equal(model.exported[0].start, 16);
+  assert.equal(model.exported[0].end, 46);
+  assert.equal(model.exported[0].closureReason, 'max-tier');
+  assert.equal(model.engine.getStatus().pendingCount, 0);
+  assert.equal(
+    model.trigger(37_000, tier('chain-a', 'triple-kill', 'Triple kill')).status,
+    'saved',
+  );
+  await model.flush();
+  assert.equal(model.exported.length, 1);
+});
+
+test('Dota settles a lower tier after 18 seconds and activity can extend that deadline', async () => {
+  const model = schedulingEngine();
+  model.trigger(20_000, tier('chain-a', 'double-kill', 'Double kill'));
+  model.at(37_999);
+  model.poll();
+  assert.equal(model.exported.length, 0);
+  assert.equal(
+    model.engine.extendSequence({
+      sequenceId: 'chain-a',
+      game: 'dota2',
+      sequenceExpiresAt: 50_000,
+    }),
+    true,
+  );
+  model.at(39_000);
+  model.poll();
+  assert.equal(model.exported.length, 0);
+  model.at(50_000);
+  model.poll();
+  await model.flush();
+  assert.equal(model.exported.length, 1);
+  assert.equal(model.exported[0].closureReason, 'window-expired');
+  assert.equal(
+    model.exported[0].end,
+    30,
+    'settling preserves the window around the last highest tier',
+  );
+});
+
+test('CS2 waits for the round and applies its final snapshot upgrade before closing', async () => {
+  const model = schedulingEngine('cs2');
+  model.trigger(20_000, tier('round-a', 'double-kill', 'Double kill'));
+  model.at(40_000);
+  model.poll();
+  assert.equal(model.exported.length, 0);
+  assert.equal(model.engine.closeSequence({ sequenceId: 'round-a', game: 'dota2' }), false);
+  // Detector closes synchronously while ingesting round-over, then the caller
+  // sends its returned final tier. No intermediate Double kill may be exported.
+  model.engine.closeSequence({ sequenceId: 'round-a', game: 'cs2', reason: 'round-ended' });
+  model.trigger(40_000, { ...tier('round-a', 'triple-kill', 'Triple kill'), sequenceClosed: true });
+  await model.flush();
+  assert.equal(model.exported.length, 1);
+  assert.equal(model.exported[0].label, 'Triple kill');
+  assert.equal(model.exported[0].closureReason, 'round-ended');
+  assert.equal(model.exported[0].start, 20);
+  assert.equal(model.exported[0].end, 50);
+});
+
+test('CS2 keeps a connected long round open beyond 120 and 180 seconds for a later Ace', async () => {
+  const model = schedulingEngine('cs2');
+  model.trigger(1_000, {
+    ...tier('round-a', 'double-kill', 'Double kill'),
+    sequenceExpiresAt: null,
+    settleAt: null,
+  });
+  for (const time of [121_000, 181_000]) {
+    model.at(time);
+    model.poll();
+    assert.equal(model.exported.length, 0);
+    assert.equal(model.engine.getStatus().pendingCount, 1);
+  }
+  model.trigger(190_000, tier('round-a', 'ace', 'Ace'));
+  await model.flush();
+  assert.equal(model.exported.length, 1);
+  assert.equal(model.exported[0].label, 'Ace');
+  assert.equal(model.exported[0].closureReason, 'max-tier');
+  assert.equal(model.exported[0].start, 170);
+  assert.equal(model.exported[0].end, 200);
+});
+
+test('an unfinished CS2 group closes on connection loss or when recording is finalized', async () => {
+  const model = schedulingEngine('cs2');
+  model.trigger(20_000, tier('round-a', 'double-kill', 'Double kill'));
+  model.at(51_001);
+  model.engine.closeSequence({ game: 'cs2', sequenceId: 'round-a', reason: 'connection-lost' });
+  await model.flush();
+  assert.equal(model.exported.length, 1);
+  assert.equal(model.exported[0].closureReason, 'connection-lost');
+  model.trigger(60_000, tier('round-b', 'triple-kill', 'Triple kill'));
+  model.engine.session.finalizing = true;
+  model.poll();
+  await model.flush();
+  assert.equal(model.exported.length, 2);
+  assert.equal(model.exported[1].closureReason, 'recording-stopped');
+});
+
+test('manual marks and separate groups stay independent, with one export at a time', async () => {
+  const model = schedulingEngine();
+  model.trigger(20_000, { ...tier('chain-a', 'triple-kill', 'Triple kill'), sequenceClosed: true });
+  model.trigger(22_000, { ...tier('chain-b', 'double-kill', 'Double kill'), sequenceClosed: true });
+  model.trigger(23_000, { id: 'manual', label: 'Manual', type: 'manual', sequenceId: 'chain-a' });
+  await model.flush();
+  assert.deepEqual(
+    model.exported.map((event) => event.label),
+    ['Triple kill', 'Double kill', 'Manual'],
+  );
+  assert.equal(model.peakExports(), 1);
+  assert.equal(model.exported[2].groupKey, null);
+  assert.throws(
+    () => model.trigger(24_000, { ...tier('chain-a', 'ace', 'Ace'), game: 'cs2' }),
+    /another game/,
+  );
+  model.resetSession();
+  model.trigger(25_000, { ...tier('chain-a', 'double-kill', 'Double kill'), sequenceClosed: true });
+  await model.flush();
+  assert.equal(model.exported.length, 4, 'a new recording has its own independent grouping state');
 });
 
 for (const withAudio of [false, true]) {
@@ -353,6 +553,85 @@ test(
       assert.deepEqual(errors, []);
       assert.equal(engine.getStatus().recording, true);
       assert.equal(clips[0].durationSeconds, 4);
+      const decoded = await run(['-hide_banner', '-i', clips[0].path, '-f', 'null', '-'], root);
+      assert.match(decoded, /Video: h264/);
+    } finally {
+      await engine.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'real detector upgrades produce exactly one Rampage MP4 and JSON while recording continues',
+  {
+    skip: !ffmpegPath,
+    timeout: 30000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'clutch single rampage '));
+    const clips = [];
+    const errors = [];
+    let clock = 1700000000000;
+    const clipsDir = path.join(root, 'clips');
+    const engine = new CaptureEngine({
+      ffmpegPath,
+      clipsDir,
+      tempDir: path.join(root, 'buffer'),
+      now: () => clock,
+      onClip: (clip) => clips.push(clip),
+      onError: (error) => errors.push(error.message),
+    });
+    const detector = new GameEventDetector({
+      game: 'dota2',
+      now: () => clock,
+      onSequenceClosed: (value) => engine.closeSequence(value),
+      onSequenceActivity: (value) => engine.extendSequence(value),
+    });
+    const payload = (kills) => ({
+      provider: { appid: 570 },
+      map: { matchid: 'synthetic-fixture', game_state: 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS' },
+      player: { steamid: '76561198000000001', kills, activity: 'playing' },
+    });
+    try {
+      const source = await makeVideo(root, 32);
+      await engine.start({ game: 'dota2', preSeconds: 20, postSeconds: 10, fps: 30 });
+      detector.ingest(payload(0));
+      let finalEvent;
+      for (const [seconds, kills] of [
+        [3, 1],
+        [4, 2],
+        [7, 3],
+        [10, 4],
+        [15, 5],
+      ]) {
+        clock = 1700000000000 + seconds * 1000;
+        for (const event of detector.ingest(payload(kills))) {
+          finalEvent = event;
+          engine.trigger(event);
+        }
+      }
+      assert.equal(engine.getStatus().pendingCount, 1);
+      await engine.writeChunk(source);
+      await waitFor(() => clips.length === 1 || errors.length, 'the single final Rampage file');
+      assert.deepEqual(errors, []);
+      assert.equal(engine.getStatus().recording, true);
+      assert.equal(clips.length, 1);
+      assert.equal(clips[0].id, finalEvent.id);
+      assert.equal(clips[0].label, 'Rampage');
+      assert.equal(clips[0].kills, 5);
+      assert.equal(clips[0].sequenceId, finalEvent.sequenceId);
+      assert.equal(clips[0].closureReason, 'max-tier');
+      assert.equal(
+        clips[0].durationSeconds,
+        25,
+        'startup provides 15 seconds before the final kill and 10 after',
+      );
+      const names = await readdir(clipsDir);
+      assert.equal(names.filter((name) => name.endsWith('.mp4')).length, 1);
+      assert.equal(names.filter((name) => name.endsWith('.json')).length, 1);
+      const metadata = JSON.parse(await readFile(clips[0].path.replace(/\.mp4$/, '.json'), 'utf8'));
+      assert.deepEqual(metadata, clips[0]);
       const decoded = await run(['-hide_banner', '-i', clips[0].path, '-f', 'null', '-'], root);
       assert.match(decoded, /Video: h264/);
     } finally {
