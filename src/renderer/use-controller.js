@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_SETTINGS, GAME_INFO } from '../core/settings.js';
+import { createRecordingStream } from './capture-pipeline.js';
 
 const initialState = {
   ...DEFAULT_SETTINGS,
@@ -16,6 +17,11 @@ const initialState = {
   notice: '',
   gsi: { connected: false },
   previewStream: null,
+  cameras: [],
+  cameraPreviewStream: null,
+  cameraPreviewBusy: false,
+  cameraPreviewActive: false,
+  settingsBusy: false,
   setupInfo: GAME_INFO.dota2,
 };
 
@@ -24,6 +30,9 @@ export function useController() {
   const current = useRef(state);
   current.current = state;
   const capture = useRef(null);
+  const cameraPreview = useRef(null);
+  const stopCameraPreviewRef = useRef(null);
+  const pendingSettings = useRef(0);
   const stopRef = useRef(null);
   const bridge = window.clutch;
   const patch = (value) => setState((previous) => ({ ...previous, ...value }));
@@ -53,7 +62,11 @@ export function useController() {
         await bridge.finishClose();
       }),
     ];
-    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+    return () => {
+      unsubscribers.forEach((unsubscribe) => unsubscribe());
+      stopCameraPreviewRef.current?.();
+      void stopRef.current?.();
+    };
   }, []);
 
   async function refreshSources() {
@@ -75,19 +88,145 @@ export function useController() {
     void refreshSources();
   }, [state.game]);
 
-  async function saveSettings(value) {
-    if (current.current.recording && Object.keys(value).some((key) => key !== 'overlayEnabled'))
-      return;
+  async function refreshCameras() {
+    if (!bridge) return;
     try {
-      if (bridge) patch(await bridge.saveSettings(value));
-      else
-        patch({
-          ...value,
-          ...(value.game ? { sourceId: '', sources: [], setupInfo: GAME_INFO[value.game] } : {}),
-        });
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      patch({
+        cameras: devices
+          .filter((device) => device.kind === 'videoinput' && device.deviceId)
+          .map((device, index) => ({
+            deviceId: device.deviceId,
+            label: device.label || `Câmera ${index + 1}`,
+          })),
+      });
     } catch (error) {
       fail(error);
     }
+  }
+  useEffect(() => {
+    if (!bridge) return;
+    void refreshCameras();
+    const changed = () => void refreshCameras();
+    navigator.mediaDevices.addEventListener('devicechange', changed);
+    return () => navigator.mediaDevices.removeEventListener('devicechange', changed);
+  }, []);
+
+  function stopCameraPreview() {
+    const active = cameraPreview.current;
+    cameraPreview.current = null;
+    if (active) {
+      active.cancelled = true;
+      active.stream?.getTracks().forEach((track) => track.stop());
+    }
+    patch({ cameraPreviewStream: null, cameraPreviewBusy: false, cameraPreviewActive: false });
+  }
+  stopCameraPreviewRef.current = stopCameraPreview;
+
+  async function requestCamera(config) {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          ...(config.webcamDeviceId ? { deviceId: { exact: config.webcamDeviceId } } : {}),
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30, max: 30 },
+        },
+      });
+    } catch (error) {
+      const detail = ['NotAllowedError', 'SecurityError'].includes(error.name)
+        ? 'Permita o acesso à câmera para o Clutch Capture no Windows.'
+        : ['NotFoundError', 'OverconstrainedError'].includes(error.name)
+          ? 'Atualize a lista e escolha uma câmera conectada, ou use a câmera padrão.'
+          : 'Confira se outro aplicativo está usando a câmera e tente novamente.';
+      throw new Error(`Não foi possível abrir a câmera. ${detail}`);
+    }
+  }
+
+  async function startCameraPreview() {
+    if (
+      !needDesktop() ||
+      !current.current.webcamEnabled ||
+      capture.current ||
+      current.current.busy ||
+      pendingSettings.current ||
+      cameraPreview.current
+    )
+      return;
+    const active = {
+      cancelled: false,
+      stream: null,
+      requestedDeviceId: current.current.webcamDeviceId,
+    };
+    cameraPreview.current = active;
+    patch({ cameraPreviewBusy: true, error: '' });
+    try {
+      active.stream = await requestCamera(current.current);
+      if (
+        active.cancelled ||
+        cameraPreview.current !== active ||
+        active.requestedDeviceId !== current.current.webcamDeviceId ||
+        !current.current.webcamEnabled
+      ) {
+        active.stream.getTracks().forEach((track) => track.stop());
+        if (cameraPreview.current === active) stopCameraPreview();
+        return;
+      }
+      active.stream.getVideoTracks()[0].addEventListener(
+        'ended',
+        () => {
+          if (cameraPreview.current === active) {
+            stopCameraPreview();
+            fail(new Error('A câmera foi desconectada ou interrompida.'));
+          }
+        },
+        { once: true },
+      );
+      patch({
+        cameraPreviewStream: active.stream,
+        cameraPreviewBusy: false,
+        cameraPreviewActive: true,
+      });
+      void refreshCameras();
+    } catch (error) {
+      if (cameraPreview.current === active) {
+        stopCameraPreview();
+        fail(error);
+      }
+    }
+  }
+
+  async function saveSettings(value) {
+    if (
+      (current.current.recording || current.current.busy) &&
+      Object.keys(value).some((key) => key !== 'overlayEnabled')
+    )
+      return;
+    pendingSettings.current++;
+    patch({ settingsBusy: true });
+    try {
+      const updated = bridge
+        ? await bridge.saveSettings(value)
+        : {
+            ...value,
+            ...(value.game ? { sourceId: '', sources: [], setupInfo: GAME_INFO[value.game] } : {}),
+          };
+      current.current = { ...current.current, ...updated };
+      patch(updated);
+    } catch (error) {
+      fail(error);
+    } finally {
+      pendingSettings.current--;
+      patch({ settingsBusy: pendingSettings.current > 0 });
+    }
+  }
+
+  async function releaseCaptureInputs(active) {
+    active.display?.getTracks().forEach((track) => track.stop());
+    active.mic?.getTracks().forEach((track) => track.stop());
+    active.camera?.getTracks().forEach((track) => track.stop());
+    await active.pipeline?.stop().catch(() => {});
   }
 
   async function stop() {
@@ -103,14 +242,14 @@ export function useController() {
             active.recorder.stop();
           });
         }
+        await releaseCaptureInputs(active);
         await active.queue;
+        await active.engineStartPromise?.catch(() => {});
         await bridge.stopCapture();
       } catch (error) {
         fail(error);
       } finally {
-        active.display?.getTracks().forEach((track) => track.stop());
-        active.mic?.getTracks().forEach((track) => track.stop());
-        await active.context?.close().catch(() => {});
+        await releaseCaptureInputs(active);
         capture.current = null;
         patch({ busy: false, recording: false, previewStream: null, bufferSeconds: 0 });
       }
@@ -120,62 +259,130 @@ export function useController() {
   stopRef.current = stop;
 
   async function start() {
-    if (!needDesktop() || capture.current || current.current.busy) return;
+    if (
+      !needDesktop() ||
+      capture.current ||
+      current.current.busy ||
+      current.current.cameraPreviewBusy ||
+      pendingSettings.current
+    )
+      return;
     if (!current.current.sourceId)
       return fail(new Error('Abra o jogo, atualize as janelas e selecione a janela do jogo.'));
     const active = {
       display: null,
       mic: null,
-      context: null,
+      camera: null,
+      pipeline: null,
+      engineStartPromise: null,
       recorder: null,
       queue: Promise.resolve(),
       pendingBytes: 0,
       stopping: false,
     };
     capture.current = active;
+    const config = { ...current.current };
+    const cancelled = () => active.stopping || capture.current !== active;
+    const assertActive = () => {
+      if (cancelled()) throw new DOMException('A captura foi cancelada.', 'AbortError');
+    };
+    const receiveStream = async (promise, key) => {
+      const stream = await promise;
+      if (cancelled()) {
+        stream.getTracks().forEach((track) => track.stop());
+        assertActive();
+      }
+      active[key] = stream;
+      return stream;
+    };
     patch({ busy: true, error: '', notice: '' });
     try {
       await bridge.prepareSource(current.current.sourceId);
-      active.display = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          width: { max: 1920 },
-          height: { max: 1080 },
-          frameRate: { ideal: current.current.fps, max: current.current.fps },
-        },
-        audio: current.current.systemAudioEnabled,
-      });
-      const inputs = [];
-      if (current.current.systemAudioEnabled) {
-        if (!active.display.getAudioTracks().some((track) => track.readyState === 'live'))
-          throw new Error(
-            'O áudio do PC não está disponível. Confira a saída de áudio do Windows ou desative essa opção.',
+      assertActive();
+      await receiveStream(
+        navigator.mediaDevices.getDisplayMedia({
+          video: {
+            width: { max: 1920 },
+            height: { max: 1080 },
+            frameRate: { ideal: config.fps, max: config.fps },
+          },
+          audio: config.systemAudioEnabled,
+        }),
+        'display',
+      );
+      const stopForAudioLoss = () => {
+        if (capture.current === active && !active.stopping) {
+          fail(
+            new Error(
+              'Uma fonte de áudio foi desconectada. A captura será finalizada para preservar os clipes.',
+            ),
           );
-        inputs.push(active.display);
-      }
-      if (current.current.micEnabled) {
-        active.mic = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-          video: false,
-        });
-        inputs.push(active.mic);
-      }
-      const combined = new MediaStream(active.display.getVideoTracks());
-      if (inputs.length) {
-        active.context = new AudioContext({ sampleRate: 48000 });
-        await active.context.resume();
-        const destination = active.context.createMediaStreamDestination();
-        const compressor = active.context.createDynamicsCompressor();
-        compressor.connect(destination);
-        for (const stream of inputs) {
-          const source = active.context.createMediaStreamSource(
-            new MediaStream(stream.getAudioTracks()),
-          );
-          const gain = active.context.createGain();
-          gain.gain.value = inputs.length > 1 ? 0.8 : 1;
-          source.connect(gain).connect(compressor);
+          void stopRef.current?.();
         }
-        combined.addTrack(destination.stream.getAudioTracks()[0]);
+      };
+      active.display
+        .getAudioTracks()
+        .forEach((track) => track.addEventListener('ended', stopForAudioLoss, { once: true }));
+      active.display.getVideoTracks()[0].addEventListener(
+        'ended',
+        () => {
+          if (capture.current === active && !active.stopping) void stopRef.current?.();
+        },
+        { once: true },
+      );
+      if (config.micEnabled) {
+        await receiveStream(
+          navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+            video: false,
+          }),
+          'mic',
+        );
+        active.mic
+          .getAudioTracks()
+          .forEach((track) => track.addEventListener('ended', stopForAudioLoss, { once: true }));
       }
+      if (config.webcamEnabled) {
+        const preview = cameraPreview.current;
+        if (
+          preview?.requestedDeviceId === config.webcamDeviceId &&
+          preview?.stream?.getVideoTracks().some((track) => track.readyState === 'live')
+        ) {
+          active.camera = preview.stream;
+          cameraPreview.current = null;
+          patch({ cameraPreviewStream: null, cameraPreviewActive: false });
+        } else {
+          stopCameraPreview();
+          await receiveStream(requestCamera(config), 'camera');
+        }
+        active.camera.getVideoTracks()[0].addEventListener(
+          'ended',
+          () => {
+            if (!active.stopping) {
+              fail(
+                new Error(
+                  'A câmera foi desconectada. A captura será finalizada para preservar os clipes.',
+                ),
+              );
+              void stopRef.current?.();
+            }
+          },
+          { once: true },
+        );
+        void refreshCameras();
+      }
+      const pipeline = await createRecordingStream({
+        displayStream: active.display,
+        microphoneStream: active.mic,
+        cameraStream: active.camera,
+        settings: config,
+      });
+      if (cancelled()) {
+        await pipeline.stop();
+        assertActive();
+      }
+      active.pipeline = pipeline;
+      const combined = active.pipeline.stream;
       const candidates = combined.getAudioTracks().length
         ? ['video/webm;codecs=vp8,opus', 'video/webm']
         : ['video/webm;codecs=vp8', 'video/webm'];
@@ -183,7 +390,7 @@ export function useController() {
       if (!mimeType) throw new Error('Este sistema não oferece o codificador de captura esperado.');
       active.recorder = new MediaRecorder(combined, {
         mimeType,
-        videoBitsPerSecond: current.current.fps === 60 ? 12_000_000 : 8_000_000,
+        videoBitsPerSecond: config.fps === 60 ? 12_000_000 : 8_000_000,
         audioBitsPerSecond: 192_000,
       });
       active.recorder.addEventListener('dataavailable', (event) => {
@@ -215,15 +422,15 @@ export function useController() {
         fail(event.error || new Error('A gravação foi interrompida.'));
         void stopRef.current?.();
       });
-      active.display
-        .getVideoTracks()[0]
-        .addEventListener('ended', () => void stopRef.current?.(), { once: true });
-      await bridge.startCapture();
+      assertActive();
+      active.engineStartPromise = bridge.startCapture();
+      await active.engineStartPromise;
+      assertActive();
       active.recorder.start(250);
-      patch({ recording: true, busy: false, previewStream: active.display });
+      patch({ recording: true, busy: false, previewStream: combined });
     } catch (error) {
-      fail(error);
-      await stop();
+      if (error.name !== 'AbortError' || !cancelled()) fail(error);
+      if (capture.current === active) await stop();
     }
   }
 
@@ -242,6 +449,20 @@ export function useController() {
       start,
       stop,
       setFps: (fps) => saveSettings({ fps }),
+      setWebcamEnabled: async (webcamEnabled) => {
+        if (!webcamEnabled) stopCameraPreview();
+        await saveSettings({ webcamEnabled });
+      },
+      setWebcamDeviceId: async (webcamDeviceId) => {
+        stopCameraPreview();
+        await saveSettings({ webcamDeviceId });
+      },
+      setWebcamPosition: (webcamPosition) => saveSettings({ webcamPosition }),
+      setWebcamSize: (webcamSize) => saveSettings({ webcamSize }),
+      setWebcamMirror: (webcamMirror) => saveSettings({ webcamMirror }),
+      refreshCameras,
+      startCameraPreview,
+      stopCameraPreview,
       saveHighlight: async () => {
         if (!needDesktop()) return;
         try {

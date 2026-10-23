@@ -36,7 +36,8 @@ const devURL =
     : null;
 const indexURL = devURL || pathToFileURL(path.join(root, 'dist/index.html')).href;
 const captureSmoke = process.argv.includes('--capture-smoke-test');
-const smoke = process.argv.includes('--smoke-test') || captureSmoke;
+const webcamSmoke = process.argv.includes('--webcam-smoke-test');
+const smoke = process.argv.includes('--smoke-test') || captureSmoke || webcamSmoke;
 if (smoke) app.setPath('userData', path.join(os.tmpdir(), `clutch-smoke-${randomUUID()}`));
 app.setName('Clutch Capture');
 let mainWindow, overlayWindow, engine, clipsDir, settingsFile, authToken;
@@ -464,9 +465,15 @@ app
         (await mainWindow.webContents.capturePage()).toPNG(),
       );
       console.log('CLUTCH_SMOKE_IMAGE', path.join(app.getPath('userData'), 'smoke.png'));
-      if (captureSmoke) {
+      if (captureSmoke || webcamSmoke) {
         const { runCaptureSmoke } = await import('./capture-smoke.js');
-        await runCaptureSmoke({ mainWindow, ffmpegPath });
+        await runCaptureSmoke({
+          mainWindow,
+          ffmpegPath,
+          webcam: webcamSmoke,
+          indexURL,
+          startSyntheticRecording: () => engine.start(settings),
+        });
       }
       for (const server of gsiServers) await server.stop();
       app.exit(check.app && check.bridge ? 0 : 1);

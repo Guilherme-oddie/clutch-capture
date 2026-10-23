@@ -18,7 +18,34 @@ test('bounds buffer durations and ignores arbitrary settings', () => {
     micEnabled: false,
     systemAudioEnabled: true,
     overlayEnabled: true,
+    webcamEnabled: false,
+    webcamDeviceId: '',
+    webcamPosition: 'bottom-right',
+    webcamSize: 22,
+    webcamMirror: true,
   });
+});
+test('webcam defaults stay off and invalid persisted layouts are normalized', () => {
+  const settings = normalizeSettings({
+    webcamEnabled: true,
+    webcamSize: 100,
+    webcamPosition: 'center',
+    webcamDeviceId: 'x'.repeat(300),
+    webcamMirror: false,
+  });
+  assert.equal(settings.webcamEnabled, true);
+  assert.equal(settings.webcamSize, 35);
+  assert.equal(settings.webcamPosition, 'bottom-right');
+  assert.equal(settings.webcamDeviceId, '');
+  assert.equal(settings.webcamMirror, false);
+  const valid = normalizeSettings({
+    webcamSize: 10,
+    webcamDeviceId: 'camera-2',
+    webcamPosition: 'top-left',
+  });
+  assert.equal(valid.webcamSize, 10);
+  assert.equal(valid.webcamDeviceId, 'camera-2');
+  assert.equal(valid.webcamPosition, 'top-left');
 });
 test('GSI configs point at loopback and request the game fields needed for own kills', () => {
   assert.match(buildGsiConfig('dota2', 'a'.repeat(64)), /127\.0\.0\.1:27654\/gsi/);

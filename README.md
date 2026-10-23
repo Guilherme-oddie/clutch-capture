@@ -1,6 +1,6 @@
 # Clutch Capture
 
-App desktop para Windows feito em **JavaScript, Electron e React**. Guarda highlights de Dota 2 e Counter-Strike 2 em MP4, com o áudio do computador e seu microfone.
+App desktop para Windows feito em **JavaScript, Electron e React**. Guarda highlights de Dota 2 e Counter-Strike 2 em MP4, com áudio do computador, microfone e webcam opcional.
 
 ## Começar
 
@@ -38,17 +38,29 @@ A exportação abre uma caixa de diálogo e não instala a configuração automa
 | ----------------------- | ------------------------------------------------------------- |
 | Vídeo                   | Somente a janela do jogo, até 1920 × 1080, 60 FPS solicitados |
 | Áudio                   | Todo o áudio do PC + microfone padrão do Windows              |
+| Webcam                  | Opcional, quatro cantos, tamanho de 10–35% e espelhamento     |
 | Highlight               | 20 segundos antes + 10 depois do evento                       |
 | Formato                 | MP4 / H.264 / AAC                                             |
 | Salvar manualmente      | `Ctrl+Shift+F8`                                               |
 | Mostrar/ocultar overlay | `Ctrl+Shift+F9`                                               |
 | Destino                 | Pasta Vídeos do Windows → `Clutch Capture`                    |
 
-O app só começa a acessar imagem e áudio ao iniciar a captura. Os clipes ficam localmente. O buffer de vídeo usa arquivos temporários rotativos; a sessão apaga seus temporários ao encerrar normalmente. Sessões interrompidas à força podem deixar temporários no diretório temporário do Windows. Os arquivos permanentes são apenas os clipes marcados e seus metadados JSON.
+O app acessa imagem do jogo e áudio ao iniciar a captura. A webcam liga ao iniciar uma captura com câmera habilitada ou ao clicar **Testar câmera**. Os clipes ficam localmente. O buffer de vídeo usa arquivos temporários rotativos; a sessão apaga seus temporários ao encerrar normalmente. Sessões interrompidas à força podem deixar temporários no diretório temporário do Windows. Os arquivos permanentes são apenas os clipes marcados e seus metadados JSON.
+
+## Câmera no highlight
+
+1. Ative **Câmera no vídeo** e escolha a webcam ou use a câmera padrão do Windows.
+2. Clique **Testar câmera** para conferir a imagem. **Fechar prévia** libera o dispositivo sem iniciar uma gravação.
+3. Escolha um dos quatro cantos, ajuste o tamanho de 10 a 35% da largura do vídeo e selecione se deseja espelhar a câmera.
+4. Inicie a captura. A prévia principal mostra a mesma composição que será gravada no MP4.
+
+A webcam é solicitada em até 720p/30 FPS e recortada para 16:9. O vídeo do jogo mantém a configuração de 30/60 FPS. Os ajustes de câmera ficam bloqueados durante a captura. Para alterar posição ou tamanho, pare e inicie outra captura. Se a câmera ou uma fonte de áudio for desconectada, a captura é finalizada para preservar o contexto disponível.
+
+A câmera fica desligada por padrão em configurações novas. Nenhuma imagem é enviada para serviços externos pelo app.
 
 ## Estado desta versão
 
-Base inicial executável. Contém seleção de janela, mistura de áudio via Web Audio, buffer segmentado, exportação MP4, biblioteca local, configuração GSI e overlay separado.
+Versão 0.2 executável. Contém seleção de janela, composição de webcam, mistura de áudio via Web Audio, buffer segmentado, exportação MP4, biblioteca local, configuração GSI e overlay separado.
 
 - Dota: inferência de double/triple/ultra/rampage pelo aumento de eliminações em uma janela de 18 segundos. É uma heurística e pode diferir do anúncio oficial.
 - CS2: double/triple/4K/ace a partir das eliminações do jogador local na rodada.
@@ -66,6 +78,7 @@ npm run check
 npm test
 npm run test:desktop
 npm run test:capture
+npm run test:webcam
 npm run build
 npm run pack:win
 ```
@@ -74,7 +87,7 @@ npm run pack:win
 
 Os testes usam `node:test`: detector de eventos, servidor GSI autenticado e FFmpeg real com vídeo sintético. Os testes do motor verificam que o MP4 pode ser decodificado com e sem áudio.
 
-`test:desktop` verifica a abertura do Electron e a ponte IPC. `test:capture` abre por alguns segundos uma janela sintética própria, captura somente essa janela sem áudio e valida o MP4 resultante. Ambos usam dados temporários isolados. Veja [a validação desta versão](docs/validation.md).
+`test:desktop` verifica a abertura do Electron e a ponte IPC. `test:capture` abre por alguns segundos uma janela sintética própria, captura somente essa janela sem áudio e valida o MP4 resultante. `test:webcam` compõe jogo, câmera e áudio sintéticos pelo pipeline real, exporta MP4 e inspeciona pixels, espelho e movimento com o app minimizado. Os testes usam dados temporários isolados; não abrem webcam ou microfone físicos. Veja [a validação desta versão](docs/validation.md).
 
 Veja [arquitetura](docs/architecture.md) e [próximas etapas](docs/roadmap.md).
 

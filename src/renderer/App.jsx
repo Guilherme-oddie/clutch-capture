@@ -4,6 +4,7 @@ import {
   ArrowDownToLine,
   ArrowUpRight,
   AudioLines,
+  Camera,
   Check,
   ChevronDown,
   ChevronRight,
@@ -104,6 +105,207 @@ function ClipCard({ clip, onOpen }) {
         </span>
       </div>
     </button>
+  );
+}
+
+function CameraSettings({ state, actions }) {
+  const {
+    recording = false,
+    busy = false,
+    webcamEnabled = false,
+    webcamDeviceId = '',
+    webcamPosition = 'bottom-right',
+    webcamSize = 22,
+    webcamMirror = true,
+    cameras = [],
+    cameraPreviewStream = null,
+    cameraPreviewBusy = false,
+    cameraPreviewActive = false,
+    settingsBusy = false,
+  } = state;
+  const cameraVideoRef = useRef(null);
+  const locked = recording || busy || cameraPreviewBusy || settingsBusy;
+  const previewOpen = Boolean(cameraPreviewActive || cameraPreviewStream);
+  const positions = [
+    { value: 'top-left', label: 'Superior esquerdo' },
+    { value: 'top-right', label: 'Superior direito' },
+    { value: 'bottom-left', label: 'Inferior esquerdo' },
+    { value: 'bottom-right', label: 'Inferior direito' },
+  ];
+
+  useEffect(() => () => actions.stopCameraPreview?.(), []);
+
+  useEffect(() => {
+    const video = cameraVideoRef.current;
+    if (!video) return;
+    video.srcObject = cameraPreviewStream;
+    if (cameraPreviewStream) video.play().catch(() => {});
+    return () => {
+      video.srcObject = null;
+    };
+  }, [cameraPreviewStream, recording, webcamEnabled]);
+
+  return (
+    <div className="settings-group camera-group">
+      <label className="field-label">SUA REAÇÃO NO HIGHLIGHT</label>
+      <div className="setting-row">
+        <span className="setting-row-icon">
+          <Camera size={17} />
+        </span>
+        <div>
+          <strong>Câmera no vídeo</strong>
+          <span>Opcional, do seu jeito</span>
+        </div>
+        <Switch
+          checked={webcamEnabled}
+          onChange={(enabled) => actions.setWebcamEnabled?.(enabled)}
+          label="Incluir câmera no vídeo"
+          disabled={locked || !actions.setWebcamEnabled}
+        />
+      </div>
+      <p className="field-help camera-privacy">
+        Sua câmera entra no arquivo MP4. Ela só liga ao testar ou iniciar a captura.
+      </p>
+      {(webcamEnabled || previewOpen) && (
+        <div className="camera-controls">
+          <div className="field-label-row">
+            <label className="field-label" htmlFor="camera-device">
+              CÂMERA
+            </label>
+            <button
+              className="icon-button"
+              disabled={locked || !webcamEnabled || !actions.refreshCameras}
+              onClick={() => actions.refreshCameras?.()}
+              aria-label="Atualizar câmeras"
+              title="Atualizar câmeras"
+            >
+              <RefreshCw size={13} />
+            </button>
+          </div>
+          <div className="select-wrap">
+            <Camera size={16} />
+            <select
+              id="camera-device"
+              value={webcamDeviceId}
+              disabled={locked || !webcamEnabled || !actions.setWebcamDeviceId}
+              onChange={(event) => actions.setWebcamDeviceId?.(event.target.value)}
+            >
+              <option value="">Câmera padrão do Windows</option>
+              {webcamDeviceId && !cameras.some((camera) => camera.deviceId === webcamDeviceId) && (
+                <option value={webcamDeviceId}>Câmera selecionada indisponível</option>
+              )}
+              {cameras.map((camera, index) => (
+                <option key={camera.deviceId} value={camera.deviceId}>
+                  {camera.label || `Câmera ${index + 1}`}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} />
+          </div>
+          <button
+            className={`button camera-preview-button ${previewOpen ? 'preview-open' : ''}`}
+            disabled={
+              previewOpen
+                ? !actions.stopCameraPreview
+                : locked || !webcamEnabled || !actions.startCameraPreview
+            }
+            onClick={() =>
+              previewOpen ? actions.stopCameraPreview?.() : actions.startCameraPreview?.()
+            }
+          >
+            {cameraPreviewBusy && !previewOpen ? (
+              <LoaderCircle size={14} className="spin" />
+            ) : previewOpen ? (
+              <X size={14} />
+            ) : (
+              <Camera size={14} />
+            )}
+            {previewOpen
+              ? 'Fechar prévia'
+              : cameraPreviewBusy
+                ? 'Abrindo câmera…'
+                : 'Testar câmera'}
+          </button>
+          {cameraPreviewStream && !recording && (
+            <div className="camera-preview-frame">
+              <video
+                ref={cameraVideoRef}
+                autoPlay
+                muted
+                playsInline
+                className={webcamMirror ? 'mirrored' : ''}
+                aria-label="Prévia de teste da câmera"
+              />
+              <span className="camera-preview-label">
+                <span className="status-dot" /> Prévia da câmera
+              </span>
+            </div>
+          )}
+          {recording && (
+            <p className="field-help camera-recording-note">
+              Durante a captura, confira o enquadramento na prévia principal.
+            </p>
+          )}
+          <fieldset className="camera-position-field">
+            <legend className="field-label">POSIÇÃO NO VÍDEO</legend>
+            <div className="camera-position-grid">
+              {positions.map((position) => (
+                <button
+                  key={position.value}
+                  className={`camera-position-option ${webcamPosition === position.value ? 'selected' : ''}`}
+                  disabled={locked || !webcamEnabled || !actions.setWebcamPosition}
+                  onClick={() => actions.setWebcamPosition?.(position.value)}
+                  aria-pressed={webcamPosition === position.value}
+                  aria-label={`Posição da câmera: ${position.label.toLowerCase()}`}
+                >
+                  <span className={`camera-position-map ${position.value}`} aria-hidden="true">
+                    <span />
+                  </span>
+                  <span>{position.label}</span>
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <div className="camera-size-control">
+            <div className="field-label-row">
+              <label className="field-label" htmlFor="camera-size">
+                TAMANHO DA CÂMERA
+              </label>
+              <output htmlFor="camera-size">{webcamSize}%</output>
+            </div>
+            <input
+              id="camera-size"
+              type="range"
+              min="10"
+              max="35"
+              step="1"
+              value={webcamSize}
+              disabled={locked || !webcamEnabled || !actions.setWebcamSize}
+              onChange={(event) => actions.setWebcamSize?.(Number(event.target.value))}
+              aria-valuetext={`${webcamSize}% da largura do vídeo`}
+              style={{ '--range-progress': `${((webcamSize - 10) / 25) * 100}%` }}
+            />
+            <div className="camera-size-labels">
+              <span>10%</span>
+              <span>da largura do vídeo</span>
+              <span>35%</span>
+            </div>
+          </div>
+          <div className="setting-row camera-mirror-row">
+            <div>
+              <strong>Espelhar a câmera</strong>
+              <span>Igual à sua prévia</span>
+            </div>
+            <Switch
+              checked={webcamMirror}
+              onChange={(enabled) => actions.setWebcamMirror?.(enabled)}
+              label="Espelhar câmera no vídeo"
+              disabled={locked || !webcamEnabled || !actions.setWebcamMirror}
+            />
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -732,6 +934,7 @@ export default function App({ controller }) {
                       />
                     </div>
                   </div>
+                  <CameraSettings state={state} actions={actions} />
                   <div className="settings-group quality-group">
                     <div className="field-label-row">
                       <label className="field-label">QUALIDADE DO VÍDEO</label>

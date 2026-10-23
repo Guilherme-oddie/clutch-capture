@@ -10,3 +10,9 @@ function Dashboard() {
 }
 const overlay = new URLSearchParams(window.location.search).has('overlay');
 createRoot(document.getElementById('root')).render(overlay ? <Overlay /> : <Dashboard />);
+const webcamSmokeSource = new URLSearchParams(window.location.search).get('webcamSmoke');
+if (webcamSmokeSource) {
+  window.clutchWebcamSmoke = import('./webcam-smoke.js').then(({ runWebcamSmoke }) =>
+    runWebcamSmoke(webcamSmokeSource),
+  );
+}

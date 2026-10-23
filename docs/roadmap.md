@@ -2,7 +2,8 @@
 
 ## Validação com Guilherme
 
-- [ ] Instalar a configuração GSI na instalação real de cada jogo.
+- [x] Instalar a configuração GSI na instalação real de cada jogo.
+- [ ] Validar a webcam física junto do jogo, microfone e áudio do PC.
 - [ ] Capturar uma partida Dota 2 e uma sessão CS2 em tela cheia exclusiva.
 - [ ] Confirmar áudio do PC, Discord e microfone no arquivo final.
 - [ ] Conferir cortes 20s antes/10s depois, sincronização e primeiros segundos de buffer.

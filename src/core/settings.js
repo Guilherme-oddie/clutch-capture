@@ -6,6 +6,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   micEnabled: true,
   systemAudioEnabled: true,
   overlayEnabled: true,
+  webcamEnabled: false,
+  webcamDeviceId: '',
+  webcamPosition: 'bottom-right',
+  webcamSize: 22,
+  webcamMirror: true,
 });
 
 export const GAME_INFO = Object.freeze({
@@ -30,6 +35,18 @@ export function normalizeSettings(value = {}) {
     systemAudioEnabled:
       typeof value.systemAudioEnabled === 'boolean' ? value.systemAudioEnabled : true,
     overlayEnabled: typeof value.overlayEnabled === 'boolean' ? value.overlayEnabled : true,
+    webcamEnabled: typeof value.webcamEnabled === 'boolean' ? value.webcamEnabled : false,
+    webcamDeviceId:
+      typeof value.webcamDeviceId === 'string' && value.webcamDeviceId.length <= 256
+        ? value.webcamDeviceId
+        : '',
+    webcamPosition: ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(
+      value.webcamPosition,
+    )
+      ? value.webcamPosition
+      : 'bottom-right',
+    webcamSize: integer('webcamSize', 10, 35),
+    webcamMirror: typeof value.webcamMirror === 'boolean' ? value.webcamMirror : true,
   };
 }
 
