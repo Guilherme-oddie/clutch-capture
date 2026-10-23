@@ -1,0 +1,71 @@
+.overlay-page,
+.overlay-page body,
+.overlay-page #root {
+  margin: 0 !important;
+  padding: 0 !important;
+  min-height: 0 !important;
+  background: transparent !important;
+  overflow: hidden;
+}
+.capture-overlay {
+  box-sizing: border-box;
+  width: 322px;
+  height: 100px;
+  margin: 4px;
+  border: 1px solid #b4fa7040;
+  border-radius: 14px;
+  padding: 15px;
+  display: flex;
+  gap: 13px;
+  background: #121812ed;
+  color: #ecf6e9;
+  font-family: 'Segoe UI', sans-serif;
+}
+.overlay-symbol {
+  width: 39px;
+  height: 39px;
+  border-radius: 10px;
+  background: #b4fa70;
+  color: #152011;
+  font-weight: 900;
+  font-size: 29px;
+  position: relative;
+  text-align: center;
+}
+.overlay-symbol span {
+  position: absolute;
+  font-size: 17px;
+  right: 2px;
+  top: 0;
+}
+.overlay-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.overlay-copy strong {
+  letter-spacing: 1.4px;
+  font-size: 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.overlay-copy i {
+  width: 5px;
+  height: 5px;
+  background: #b4fa70;
+  border-radius: 50%;
+}
+.overlay-copy span {
+  font-size: 12px;
+  color: #c4d0bf;
+}
+.overlay-copy small {
+  font-size: 8px;
+  letter-spacing: 0.4px;
+  color: #94a28e;
+}
+.overlay-copy b {
+  font-weight: 400;
+  margin-left: 7px;
+}

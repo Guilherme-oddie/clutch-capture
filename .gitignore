@@ -1,0 +1,15 @@
+node_modules/
+dist/
+release/
+coverage/
+work/
+*.log
+.env
+.env.*
+!.env.example
+*.mp4
+*.webm
+*.mkv
+gamestate_integration_clutch_capture.cfg
+.DS_Store
+Thumbs.db

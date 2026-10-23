@@ -1,0 +1,883 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  ArrowDownToLine,
+  ArrowUpRight,
+  AudioLines,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  Clock3,
+  Download,
+  ExternalLink,
+  Film,
+  FolderOpen,
+  Gamepad2,
+  Keyboard,
+  LayoutDashboard,
+  LoaderCircle,
+  Mic,
+  Monitor,
+  Play,
+  Radio,
+  RefreshCw,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Video,
+  Volume2,
+  X,
+} from 'lucide-react';
+import './styles.css';
+
+const gameNames = { dota2: 'Dota 2', cs2: 'Counter-Strike 2' };
+const gameFolders = {
+  dota2: 'Steam\\steamapps\\common\\dota 2 beta\\game\\dota\\cfg\\gamestate_integration',
+  cs2: 'Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\cfg',
+};
+
+function GameMark({ game, small = false }) {
+  return (
+    <span className={`game-mark ${game} ${small ? 'small' : ''}`} aria-hidden="true">
+      {game === 'dota2' ? (
+        <svg viewBox="0 0 36 36" fill="currentColor">
+          <path d="m4 3 27 2 2 28L3 31Zm5 5 16 20 5 1L15 9Zm-1 6 1 12 9 2Zm13-4 7 9-1-10Z" />
+        </svg>
+      ) : (
+        <span>
+          CS<span className="cs-number">2</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
+function Switch({ checked, onChange, label, disabled = false }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`toggle ${checked ? 'on' : ''}`}
+    >
+      <span />
+    </button>
+  );
+}
+
+function formatTime(value = 0) {
+  const seconds = Math.max(0, Math.floor(Number(value) || 0));
+  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function dateLabel(value) {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) return 'Agora';
+  return date.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function ClipCard({ clip, onOpen }) {
+  return (
+    <button className="clip-card" onClick={() => onOpen(clip.id)}>
+      <div className={`clip-cover ${clip.game}`}>
+        <GameMark game={clip.game} />
+        <span className="clip-play">
+          <Play size={18} fill="currentColor" />
+        </span>
+        <span className="clip-duration">{formatTime(clip.durationSeconds)}</span>
+      </div>
+      <div className="clip-details">
+        <strong>{clip.label || 'Highlight'}</strong>
+        <ArrowUpRight size={16} />
+        <span>
+          {gameNames[clip.game] || 'Jogo'} · {dateLabel(clip.createdAt)}
+        </span>
+      </div>
+    </button>
+  );
+}
+
+export default function App({ controller }) {
+  const { state, actions } = controller;
+  const {
+    game = 'dota2',
+    recording = false,
+    busy = false,
+    sourceId = '',
+    sources = [],
+    micEnabled = true,
+    systemAudioEnabled = true,
+    overlayEnabled = false,
+    preSeconds = 20,
+    postSeconds = 10,
+    fps = 60,
+    bufferSeconds = 0,
+    clips = [],
+    events = [],
+    error = '',
+    notice = '',
+    gsi = {},
+    previewStream = null,
+    setupInfo = null,
+  } = state;
+  const [page, setPage] = useState('capture');
+  const [showSetup, setShowSetup] = useState(false);
+  const videoRef = useRef(null);
+  const selectedSource = sources.find((source) => source.id === sourceId);
+  const currentClips = clips.filter((clip) => clip.game === game);
+  const bufferPercent = Math.min(100, (bufferSeconds / Math.max(1, preSeconds)) * 100);
+
+  useEffect(() => {
+    if (!videoRef.current) return;
+    videoRef.current.srcObject = previewStream;
+    if (previewStream) videoRef.current.play().catch(() => {});
+  }, [previewStream, page]);
+
+  function openSetup() {
+    setPage('capture');
+    setShowSetup((value) => !value);
+  }
+
+  const setupPanel = (
+    <section className="setup-panel">
+      <div className="setup-title">
+        <span className="icon-box">
+          <Gamepad2 size={20} />
+        </span>
+        <div>
+          <h3>Conecte os eventos do {gameNames[game]}</h3>
+          <p>Uma configuração rápida para reconhecer suas jogadas.</p>
+        </div>
+      </div>
+      <ol className="setup-steps">
+        <li>
+          <span>1</span>
+          <div>
+            <strong>Exporte a configuração do jogo</strong>
+            <p>
+              O arquivo é salvo no seu PC. Depois, copie-o para a pasta abaixo na sua instalação do
+              Steam.
+            </p>
+            <code>{gameFolders[game]}</code>
+          </div>
+        </li>
+        {game === 'dota2' && (
+          <li>
+            <span>2</span>
+            <div>
+              <strong>Ative a integração no Steam</strong>
+              <p>
+                Em Dota 2 → Propriedades → Opções de inicialização, adicione{' '}
+                <code>-gamestateintegration</code>.
+              </p>
+            </div>
+          </li>
+        )}
+        <li>
+          <span>{game === 'dota2' ? '3' : '2'}</span>
+          <div>
+            <strong>Abra o jogo e entre em uma partida</strong>
+            <p>
+              A conexão aparece aqui quando o jogo começar a enviar eventos. A exportação não
+              instala o arquivo automaticamente.
+            </p>
+          </div>
+        </li>
+      </ol>
+      <div className="setup-footer">
+        <span>
+          <ShieldCheck size={14} /> Integração local com o jogo
+        </span>
+        <button className="button secondary small-button" onClick={actions.exportGsiConfig}>
+          <Download size={15} /> Exportar configuração
+        </button>
+      </div>
+      {gsi.error && <p className="setup-result">{gsi.error}</p>}
+    </section>
+  );
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <a
+          className="brand"
+          href="#"
+          onClick={(event) => {
+            event.preventDefault();
+            setPage('capture');
+          }}
+          aria-label="Clutch Capture início"
+        >
+          <span className="brand-icon">
+            <Video size={24} strokeWidth={2.6} />
+          </span>
+          <span>
+            clutch<span className="brand-subtitle">CAPTURE</span>
+          </span>
+        </a>
+        <div className="workspace-label">SEU ESTÚDIO</div>
+        <nav className="primary-nav" aria-label="Navegação principal">
+          <button className={page === 'capture' ? 'active' : ''} onClick={() => setPage('capture')}>
+            <LayoutDashboard size={19} /> Visão geral <span className="nav-active-dot" />
+          </button>
+          <button className={page === 'library' ? 'active' : ''} onClick={() => setPage('library')}>
+            <Film size={19} /> Meus highlights <span className="nav-count">{clips.length}</span>
+          </button>
+          <button
+            className={page === 'settings' ? 'active' : ''}
+            onClick={() => setPage('settings')}
+          >
+            <Settings2 size={19} /> Configurações
+          </button>
+        </nav>
+        <div className="sidebar-shortcut">
+          <span className="shortcut-icon">
+            <Keyboard size={19} />
+          </span>
+          <strong>
+            A jogada foi sua.
+            <br />O replay também.
+          </strong>
+          <p>Salve um momento a qualquer hora.</p>
+          <div className="key-combination">
+            <kbd>Ctrl</kbd>
+            <span>+</span>
+            <kbd>Shift</kbd>
+            <span>+</span>
+            <kbd>F8</kbd>
+          </div>
+        </div>
+        <div className="sidebar-bottom">
+          <button className="help-button" onClick={openSetup}>
+            <CircleHelp size={18} /> Conectar meu jogo <ArrowUpRight size={15} />
+          </button>
+          <div className="local-status">
+            <span className="status-dot" />
+            <span>Feito para o seu PC</span>
+            <span className="beta-tag">BETA</span>
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-content">
+        <header className="topbar">
+          <div className="breadcrumb">
+            Seu estúdio <ChevronRight size={14} />
+            <span>
+              {page === 'library'
+                ? 'Meus highlights'
+                : page === 'settings'
+                  ? 'Configurações'
+                  : 'Visão geral'}
+            </span>
+          </div>
+          <span className="privacy-badge">
+            <ShieldCheck size={14} /> Seus clipes ficam no seu PC
+          </span>
+        </header>
+        <div className="page-content">
+          <div className="page-heading">
+            <div>
+              <div className="eyebrow">
+                {page === 'capture'
+                  ? 'MENOS DISTRAÇÕES. MAIS JOGADAS.'
+                  : page === 'library'
+                    ? 'SEUS MELHORES MOMENTOS'
+                    : 'DO SEU JEITO'}
+              </div>
+              <h1>
+                {page === 'capture' ? (
+                  <>
+                    Você joga. A gente captura<span>.</span>
+                  </>
+                ) : page === 'library' ? (
+                  <>
+                    Meus highlights<span>.</span>
+                  </>
+                ) : (
+                  <>
+                    Seu setup, seu ritmo<span>.</span>
+                  </>
+                )}
+              </h1>
+              <p>
+                {page === 'capture'
+                  ? 'Transforme suas melhores jogadas em momentos para guardar.'
+                  : page === 'library'
+                    ? 'Cada jogada tem uma história. Reviva as suas aqui.'
+                    : 'Ajuste a captura antes de entrar na próxima partida.'}
+              </p>
+            </div>
+            <button className="button folder-button" onClick={actions.openClipsFolder}>
+              <FolderOpen size={16} />
+              <span>Abrir pasta</span>
+              <ArrowUpRight size={14} />
+            </button>
+          </div>
+
+          {error && (
+            <div role="alert" className="message error-message">
+              <CircleHelp size={17} />
+              <span>{error}</span>
+              <button aria-label="Fechar erro" onClick={actions.dismissError}>
+                <X size={16} />
+              </button>
+            </div>
+          )}
+          {notice && (
+            <div role="status" className="message notice-message">
+              <Check size={17} />
+              <span>{notice}</span>
+            </div>
+          )}
+
+          {page === 'library' ? (
+            <section className="library-panel panel">
+              <div className="section-heading">
+                <div>
+                  <h2>Biblioteca</h2>
+                  <p>
+                    {clips.length} {clips.length === 1 ? 'momento salvo' : 'momentos salvos'} no seu
+                    computador
+                  </p>
+                </div>
+                <span className="section-badge">Todos os jogos</span>
+              </div>
+              {clips.length ? (
+                <div className="clips-grid">
+                  {clips.map((clip) => (
+                    <ClipCard key={clip.id} clip={clip} onOpen={actions.openClip} />
+                  ))}
+                </div>
+              ) : (
+                <div className="library-empty">
+                  <span className="empty-icon">
+                    <Film size={32} />
+                  </span>
+                  <h3>Sua coleção começa com uma jogada</h3>
+                  <p>
+                    Inicie a captura e salve seu primeiro highlight.
+                    <br />
+                    Seus vídeos aparecerão aqui, prontos para assistir.
+                  </p>
+                  <button className="button primary" onClick={() => setPage('capture')}>
+                    <Video size={17} /> Ir para captura
+                  </button>
+                </div>
+              )}
+            </section>
+          ) : (
+            <div className={`dashboard-grid ${page === 'settings' ? 'settings-layout' : ''}`}>
+              <div className="main-column">
+                {page === 'capture' && (
+                  <>
+                    <section className="preview-panel panel">
+                      <div className="preview-heading">
+                        <div className="section-title">
+                          <Monitor size={17} />
+                          <h2>Prévia da captura</h2>
+                        </div>
+                        <span className={`capture-status ${recording ? 'is-live' : ''}`}>
+                          <span className="status-dot" />
+                          {recording ? 'Captura ativa' : 'Em espera'}
+                        </span>
+                      </div>
+                      <div className={`video-stage ${previewStream ? 'has-stream' : ''}`}>
+                        <video
+                          ref={videoRef}
+                          autoPlay
+                          muted
+                          playsInline
+                          className="capture-preview"
+                          aria-label="Prévia da janela capturada"
+                        />
+                        {!previewStream && (
+                          <div className="preview-idle">
+                            <div className="preview-art">
+                              <span className="orbit orbit-one" />
+                              <span className="orbit orbit-two" />
+                              <span className="focus-corner top-left" />
+                              <span className="focus-corner top-right" />
+                              <span className="focus-corner bottom-left" />
+                              <span className="focus-corner bottom-right" />
+                              <Video size={35} strokeWidth={1.5} />
+                              <span className="art-spark">
+                                <Sparkles size={15} />
+                              </span>
+                            </div>
+                            <h3>O próximo highlight é seu.</h3>
+                            <p>
+                              Selecione a janela do jogo e inicie a captura.
+                              <br />A gente cuida dos segundos que importam.
+                            </p>
+                          </div>
+                        )}
+                        <div className="preview-top-label">
+                          <GameMark game={game} small />
+                          <span>{gameNames[game]}</span>
+                        </div>
+                        <div className="preview-bottom-label">
+                          <span className={`preview-indicator ${recording ? 'active' : ''}`} />
+                          {recording
+                            ? selectedSource?.name || 'Capturando janela do jogo'
+                            : 'Aguardando o início da captura'}
+                          <span className="preview-audio">
+                            <AudioLines size={15} />
+                            {systemAudioEnabled && micEnabled
+                              ? 'PC + Mic'
+                              : systemAudioEnabled
+                                ? 'Áudio do PC'
+                                : micEnabled
+                                  ? 'Microfone'
+                                  : 'Sem áudio'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="capture-controls">
+                        <div className="buffer-indicator">
+                          <span className="buffer-icon">
+                            <Clock3 size={19} />
+                          </span>
+                          <div>
+                            <div>
+                              <strong>{formatTime(bufferSeconds)}</strong>
+                              <span> / {formatTime(preSeconds)}</span>
+                            </div>
+                            <p>
+                              {recording
+                                ? bufferSeconds >= preSeconds
+                                  ? 'Buffer pronto para salvar'
+                                  : 'Preparando seu replay'
+                                : 'Buffer disponível'}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="control-actions">
+                          <button
+                            className="button save-button"
+                            onClick={actions.saveHighlight}
+                            disabled={!recording || busy}
+                          >
+                            <ArrowDownToLine size={17} />
+                            <span>Salvar highlight</span>
+                          </button>
+                          <button
+                            className={`button ${recording ? 'stop-button' : 'primary'}`}
+                            disabled={busy || (!recording && !sourceId)}
+                            onClick={recording ? actions.stop : actions.start}
+                          >
+                            {busy ? (
+                              <LoaderCircle className="spin" size={17} />
+                            ) : recording ? (
+                              <Square size={14} fill="currentColor" />
+                            ) : (
+                              <span className="record-dot" />
+                            )}
+                            <span>
+                              {busy
+                                ? 'Preparando…'
+                                : recording
+                                  ? 'Parar captura'
+                                  : 'Iniciar captura'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                      <div
+                        className="buffer-progress"
+                        role="progressbar"
+                        aria-label="Buffer de replay"
+                        aria-valuenow={Math.round(bufferPercent)}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <span style={{ width: `${bufferPercent}%` }} />
+                      </div>
+                    </section>
+
+                    <div className="stats-row">
+                      <div className="stat-item">
+                        <span className="stat-icon mint">
+                          <Film size={18} />
+                        </span>
+                        <div>
+                          <span>Highlights salvos</span>
+                          <strong>
+                            {String(currentClips.length).padStart(2, '0')}
+                            <small>neste jogo</small>
+                          </strong>
+                        </div>
+                      </div>
+                      <div className="stat-item">
+                        <span className="stat-icon lilac">
+                          <Clock3 size={18} />
+                        </span>
+                        <div>
+                          <span>Duração do clipe</span>
+                          <strong>
+                            {Number(preSeconds) + Number(postSeconds)}
+                            <small>segundos</small>
+                          </strong>
+                        </div>
+                      </div>
+                      <div className="stat-item">
+                        <span className="stat-icon amber">
+                          <Activity size={18} />
+                        </span>
+                        <div>
+                          <span>Eventos do jogo</span>
+                          <strong className="connection-value">
+                            {gsi.connected ? 'Conectado' : 'Aguardando'}
+                            <span className={`tiny-dot ${gsi.connected ? 'connected' : ''}`} />
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    <section className="recent-section">
+                      <div className="section-heading">
+                        <div className="section-title">
+                          <h2>Últimos highlights</h2>
+                          <span className="count-pill">{clips.length}</span>
+                        </div>
+                        <button className="text-button" onClick={() => setPage('library')}>
+                          Ver biblioteca <ArrowUpRight size={15} />
+                        </button>
+                      </div>
+                      {clips.length ? (
+                        <div className="clips-grid recent-clips">
+                          {clips.slice(0, 3).map((clip) => (
+                            <ClipCard key={clip.id} clip={clip} onOpen={actions.openClip} />
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="empty-clips">
+                          <span className="empty-clips-icon">
+                            <Film size={23} />
+                            <span className="mini-plus">+</span>
+                          </span>
+                          <div>
+                            <h3>Grandes jogadas merecem replay</h3>
+                            <p>Seu primeiro highlight vai aparecer aqui. Bora pra partida?</p>
+                          </div>
+                          <span className="empty-decoration">
+                            <ChevronRight size={19} />
+                          </span>
+                        </div>
+                      )}
+                    </section>
+
+                    <section className="events-section panel">
+                      <div className="section-heading">
+                        <div className="section-title">
+                          <Activity size={16} />
+                          <h2>Atividade do jogo</h2>
+                        </div>
+                        <span className="section-meta">Em tempo real</span>
+                      </div>
+                      {events.length ? (
+                        <div className="events-list">
+                          {events.slice(0, 5).map((event) => (
+                            <div className="event-row" key={event.id}>
+                              <span className="event-icon">
+                                <Sparkles size={14} />
+                              </span>
+                              <strong>{event.label}</strong>
+                              <span className="event-game">{gameNames[event.game] || 'Jogo'}</span>
+                              <time>{dateLabel(event.timestamp)}</time>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="empty-events">
+                          <span className="event-wait-dot" />
+                          <p>
+                            {gsi.connected
+                              ? 'Conectado. Aguardando sua próxima jogada.'
+                              : 'Aguardando eventos da partida.'}
+                          </p>
+                          <button onClick={openSetup}>
+                            Conectar jogo <ArrowUpRight size={13} />
+                          </button>
+                        </div>
+                      )}
+                    </section>
+                  </>
+                )}
+                {(showSetup || page === 'settings') && setupPanel}
+                {page === 'settings' && (
+                  <section className="panel shortcuts-panel">
+                    <div className="section-title">
+                      <Keyboard size={18} />
+                      <h2>Atalhos para continuar no jogo</h2>
+                    </div>
+                    <div>
+                      <span>Salvar highlight manualmente</span>
+                      <span className="key-combination">
+                        <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F8</kbd>
+                      </span>
+                    </div>
+                    <div>
+                      <span>Mostrar ou ocultar sobreposição</span>
+                      <span className="key-combination">
+                        <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F9</kbd>
+                      </span>
+                    </div>
+                    <p>O atalho de highlight funciona enquanto a captura estiver ativa.</p>
+                  </section>
+                )}
+              </div>
+
+              <aside className="capture-settings" aria-label="Configurações de captura">
+                <section className="settings-panel panel">
+                  <div className="settings-heading">
+                    <h2>Prepare sua captura</h2>
+                    <Settings2 size={17} />
+                  </div>
+                  <div className="settings-group game-group">
+                    <label className="field-label">SEU JOGO</label>
+                    <div className="game-picker">
+                      {['dota2', 'cs2'].map((item) => (
+                        <button
+                          key={item}
+                          disabled={recording || busy}
+                          onClick={() => actions.setGame(item)}
+                          className={`game-option ${game === item ? 'selected' : ''}`}
+                        >
+                          <GameMark game={item} />
+                          <span>{item === 'dota2' ? 'Dota 2' : 'CS2'}</span>
+                          {game === item && (
+                            <span className="game-selected-check">
+                              <Check size={10} strokeWidth={3} />
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="settings-group source-group">
+                    <div className="field-label-row">
+                      <label className="field-label" htmlFor="game-source">
+                        JANELA DO JOGO
+                      </label>
+                      <button
+                        className="icon-button"
+                        disabled={recording || busy}
+                        onClick={actions.refreshSources}
+                        aria-label="Atualizar janelas"
+                        title="Atualizar janelas"
+                      >
+                        <RefreshCw size={13} />
+                      </button>
+                    </div>
+                    <div className="select-wrap">
+                      <Monitor size={16} />
+                      <select
+                        id="game-source"
+                        disabled={recording || busy}
+                        value={sourceId}
+                        onChange={(event) => actions.selectSource(event.target.value)}
+                      >
+                        <option value="">Selecione uma janela</option>
+                        {sources.map((source) => (
+                          <option key={source.id} value={source.id}>
+                            {source.name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown size={14} />
+                    </div>
+                    <p className="field-help">Somente a janela escolhida entra no vídeo.</p>
+                  </div>
+                  <div className="settings-group audio-group">
+                    <label className="field-label">ÁUDIO DO CLIPE</label>
+                    <div className="setting-row">
+                      <span className="setting-row-icon">
+                        <Volume2 size={17} />
+                      </span>
+                      <div>
+                        <strong>Áudio do computador</strong>
+                        <span>Jogo, Discord e outros sons</span>
+                      </div>
+                      <Switch
+                        checked={systemAudioEnabled}
+                        onChange={actions.setSystemAudioEnabled}
+                        label="Capturar todo o áudio do computador"
+                        disabled={recording || busy}
+                      />
+                    </div>
+                    <div className="setting-row">
+                      <span className="setting-row-icon">
+                        <Mic size={17} />
+                      </span>
+                      <div>
+                        <strong>Seu microfone</strong>
+                        <span>Sua reação também conta</span>
+                      </div>
+                      <Switch
+                        checked={micEnabled}
+                        onChange={actions.setMicEnabled}
+                        label="Capturar microfone"
+                        disabled={recording || busy}
+                      />
+                    </div>
+                  </div>
+                  <div className="settings-group quality-group">
+                    <div className="field-label-row">
+                      <label className="field-label">QUALIDADE DO VÍDEO</label>
+                      <span className="timing-total">Até 1080p</span>
+                    </div>
+                    <div className="quality-row">
+                      <span>Quadros por segundo</span>
+                      <div className="fps-picker" role="group" aria-label="Quadros por segundo">
+                        {[30, 60].map((value) => (
+                          <button
+                            key={value}
+                            className={fps === value ? 'selected' : ''}
+                            disabled={recording || busy}
+                            onClick={() => actions.setFps(value)}
+                            aria-pressed={fps === value}
+                          >
+                            {value} FPS
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="settings-group timing-group">
+                    <div className="field-label-row">
+                      <label className="field-label">JANELA DO HIGHLIGHT</label>
+                      <span className="timing-total">
+                        {Number(preSeconds) + Number(postSeconds)}s no total
+                      </span>
+                    </div>
+                    <div className="timing-inputs">
+                      <label>
+                        <span>Antes da jogada</span>
+                        <div>
+                          <input
+                            aria-label="Segundos antes da jogada"
+                            type="number"
+                            min="5"
+                            max="60"
+                            step="5"
+                            value={preSeconds}
+                            disabled={recording || busy}
+                            onChange={(event) => {
+                              const value = Number(event.target.value);
+                              if (value >= 5 && value <= 60)
+                                actions.setTiming({ preSeconds: value, postSeconds });
+                            }}
+                          />
+                          <span>seg</span>
+                        </div>
+                      </label>
+                      <span className="timing-plus">+</span>
+                      <label>
+                        <span>Depois da jogada</span>
+                        <div>
+                          <input
+                            aria-label="Segundos depois da jogada"
+                            type="number"
+                            min="5"
+                            max="30"
+                            step="5"
+                            value={postSeconds}
+                            disabled={recording || busy}
+                            onChange={(event) => {
+                              const value = Number(event.target.value);
+                              if (value >= 5 && value <= 30)
+                                actions.setTiming({ preSeconds, postSeconds: value });
+                            }}
+                          />
+                          <span>seg</span>
+                        </div>
+                      </label>
+                    </div>
+                    <div className="timeline">
+                      <div style={{ flex: preSeconds }} />
+                      <span />
+                      <div style={{ flex: postSeconds }} />
+                    </div>
+                    <div className="timeline-label">
+                      <span>O contexto</span>
+                      <span>
+                        <Sparkles size={10} /> A jogada
+                      </span>
+                      <span>A reação</span>
+                    </div>
+                  </div>
+                  <div className="settings-group overlay-group">
+                    <div className="setting-row">
+                      <span className="setting-row-icon">
+                        <LayoutDashboard size={17} />
+                      </span>
+                      <div>
+                        <strong>Sobreposição no jogo</strong>
+                        <span>Status sempre à vista</span>
+                      </div>
+                      <Switch
+                        checked={overlayEnabled}
+                        onChange={actions.setOverlayEnabled}
+                        label="Mostrar sobreposição no jogo"
+                      />
+                    </div>
+                    <p className="overlay-help">
+                      O overlay fica separado da gravação.<span>Ctrl + Shift + F9</span>
+                      <span className="exclusive-note">
+                        Em tela cheia exclusiva, o overlay pode não aparecer.
+                      </span>
+                    </p>
+                  </div>
+                </section>
+                <section className={`integration-card ${gsi.connected ? 'is-connected' : ''}`}>
+                  <div className="integration-top">
+                    <span className="integration-icon">
+                      <Radio size={18} />
+                    </span>
+                    <span className={`integration-status ${gsi.connected ? 'connected' : ''}`}>
+                      <span className="status-dot" />
+                      {gsi.connected ? 'Conectado' : 'Configure uma vez'}
+                    </span>
+                  </div>
+                  <h3>
+                    {gsi.connected
+                      ? `${gsi.playerName || 'Jogo'} conectado`
+                      : 'A jogada acontece. O clipe vem.'}
+                  </h3>
+                  <p>
+                    {gsi.connected
+                      ? 'Recebendo eventos da partida. Inicie a captura para guardar os momentos.'
+                      : 'Conecte os eventos do jogo para capturar suas eliminações automaticamente.'}
+                  </p>
+                  <button onClick={openSetup}>
+                    {gsi.connected ? 'Ver configuração' : 'Conectar meu jogo'}
+                    <ArrowUpRight size={15} />
+                  </button>
+                </section>
+              </aside>
+            </div>
+          )}
+          <footer className="page-footer">
+            <span>
+              <ShieldCheck size={12} /> Seus momentos. No seu computador.
+            </span>
+            <span>
+              CLUTCH CAPTURE <span className="footer-dot">•</span> DESKTOP BETA
+            </span>
+          </footer>
+        </div>
+      </main>
+    </div>
+  );
+}

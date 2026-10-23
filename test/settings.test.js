@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeSettings, buildGsiConfig, isGameWindow } from '../src/core/settings.js';
+
+test('bounds buffer durations and ignores arbitrary settings', () => {
+  const settings = normalizeSettings({
+    game: 'cs2',
+    preSeconds: 9000,
+    postSeconds: -50,
+    micEnabled: false,
+    authToken: 'private',
+  });
+  assert.deepEqual(settings, {
+    game: 'cs2',
+    fps: 60,
+    preSeconds: 60,
+    postSeconds: 5,
+    micEnabled: false,
+    systemAudioEnabled: true,
+    overlayEnabled: true,
+  });
+});
+test('GSI configs point at loopback and request the game fields needed for own kills', () => {
+  assert.match(buildGsiConfig('dota2', 'a'.repeat(64)), /127\.0\.0\.1:27654\/gsi/);
+  assert.match(buildGsiConfig('cs2', 'b'.repeat(64)), /"player_state" "1"/);
+  assert.throws(() => buildGsiConfig('cs2', 'a"\n'), /Token/);
+});
+test('source selection excludes monitor, browser and other-game titles', () => {
+  assert.equal(isGameWindow('dota2', 'Dota 2'), true);
+  assert.equal(isGameWindow('cs2', 'Counter-Strike 2'), true);
+  assert.equal(isGameWindow('dota2', 'Dota 2 - Google Chrome'), false);
+  assert.equal(isGameWindow('dota2', 'Guide to Dota 2'), false);
+  assert.equal(isGameWindow('cs2', 'Dota 2'), false);
+  assert.equal(isGameWindow('dota2', 'Screen 1'), false);
+});

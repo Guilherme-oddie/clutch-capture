@@ -1,0 +1,210 @@
+import { randomUUID } from 'node:crypto';
+
+const GAMES = new Set(['dota2', 'cs2']);
+const APP_IDS = { dota2: 570, cs2: 730 };
+const CONNECTION_TIMEOUT_MS = 30_000;
+const LABELS = {
+  'double-kill': 'Double kill',
+  'triple-kill': 'Triple kill',
+  'ultra-kill': 'Ultra kill',
+  rampage: 'Rampage',
+  ace: 'Ace',
+};
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function steamId(value) {
+  // SteamID64 exceeds Number.MAX_SAFE_INTEGER: never coerce a number into an ID.
+  return typeof value === 'string' && /^\d{17}$/.test(value) ? value : '';
+}
+
+function counter(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function eventType(game, kills) {
+  if (kills >= 5) return game === 'cs2' ? 'ace' : 'rampage';
+  if (kills === 4) return 'ultra-kill';
+  if (kills === 3) return 'triple-kill';
+  if (kills === 2) return 'double-kill';
+  return null;
+}
+
+/** Detect local-player multi-kills from complete GSI snapshots, without memory access. */
+export class GameEventDetector {
+  constructor({ game, now = Date.now, windowMs = 18_000, steamId: localSteamId = '' }) {
+    if (!GAMES.has(game)) throw new TypeError('Unsupported game.');
+    if (typeof now !== 'function') throw new TypeError('now must be a function.');
+    if (!Number.isFinite(windowMs) || windowMs <= 0) throw new TypeError('Invalid kill window.');
+    if (localSteamId !== '' && !steamId(localSteamId)) throw new TypeError('Invalid SteamID64.');
+    this.game = game;
+    this.now = now;
+    this.windowMs = windowMs;
+    this.localSteamId = localSteamId;
+    this.reset();
+  }
+
+  reset() {
+    this.lastSeen = null;
+    this.playerName = '';
+    this.playerSteamId = '';
+    this.context = null;
+    this.clearSequence();
+  }
+
+  clearSequence() {
+    this.previousKills = null;
+    this.previousProviderTime = null;
+    this.killTimes = [];
+    this.highestTier = 0;
+  }
+
+  getStatus() {
+    return {
+      connected: this.lastSeen !== null && this.now() - this.lastSeen <= CONNECTION_TIMEOUT_MS,
+      lastSeen: this.lastSeen,
+      playerName: this.playerName,
+      steamId: this.playerSteamId || this.localSteamId,
+      game: this.game,
+    };
+  }
+
+  localPlayer(payload) {
+    const providerId = steamId(payload.provider?.steamid);
+    const suppliedProviderId = payload.provider?.steamid;
+    if (suppliedProviderId !== undefined && !providerId) return null;
+    if (this.localSteamId && providerId && providerId !== this.localSteamId) return null;
+    const expectedId = this.localSteamId || providerId;
+    const player = payload.player;
+    if (!isRecord(player)) return null;
+
+    if (steamId(player.steamid)) {
+      if (expectedId && player.steamid !== expectedId) return null;
+      // CS2's player can be the spectated player. Dota's flat player is local,
+      // and its usual provider schema does not contain a steamid at all.
+      if (this.game === 'cs2' && !expectedId) return null;
+      return player;
+    }
+
+    // Dota spectator snapshots have player.team2.player0 etc. Never pick an
+    // arbitrary player when the local identity cannot be proven.
+    if (this.game !== 'dota2' || !expectedId) return null;
+    for (const [teamKey, team] of Object.entries(player)) {
+      if (!/^team\d+$/.test(teamKey) || !isRecord(team)) continue;
+      for (const [playerKey, candidate] of Object.entries(team)) {
+        if (
+          /^player\d+$/.test(playerKey) &&
+          isRecord(candidate) &&
+          candidate.steamid === expectedId
+        ) {
+          return candidate;
+        }
+      }
+    }
+    return null;
+  }
+
+  ingest(payload) {
+    if (!isRecord(payload) || !isRecord(payload.provider)) return [];
+    if (
+      payload.provider.appid !== undefined &&
+      Number(payload.provider.appid) !== APP_IDS[this.game]
+    )
+      return [];
+    const timestamp = this.now();
+    if (this.lastSeen !== null && timestamp - this.lastSeen > CONNECTION_TIMEOUT_MS) {
+      this.context = null;
+      this.clearSequence();
+    }
+    this.lastSeen = timestamp;
+    const player = this.localPlayer(payload);
+    if (!player || (player.activity !== undefined && player.activity !== 'playing')) {
+      this.context = null;
+      this.clearSequence();
+      return [];
+    }
+
+    const map = isRecord(payload.map) ? payload.map : {};
+    const round = isRecord(payload.round) ? payload.round : {};
+    const dotaState = map.game_state ?? map.gamestate;
+    const unavailable =
+      this.game === 'cs2'
+        ? (map.phase !== undefined && map.phase !== 'live') ||
+          (round.phase !== undefined && !['live', 'over'].includes(round.phase))
+        : dotaState !== undefined &&
+          !['DOTA_GAMERULES_STATE_PRE_GAME', 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS'].includes(
+            dotaState,
+          );
+    if (unavailable) {
+      this.context = null;
+      this.clearSequence();
+      return [];
+    }
+
+    const id = player.steamid;
+    const match = String(map.matchid ?? map.name ?? '');
+    const roundId = this.game === 'cs2' ? String(map.round ?? '') : '';
+    const context = `${id}:${match}:${roundId}`;
+    if (context !== this.context) {
+      this.clearSequence();
+      this.context = context;
+    }
+    this.playerSteamId = id;
+    this.playerName = typeof player.name === 'string' ? player.name : '';
+
+    const rawProviderTime = Number(payload.provider.timestamp);
+    const providerTime = Number.isFinite(rawProviderTime) ? rawProviderTime : null;
+    // GSI timestamps can have only one-second precision. Equal timestamps may
+    // contain distinct kills; counters deduplicate them. Older packets are stale.
+    if (
+      providerTime !== null &&
+      this.previousProviderTime !== null &&
+      providerTime < this.previousProviderTime
+    )
+      return [];
+    const kills = counter(this.game === 'cs2' ? player.state?.round_kills : player.kills);
+    if (kills === null) {
+      this.clearSequence();
+      return [];
+    }
+    this.previousProviderTime = providerTime;
+    if (this.previousKills === null || kills < this.previousKills) {
+      this.previousKills = kills;
+      this.killTimes = [];
+      this.highestTier = 0;
+      return [];
+    }
+
+    const added = kills - this.previousKills;
+    this.previousKills = kills;
+    if (!added) return [];
+    let highlightKills;
+    if (this.game === 'cs2') {
+      // Round kills are more reliable than a time window for Counter-Strike.
+      highlightKills = kills;
+    } else {
+      this.killTimes = this.killTimes.filter((time) => timestamp - time <= this.windowMs);
+      if (!this.killTimes.length) this.highestTier = 0;
+      // Only five kills are needed for the highest tier; keep memory bounded.
+      const recent = Array(Math.min(added, 5)).fill(timestamp);
+      this.killTimes = [...this.killTimes, ...recent].slice(-5);
+      highlightKills = this.killTimes.length;
+    }
+    const tier = Math.min(highlightKills, 5);
+    const type = eventType(this.game, tier);
+    if (!type || tier <= this.highestTier) return [];
+    this.highestTier = tier;
+    return [
+      {
+        id: randomUUID(),
+        game: this.game,
+        type,
+        label: LABELS[type],
+        kills: highlightKills,
+        timestamp,
+      },
+    ];
+  }
+}

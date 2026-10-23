@@ -1,0 +1,51 @@
+export const DEFAULT_SETTINGS = Object.freeze({
+  game: 'dota2',
+  preSeconds: 20,
+  postSeconds: 10,
+  fps: 60,
+  micEnabled: true,
+  systemAudioEnabled: true,
+  overlayEnabled: true,
+});
+
+export const GAME_INFO = Object.freeze({
+  dota2: {
+    name: 'Dota 2',
+    port: 27654,
+    configPath: 'game/dota/cfg/gamestate_integration/',
+    launchOption: '-gamestateintegration',
+  },
+  cs2: { name: 'Counter-Strike 2', port: 27655, configPath: 'game/csgo/cfg/', launchOption: '' },
+});
+
+export function normalizeSettings(value = {}) {
+  const integer = (key, min, max) =>
+    Number.isInteger(value[key]) ? Math.max(min, Math.min(max, value[key])) : DEFAULT_SETTINGS[key];
+  return {
+    game: value.game === 'cs2' ? 'cs2' : 'dota2',
+    fps: value.fps === 30 ? 30 : 60,
+    preSeconds: integer('preSeconds', 5, 60),
+    postSeconds: integer('postSeconds', 5, 30),
+    micEnabled: typeof value.micEnabled === 'boolean' ? value.micEnabled : true,
+    systemAudioEnabled:
+      typeof value.systemAudioEnabled === 'boolean' ? value.systemAudioEnabled : true,
+    overlayEnabled: typeof value.overlayEnabled === 'boolean' ? value.overlayEnabled : true,
+  };
+}
+
+export function isGameWindow(game, name) {
+  if (typeof name !== 'string') return false;
+  return game === 'cs2'
+    ? /^(Counter-Strike 2|Counter-Strike: Global Offensive|CS2)$/i.test(name.trim())
+    : /^Dota\s?2$/i.test(name.trim());
+}
+
+export function buildGsiConfig(game, token) {
+  if (!GAME_INFO[game]) throw new Error('Jogo inválido.');
+  if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Token inválido.');
+  const fields =
+    game === 'dota2'
+      ? ['provider', 'map', 'player', 'hero']
+      : ['provider', 'map', 'round', 'player_id', 'player_state', 'player_match_stats'];
+  return `"Clutch Capture"\n{\n  "uri" "http://127.0.0.1:${GAME_INFO[game].port}/gsi"\n  "timeout" "5.0"\n  "buffer" "0.1"\n  "throttle" "0.1"\n  "heartbeat" "5.0"\n  "auth"\n  {\n    "token" "${token}"\n  }\n  "data"\n  {\n${fields.map((field) => `    "${field}" "1"`).join('\n')}\n  }\n}\n`;
+}
