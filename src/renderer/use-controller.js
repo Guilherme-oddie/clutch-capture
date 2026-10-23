@@ -19,7 +19,6 @@ const initialState = {
   error: '',
   notice: '',
   gsi: { connected: false },
-  previewImage: '',
   cameras: [],
   microphones: [],
   captureDiagnostics: null,
@@ -36,7 +35,6 @@ export function useController() {
   const current = useRef(state);
   current.current = state;
   const capture = useRef(null);
-  const capturePreviewURL = useRef('');
   const cameraPreview = useRef(null);
   const stopCameraPreviewRef = useRef(null);
   const pendingSettings = useRef(0);
@@ -53,12 +51,6 @@ export function useController() {
     });
     return false;
   };
-  function clearCapturePreview() {
-    if (capturePreviewURL.current) URL.revokeObjectURL(capturePreviewURL.current);
-    capturePreviewURL.current = '';
-    patch({ previewImage: '' });
-  }
-
   useEffect(() => {
     if (!bridge) return;
     bridge.getInitialState().then(patch).catch(fail);
@@ -67,16 +59,7 @@ export function useController() {
         patch(value);
         if (!value.recording && !value.busy) {
           capture.current = null;
-          clearCapturePreview();
         }
-      }),
-      bridge.onCapturePreview((bytes) => {
-        if (!(bytes instanceof Uint8Array) || bytes.byteLength > 512 * 1024) return;
-        const previous = capturePreviewURL.current;
-        const next = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
-        capturePreviewURL.current = next;
-        patch({ previewImage: next });
-        if (previous) URL.revokeObjectURL(previous);
       }),
       bridge.onError((message) => fail(new Error(message))),
       bridge.onNotice((notice) => patch({ notice })),
@@ -88,7 +71,6 @@ export function useController() {
     return () => {
       unsubscribers.forEach((unsubscribe) => unsubscribe());
       stopCameraPreviewRef.current?.();
-      clearCapturePreview();
       void stopRef.current?.();
     };
   }, []);
@@ -286,7 +268,6 @@ export function useController() {
       } finally {
         if (!capture.current || capture.current === operation) {
           capture.current = null;
-          clearCapturePreview();
           patch({
             busy: false,
             recording: false,
@@ -318,7 +299,6 @@ export function useController() {
     const active = { stopping: false, startPromise: null, stopPromise: null };
     capture.current = active;
     stopCameraPreview();
-    clearCapturePreview();
     patch({ busy: true, error: '', notice: '' });
     active.startPromise = bridge.beginCapture({ sourceId });
     try {

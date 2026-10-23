@@ -2,6 +2,7 @@ import { createRecordingStream } from './capture-pipeline.js';
 import { getCameraConstraints } from './camera-source.js';
 import { getMicrophoneConstraints } from '../core/microphone-constraints.js';
 import { selectRecordingFormat, splitRecordingChunk } from '../core/recording-format.js';
+import { createCapturePreview } from './capture-preview.js';
 
 const MAX_PENDING_BYTES = 24 * 1024 * 1024;
 
@@ -36,74 +37,15 @@ export function createCaptureSession(api) {
     const preview = session.preview;
     if (!preview) return;
     session.preview = null;
-    preview.closed = true;
-    clearInterval(preview.timer);
-    preview.video.pause();
-    preview.video.srcObject = null;
-    preview.canvas.width = preview.canvas.height = 0;
+    preview.stop();
   }
 
   function enablePreview(session) {
     if (!previewEnabled || session.preview || !session.pipeline || session.stopping) return;
-    const video = document.createElement('video');
-    video.muted = true;
-    video.playsInline = true;
-    video.srcObject = session.pipeline.stream;
-    const canvas = document.createElement('canvas');
-    canvas.width = 384;
-    canvas.height = 216;
-    const context = canvas.getContext('2d', { alpha: false });
-    const preview = { video, canvas, context, timer: null, busy: false, closed: false };
-    session.preview = preview;
-    const paint = async () => {
-      if (
-        preview.closed ||
-        preview.busy ||
-        session.stopping ||
-        !previewEnabled ||
-        video.readyState < 2 ||
-        !video.videoWidth ||
-        !video.videoHeight ||
-        !context
-      )
-        return;
-      preview.busy = true;
-      try {
-        const scale = Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
-        const width = video.videoWidth * scale;
-        const height = video.videoHeight * scale;
-        context.fillStyle = '#000';
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        context.drawImage(
-          video,
-          (canvas.width - width) / 2,
-          (canvas.height - height) / 2,
-          width,
-          height,
-        );
-        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.6));
-        if (
-          !blob ||
-          preview.closed ||
-          session.stopping ||
-          session.preview !== preview ||
-          !previewEnabled
-        )
-          return;
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        if (!preview.closed && !session.stopping && session.preview === preview && previewEnabled)
-          await api.sendCapturePreview?.(bytes);
-      } catch {
-        // Preview is optional; keep the recording alive if the UI disappears.
-      } finally {
-        preview.busy = false;
-      }
-    };
-    void video
-      .play()
-      .then(paint)
-      .catch(() => {});
-    preview.timer = setInterval(() => void paint(), 500);
+    session.preview = createCapturePreview({
+      stream: session.pipeline.stream,
+      onFrame: (bytes) => api.sendCapturePreview?.(bytes),
+    });
   }
 
   function setPreviewEnabled(enabled) {

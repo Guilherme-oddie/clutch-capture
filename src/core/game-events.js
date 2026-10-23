@@ -60,6 +60,8 @@ export class GameEventDetector {
     this.lastSeen = null;
     this.playerName = '';
     this.playerSteamId = '';
+    this.detectionStatus = 'waiting';
+    this.localPlayerStatus = 'player-unavailable';
     this.context = null;
     this.clearSequence();
   }
@@ -68,9 +70,23 @@ export class GameEventDetector {
     this.closeSequence(reason, timestamp);
     this.previousKills = null;
     this.previousProviderTime = null;
-    this.killTimes = [];
+    this.killsCounter = null;
+    this.chainKills = 0;
     this.highestTier = 0;
     this.sequence = null;
+  }
+
+  /** Start recording with a fresh Dota chain, without replaying earlier kills. */
+  resetCaptureSequence(timestamp = this.now()) {
+    // CS2 groups by its real round boundary rather than a multi-kill timer.
+    if (this.game !== 'dota2') return this.getStatus();
+    this.closeSequence('recording-started', timestamp);
+    this.chainKills = 0;
+    this.highestTier = 0;
+    this.sequence = null;
+    // Keep the local-player context, counter baseline and packet ordering. The
+    // next unchanged heartbeat is still a no-op; only new kills can highlight.
+    return this.getStatus();
   }
 
   closeSequence(reason, timestamp = this.now()) {
@@ -100,12 +116,25 @@ export class GameEventDetector {
   }
 
   getStatus() {
+    const connected = this.lastSeen !== null && this.now() - this.lastSeen <= CONNECTION_TIMEOUT_MS;
     return {
-      connected: this.lastSeen !== null && this.now() - this.lastSeen <= CONNECTION_TIMEOUT_MS,
+      connected,
       lastSeen: this.lastSeen,
       playerName: this.playerName,
       steamId: this.playerSteamId || this.localSteamId,
       game: this.game,
+      // Only fixed reason codes and bounded counters reach connection diagnostics.
+      detectionStatus: connected
+        ? this.detectionStatus
+        : this.lastSeen === null
+          ? 'waiting'
+          : 'disconnected',
+      killsCounter: connected ? this.killsCounter : null,
+      sequenceKills: connected
+        ? this.game === 'dota2'
+          ? this.chainKills
+          : Math.min(this.previousKills || 0, 5)
+        : 0,
     };
   }
 
@@ -121,32 +150,48 @@ export class GameEventDetector {
     ) {
       this.closeSequence('window-expired', timestamp);
       this.sequence = null;
-      this.killTimes = [];
+      this.chainKills = 0;
       this.highestTier = 0;
     }
     return this.getStatus();
   }
 
   localPlayer(payload) {
+    this.localPlayerStatus = 'player-unavailable';
     const providerId = steamId(payload.provider?.steamid);
     const suppliedProviderId = payload.provider?.steamid;
-    if (suppliedProviderId !== undefined && !providerId) return null;
-    if (this.localSteamId && providerId && providerId !== this.localSteamId) return null;
+    if (suppliedProviderId !== undefined && !providerId) {
+      this.localPlayerStatus = 'invalid-identity';
+      return null;
+    }
+    if (this.localSteamId && providerId && providerId !== this.localSteamId) {
+      this.localPlayerStatus = 'identity-mismatch';
+      return null;
+    }
     const expectedId = this.localSteamId || providerId;
     const player = payload.player;
     if (!isRecord(player)) return null;
 
     if (steamId(player.steamid)) {
-      if (expectedId && player.steamid !== expectedId) return null;
+      if (expectedId && player.steamid !== expectedId) {
+        this.localPlayerStatus = 'identity-mismatch';
+        return null;
+      }
       // CS2's player can be the spectated player. Dota's flat player is local,
       // and its usual provider schema does not contain a steamid at all.
-      if (this.game === 'cs2' && !expectedId) return null;
+      if (this.game === 'cs2' && !expectedId) {
+        this.localPlayerStatus = 'identity-unavailable';
+        return null;
+      }
       return player;
     }
 
     // Dota spectator snapshots have player.team2.player0 etc. Never pick an
     // arbitrary player when the local identity cannot be proven.
-    if (this.game !== 'dota2' || !expectedId) return null;
+    if (this.game !== 'dota2' || !expectedId) {
+      this.localPlayerStatus = 'identity-unavailable';
+      return null;
+    }
     for (const [teamKey, team] of Object.entries(player)) {
       if (!/^team\d+$/.test(teamKey) || !isRecord(team)) continue;
       for (const [playerKey, candidate] of Object.entries(team)) {
@@ -174,6 +219,7 @@ export class GameEventDetector {
     this.lastSeen = timestamp;
     const player = this.localPlayer(payload);
     if (!player || (player.activity !== undefined && player.activity !== 'playing')) {
+      this.detectionStatus = player ? 'not-playing' : this.localPlayerStatus;
       this.context = null;
       this.clearSequence('player-unavailable', timestamp);
       return [];
@@ -191,6 +237,7 @@ export class GameEventDetector {
             dotaState,
           );
     if (unavailable) {
+      this.detectionStatus = 'game-unavailable';
       this.context = null;
       this.clearSequence(this.game === 'cs2' ? 'round-ended' : 'game-unavailable', timestamp);
       return [];
@@ -215,13 +262,18 @@ export class GameEventDetector {
       providerTime !== null &&
       this.previousProviderTime !== null &&
       providerTime < this.previousProviderTime
-    )
+    ) {
+      this.detectionStatus = 'stale-packet';
       return [];
+    }
     const kills = counter(this.game === 'cs2' ? player.state?.round_kills : player.kills);
     if (kills === null) {
+      this.detectionStatus = 'invalid-counter';
       this.clearSequence('invalid-state', timestamp);
       return [];
     }
+    this.killsCounter = kills;
+    this.detectionStatus = 'ready';
     this.previousProviderTime = providerTime;
     const finish = (detected) => {
       if (this.game === 'cs2' && round.phase === 'over') {
@@ -230,10 +282,11 @@ export class GameEventDetector {
       return detected;
     };
     if (this.previousKills === null || kills < this.previousKills) {
+      this.detectionStatus = 'baseline';
       this.closeSequence('counter-reset', timestamp);
       this.sequence = null;
       this.previousKills = kills;
-      this.killTimes = [];
+      this.chainKills = 0;
       this.highestTier = 0;
       return finish([]);
     }
@@ -246,21 +299,16 @@ export class GameEventDetector {
       // Round kills are more reliable than a time window for Counter-Strike.
       highlightKills = kills;
     } else {
-      this.killTimes = this.killTimes.filter((time) => timestamp - time <= this.windowMs);
-      if (!this.killTimes.length) {
-        this.closeSequence('window-expired', timestamp);
-        this.sequence = null;
-        this.highestTier = 0;
-      }
-      // Only five kills are needed for the highest tier; keep memory bounded.
-      const recent = Array(Math.min(added, 5)).fill(timestamp);
-      this.killTimes = [...this.killTimes, ...recent].slice(-5);
-      highlightKills = this.killTimes.length;
+      // Dota renews its multi-kill window after every kill. Older kills remain
+      // part of a live chain even when the entire fight lasts over 18 seconds.
+      // tick() expires that chain only after the latest kill's deadline.
+      this.chainKills = Math.min(this.chainKills + added, 5);
+      highlightKills = this.chainKills;
     }
     const sequence = this.sequence || this.beginSequence(timestamp);
-    if (this.game === 'dota2' && !sequence.closed) {
+    if (this.game === 'dota2') {
       sequence.expiresAt = timestamp + this.windowMs;
-      if (sequence.hadEvent) {
+      if (sequence.hadEvent && !sequence.closed) {
         this.onSequenceActivity?.({
           sequenceId: sequence.id,
           game: this.game,

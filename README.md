@@ -82,7 +82,7 @@ Uma comparação local pelo pipeline completo reproduziu o crescimento de memór
 
 Escolha o microfone do headset em **MICROFONE**; uma seleção explícita não troca silenciosamente para outro dispositivo. Os volumes do PC e microfone são independentes, com medidores durante a captura. Redução de eco e ruído atuam somente no microfone. O mix não é reproduzido pelo aplicativo.
 
-O eco relatado nos clipes reais **ainda não foi confirmado como resolvido**. Para ajudar a isolar a rota, grave um teste com **Seu microfone** desligado. Se o eco sumir, investigue a entrada de microfone e os retornos do headset. Se continuar, compare o loopback, a reprodução e o arquivo final; esse teste sozinho não identifica a causa. O cancelamento de eco do microfone não atua na trilha do computador. Confira também se outro aplicativo está monitorando o áudio.
+Após a versão 0.4, o usuário confirmou áudio e câmera bons nos arquivos gravados no seu PC. O cancelamento de eco do microfone não atua na trilha do computador. Se o eco aparecer em outra configuração, um clipe com **Seu microfone** desligado ajuda a separar a entrada de microfone do loopback e de outros aplicativos que estejam monitorando áudio.
 
 ## Um vídeo por sequência
 
@@ -96,7 +96,7 @@ Use **Excluir** no card, na visão geral ou em **Meus highlights**. O app pede c
 
 ## Estado desta versão
 
-Versão 0.4: captura em processo separado, composição WebGL com texturas reutilizadas, leitura direta dos frames, buffer H.264/AAC sem recodificação contínua no caminho MP4, exportação NVENC com fallback por software e prévia leve. Mantém seleção de janela, webcam, mistura via Web Audio, biblioteca com exclusão para a Lixeira, GSI e overlay separado.
+Versão 0.4.1: prévia de até 12 FPS isolada do dashboard, fila limitada de quadros na GPU, janela de multikill Dota renovada a cada kill e cadeia nova ao iniciar a captura. O status **Detecção pronta** confirma dados válidos do jogador e mostra o contador de abates. Mantém captura em processo separado, composição WebGL, buffer H.264/AAC, exportação NVENC, webcam, áudio, biblioteca e overlay. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da carga do PC.
 
 - Dota: inferência de double/triple/ultra/rampage pelo aumento de eliminações em uma janela de 18 segundos. É uma heurística e pode diferir do anúncio oficial.
 - CS2: double/triple/4K/ace a partir das eliminações do jogador local na rodada.

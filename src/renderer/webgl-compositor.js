@@ -107,6 +107,8 @@ export async function createWebGLCompositor(
     outputLength = 0,
     outputFrames = 0;
   let gl, program, vertices, gameSource, cameraSource, outputStream, outputTrack, timer;
+  const gpuFences = [];
+  let gpuBusyFrames = 0;
   let stopped = false,
     stoppedAt,
     errorMessage = '';
@@ -140,6 +142,9 @@ export async function createWebGLCompositor(
       sourceError: errorMessage || game?.sourceError || camera?.sourceError || '',
       compositor: 'webgl',
       textureUploads: { game: uploads[0], camera: uploads[1] },
+      gpuBusyFrames,
+      gpuFencePending: gpuFences.length > 0,
+      gpuPendingFrames: gpuFences.length,
     };
   };
   const stop = () => {
@@ -153,6 +158,7 @@ export async function createWebGLCompositor(
     outputStream?.getTracks().forEach((track) => track.stop());
     canvas.removeEventListener('webglcontextlost', lost);
     if (gl) {
+      for (const fence of gpuFences.splice(0)) gl.deleteSync(fence);
       for (const texture of textures) gl.deleteTexture(texture);
       for (const shader of shaders) gl.deleteShader(shader);
       if (vertices) gl.deleteBuffer(vertices);
@@ -336,6 +342,21 @@ export async function createWebGLCompositor(
     };
     const draw = () => {
       if (stopped) return;
+      while (gpuFences.length) {
+        // Poll the oldest submitted frame without waiting on the worker's JS
+        // thread; release completed GPU work in submission order.
+        const status = gl.clientWaitSync(gpuFences[0], 0, 0);
+        if (status === gl.TIMEOUT_EXPIRED) break;
+        if (status !== gl.ALREADY_SIGNALED && status !== gl.CONDITION_SATISFIED)
+          throw new Error('A GPU interrompeu a composição do vídeo.');
+        gl.deleteSync(gpuFences.shift());
+      }
+      // Two frames overlap CPU submission and GPU work without growing a queue
+      // when the game leaves little GPU time available.
+      if (gpuFences.length >= 2) {
+        gpuBusyFrames++;
+        return;
+      }
       const game = gameSource.getFrame();
       const camera = cameraSource.getFrame();
       if (!game || !gameSource.width || !gameSource.height) return;
@@ -349,6 +370,14 @@ export async function createWebGLCompositor(
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       if (!draws && gl.getError() !== gl.NO_ERROR)
         throw new Error('Não foi possível enviar os frames para WebGL.');
+      if (webgl2) {
+        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (!fence) throw new Error('Não foi possível acompanhar a composição na GPU.');
+        gpuFences.push(fence);
+      }
+      // This hidden renderer uses a timer instead of requestAnimationFrame;
+      // explicitly submit commands, including the fence, on both WebGL versions.
+      gl.flush();
       const after = now();
       draws++;
       totalDrawMs += after - before;

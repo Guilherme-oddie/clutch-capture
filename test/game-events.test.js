@@ -42,6 +42,80 @@ test('Dota establishes a baseline, emits increasing tiers and deduplicates snaps
   assert.deepEqual(detector.ingest(dota(14)), []);
 });
 
+test('hero-demo snapshots accept match ID zero and a local player without provider SteamID', () => {
+  let time = 1000;
+  const detector = new GameEventDetector({ game: 'dota2', now: () => time });
+  // Minimal anonymous fixture of the observed hero-demo schema. Match ID zero
+  // and an absent provider SteamID do not make a flat local player ambiguous.
+  const demo = (kills) =>
+    dota(kills, {
+      provider: { name: 'Dota 2', appid: 570, timestamp: time / 1000 },
+      map: { matchid: '0', game_state: 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS' },
+    });
+  assert.deepEqual(detector.ingest(demo(22)), []);
+  const types = [];
+  for (let kills = 23; kills <= 27; kills += 1) {
+    time += 1000;
+    types.push(...detector.ingest(demo(kills)).map((event) => event.type));
+  }
+  assert.deepEqual(types, ['double-kill', 'triple-kill', 'ultra-kill', 'rampage']);
+  assert.equal(detector.getStatus().detectionStatus, 'ready');
+  assert.equal(detector.getStatus().killsCounter, 27);
+});
+
+test('starting a recording after an idle Rampage detects only its new kills', () => {
+  let time = 0;
+  const detector = new GameEventDetector({ game: 'dota2', now: () => time });
+  detector.ingest(dota(20));
+  const [idleRampage] = detector.ingest(dota(25));
+  time = 1000;
+  assert.deepEqual(detector.ingest(dota(27)), [], 'the idle chain already reached Rampage');
+  const status = detector.resetCaptureSequence();
+  assert.equal(status.killsCounter, 27, 'the cumulative counter baseline remains intact');
+  assert.equal(status.sequenceKills, 0);
+  assert.deepEqual(detector.ingest(dota(27)), [], 'unchanged old kills cannot be replayed');
+  const events = [];
+  for (let kills = 28; kills <= 32; kills += 1) {
+    time += 1000;
+    events.push(...detector.ingest(dota(kills)));
+  }
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ['double-kill', 'triple-kill', 'ultra-kill', 'rampage'],
+  );
+  assert.notEqual(events[0].sequenceId, idleRampage.sequenceId);
+  assert.equal(new Set(events.map((event) => event.sequenceId)).size, 1);
+});
+
+test('a capture reset closes an open old chain while preserving stale-packet protection', () => {
+  const closed = [];
+  const detector = new GameEventDetector({
+    game: 'dota2',
+    onSequenceClosed: (value) => closed.push(value),
+  });
+  detector.ingest(dota(0));
+  const [oldDouble] = detector.ingest(dota(2));
+  detector.resetCaptureSequence();
+  assert.equal(closed.length, 1);
+  assert.equal(closed[0].sequenceId, oldDouble.sequenceId);
+  assert.equal(closed[0].reason, 'recording-started');
+  assert.deepEqual(detector.ingest(dota(5, { provider: { appid: 570, timestamp: 9 } })), []);
+  assert.deepEqual(detector.ingest(dota(3)), []);
+  const [nextDouble] = detector.ingest(dota(4));
+  assert.equal(nextDouble.type, 'double-kill');
+  assert.notEqual(nextDouble.sequenceId, oldDouble.sequenceId);
+});
+
+test('a capture reset preserves CS2 grouping by its existing round', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  detector.ingest(cs(0));
+  const [double] = detector.ingest(cs(2));
+  detector.resetCaptureSequence();
+  const [triple] = detector.ingest(cs(3));
+  assert.equal(triple.type, 'triple-kill');
+  assert.equal(triple.sequenceId, double.sequenceId);
+});
+
 test('Dota expires its kill window and handles batched kills', () => {
   let time = 0;
   const detector = new GameEventDetector({ game: 'dota2', now: () => time, windowMs: 1000 });
@@ -126,6 +200,9 @@ test('status reports local identity, goes stale and reset clears connection stat
     playerName: 'Jogador',
     steamId: LOCAL,
     game: 'dota2',
+    detectionStatus: 'baseline',
+    killsCounter: 0,
+    sequenceKills: 0,
   });
   time += 30_001;
   assert.equal(detector.getStatus().connected, false);
@@ -133,6 +210,27 @@ test('status reports local identity, goes stale and reset clears connection stat
   detector.reset();
   assert.equal(detector.getStatus().lastSeen, null);
   assert.equal(detector.getStatus().playerName, '');
+});
+
+test('a connected feed reports whether local kills are available for automatic detection', () => {
+  const detector = new GameEventDetector({ game: 'dota2' });
+  assert.equal(detector.getStatus().detectionStatus, 'waiting');
+  detector.ingest(dota(0, { player: {} }));
+  assert.equal(detector.getStatus().connected, true);
+  assert.equal(detector.getStatus().detectionStatus, 'identity-unavailable');
+  assert.equal(detector.getStatus().killsCounter, null);
+  detector.ingest(dota(0, { player: { steamid: LOCAL } }));
+  assert.equal(detector.getStatus().detectionStatus, 'invalid-counter');
+  detector.ingest(dota(12));
+  assert.equal(detector.getStatus().detectionStatus, 'baseline');
+  assert.equal(detector.getStatus().killsCounter, 12);
+  detector.ingest(dota(14));
+  assert.equal(detector.getStatus().detectionStatus, 'ready');
+  assert.equal(detector.getStatus().killsCounter, 14);
+  assert.equal(detector.getStatus().sequenceKills, 2);
+  detector.ingest(dota(14, { player: { steamid: LOCAL, kills: 14, activity: 'menu' } }));
+  assert.equal(detector.getStatus().detectionStatus, 'not-playing');
+  assert.equal(detector.getStatus().killsCounter, null);
 });
 
 test('malformed counters, unsafe numeric SteamIDs and invalid configuration are rejected', () => {
@@ -214,7 +312,9 @@ test('Dota activity extends a live chain without adding duplicate lower-tier eve
   time = 17_000;
   const [triple] = detector.ingest(dota(3));
   time = 20_000;
-  assert.deepEqual(detector.ingest(dota(4)), []);
+  const [ultra] = detector.ingest(dota(4));
+  assert.equal(ultra.type, 'ultra-kill');
+  assert.equal(ultra.sequenceId, triple.sequenceId);
   assert.equal(activity.at(-1).sequenceId, triple.sequenceId);
   assert.equal(activity.at(-1).sequenceExpiresAt, 38_000);
   time = 37_000;
@@ -223,6 +323,58 @@ test('Dota activity extends a live chain without adding duplicate lower-tier eve
   time = 38_000;
   detector.ingest(dota(4));
   assert.equal(closed.length, 1);
+});
+
+test('Dota counts an extended multi-kill chain from the latest kill, not from the first', () => {
+  let time = 0;
+  const detector = new GameEventDetector({ game: 'dota2', now: () => time });
+  detector.ingest(dota(10));
+  const events = [];
+  for (let kills = 11; kills <= 15; kills += 1) {
+    time += 17_000;
+    events.push(...detector.ingest(dota(kills)));
+  }
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ['double-kill', 'triple-kill', 'ultra-kill', 'rampage'],
+  );
+  assert.equal(new Set(events.map((event) => event.sequenceId)).size, 1);
+  assert.equal(events.at(-1).kills, 5);
+  assert.equal(events.at(-1).timestamp - events[0].timestamp, 51_000);
+  assert.equal(events.at(-1).sequenceClosed, true);
+});
+
+test('Dota heartbeats cannot renew a chain, and kills after its deadline start a new chain', () => {
+  let time = 0;
+  const detector = new GameEventDetector({ game: 'dota2', now: () => time });
+  detector.ingest(dota(0));
+  detector.ingest(dota(1));
+  time = 17_000;
+  assert.deepEqual(detector.ingest(dota(1)), []);
+  time = 18_001;
+  assert.deepEqual(detector.ingest(dota(2)), []);
+  time = 19_000;
+  const [double] = detector.ingest(dota(3));
+  assert.equal(double.type, 'double-kill');
+  assert.equal(double.kills, 2);
+});
+
+test('extra kills after Rampage keep the same chain quiet until the latest kill expires', () => {
+  let time = 0;
+  const detector = new GameEventDetector({ game: 'dota2', now: () => time });
+  detector.ingest(dota(0));
+  const [rampage] = detector.ingest(dota(5));
+  time = 17_000;
+  assert.deepEqual(detector.ingest(dota(6)), []);
+  time = 20_000;
+  assert.deepEqual(detector.ingest(dota(7)), []);
+  time = 37_999;
+  assert.deepEqual(detector.ingest(dota(8)), []);
+  time = 56_000;
+  assert.deepEqual(detector.ingest(dota(9)), []);
+  const [double] = detector.ingest(dota(10));
+  assert.equal(double.type, 'double-kill');
+  assert.notEqual(double.sequenceId, rampage.sequenceId);
 });
 
 test('CS2 groups a connected long round until round-over without an artificial deadline', () => {

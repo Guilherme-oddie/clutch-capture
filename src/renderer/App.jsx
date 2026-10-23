@@ -33,6 +33,9 @@ import {
   X,
 } from 'lucide-react';
 import './styles.css';
+import { CapturePreview } from './CapturePreview.jsx';
+import { CAPTURE_PREVIEW_FPS } from '../core/capture-preview.js';
+import { describeGameDetection } from './gsi-status.js';
 
 const gameNames = { dota2: 'Dota 2', cs2: 'Counter-Strike 2' };
 const gameFolders = {
@@ -552,7 +555,6 @@ export default function App({ controller }) {
     error = '',
     notice = '',
     gsi = {},
-    previewImage = '',
     setupInfo = null,
   } = state;
   const [page, setPage] = useState('capture');
@@ -823,15 +825,9 @@ export default function App({ controller }) {
                           {recording ? 'Captura ativa' : 'Em espera'}
                         </span>
                       </div>
-                      <div className={`video-stage ${previewImage ? 'has-stream' : ''}`}>
-                        {previewImage && (
-                          <img
-                            src={previewImage}
-                            className="capture-preview"
-                            alt="Prévia da janela capturada"
-                          />
-                        )}
-                        {!previewImage && (
+                      <CapturePreview
+                        recording={recording}
+                        placeholder={
                           <div className="preview-idle">
                             <div className="preview-art">
                               <span className="orbit orbit-one" />
@@ -852,7 +848,8 @@ export default function App({ controller }) {
                                 : 'Selecione a janela do jogo e inicie a captura.'}
                             </p>
                           </div>
-                        )}
+                        }
+                      >
                         <div className="preview-top-label">
                           <GameMark game={game} small />
                           <span>{gameNames[game]}</span>
@@ -873,7 +870,7 @@ export default function App({ controller }) {
                                   : 'Sem áudio'}
                           </span>
                         </div>
-                      </div>
+                      </CapturePreview>
                       <div className="capture-controls">
                         <div className="buffer-indicator">
                           <span className="buffer-icon">
@@ -968,7 +965,7 @@ export default function App({ controller }) {
                         <div>
                           <span>Eventos do jogo</span>
                           <strong className="connection-value">
-                            {gsi.connected ? 'Conectado' : 'Aguardando'}
+                            {describeGameDetection(gsi).label}
                             <span className={`tiny-dot ${gsi.connected ? 'connected' : ''}`} />
                           </strong>
                         </div>
@@ -1191,10 +1188,10 @@ export default function App({ controller }) {
                         : ''}
                       {recording
                         ? state.captureDiagnostics?.previewEnabled
-                          ? 'Prévia ativa · até 2 FPS. '
+                          ? `Prévia ativa · até ${CAPTURE_PREVIEW_FPS} FPS. `
                           : 'Prévia pausada. '
                         : 'A prévia pausa quando você volta ao jogo. '}
-                      O vídeo mantém a taxa escolhida acima.
+                      Vídeo até {fps} FPS, conforme a carga do PC.
                     </p>
                   </div>
                   <div className="settings-group timing-group">
@@ -1290,7 +1287,7 @@ export default function App({ controller }) {
                     </span>
                     <span className={`integration-status ${gsi.connected ? 'connected' : ''}`}>
                       <span className="status-dot" />
-                      {gsi.connected ? 'Conectado' : 'Configure uma vez'}
+                      {describeGameDetection(gsi).label}
                     </span>
                   </div>
                   <h3>
@@ -1298,11 +1295,7 @@ export default function App({ controller }) {
                       ? `${gsi.playerName || 'Jogo'} conectado`
                       : 'A jogada acontece. O clipe vem.'}
                   </h3>
-                  <p>
-                    {gsi.connected
-                      ? 'Recebendo eventos da partida. Inicie a captura para guardar os momentos.'
-                      : 'Conecte os eventos do jogo para capturar suas eliminações automaticamente.'}
-                  </p>
+                  <p>{describeGameDetection(gsi, recording).detail}</p>
                   <button onClick={openSetup}>
                     {gsi.connected ? 'Ver configuração' : 'Conectar meu jogo'}
                     <ArrowUpRight size={15} />

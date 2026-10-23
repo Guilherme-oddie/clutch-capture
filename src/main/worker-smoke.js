@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getWebcamLayout } from '../core/webcam-layout.js';
+import { CAPTURE_PREVIEW_FPS, CAPTURE_PREVIEW_MAX_BYTES } from '../core/capture-preview.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const assert = (condition, message) => {
@@ -265,6 +266,7 @@ export async function runWorkerSmoke({
   let sampleBusy = false;
   let monitorError;
   let heartbeat;
+  let previewPerformance;
   const config = {
     ...settings,
     game: 'dota2',
@@ -337,10 +339,10 @@ export async function runWorkerSmoke({
   try {
     await mainWindow.webContents.executeJavaScript(`(() => {
       window.__clutchWorkerSmokeUi?.stop();
-      const state = {ticks:0,maxGapMs:0,previewFrames:0,previewBytes:0,previewDecoded:0,diagnostics:0};
+      const state = {ticks:0,maxGapMs:0,previewFrames:0,previewBytes:0,previewDecoded:0,diagnostics:0,firstPreviewAt:null,lastPreviewAt:null};
       const start = performance.now(); let last = start;
       const timer = setInterval(() => { const now=performance.now(); state.ticks++; state.maxGapMs=Math.max(state.maxGapMs,now-last); last=now; },50);
-      const offPreview = window.clutch.onCapturePreview(bytes => { state.previewFrames++; state.previewBytes+=bytes.byteLength; });
+      const offPreview = window.clutch.onCapturePreview(bytes => { const at=performance.now(); state.firstPreviewAt??=at; state.lastPreviewAt=at; state.previewFrames++; state.previewBytes+=bytes.byteLength; });
       const offState = window.clutch.onState(value => { if(value.captureDiagnostics?.recordingFormat) state.diagnostics++; });
       const imageLoaded = event => { if(event.target.matches?.('img.capture-preview') && event.target.naturalWidth > 0) state.previewDecoded++; };
       document.addEventListener('load',imageLoaded,true);
@@ -386,6 +388,49 @@ export async function runWorkerSmoke({
     );
     stage = 'recording';
     await wait(6000);
+    const activePreview = await mainWindow.webContents.executeJavaScript(
+      'window.__clutchWorkerSmokeUi.read()',
+    );
+    const previewSeconds = (activePreview.lastPreviewAt - activePreview.firstPreviewAt) / 1000;
+    const previewFPS = (activePreview.previewFrames - 1) / previewSeconds;
+    const previewBytesPerSecond = activePreview.previewBytes / previewSeconds;
+    assert(
+      previewSeconds > 3 && previewFPS >= 6 && previewFPS <= CAPTURE_PREVIEW_FPS * 1.25,
+      `A prévia não manteve uma taxa fluida e limitada: ${previewFPS} FPS.`,
+    );
+    assert(
+      previewBytesPerSecond <= CAPTURE_PREVIEW_MAX_BYTES * CAPTURE_PREVIEW_FPS * 1.25,
+      `O tráfego da prévia excedeu seu limite: ${previewBytesPerSecond} bytes/s.`,
+    );
+    await mainWindow.webContents.executeJavaScript('window.clutch.setCapturePreviewEnabled(false)');
+    await wait(200);
+    const pausedPreview = await mainWindow.webContents.executeJavaScript(
+      'window.__clutchWorkerSmokeUi.read()',
+    );
+    await wait(500);
+    const stillPaused = await mainWindow.webContents.executeJavaScript(
+      'window.__clutchWorkerSmokeUi.read()',
+    );
+    assert(
+      pausedPreview.previewFrames === stillPaused.previewFrames && engine.getStatus().recording,
+      'Pausar a prévia não suspendeu seus JPEGs ou interrompeu a gravação.',
+    );
+    await mainWindow.webContents.executeJavaScript('window.clutch.setCapturePreviewEnabled(true)');
+    await wait(400);
+    const resumedPreview = await mainWindow.webContents.executeJavaScript(
+      'window.__clutchWorkerSmokeUi.read()',
+    );
+    assert(
+      resumedPreview.previewFrames > stillPaused.previewFrames,
+      'A prévia não retomou após ser reativada.',
+    );
+    previewPerformance = {
+      fps: previewFPS,
+      bytesPerSecond: previewBytesPerSecond,
+      pausedFrames: stillPaused.previewFrames - pausedPreview.previewFrames,
+      resumedFrames: resumedPreview.previewFrames - stillPaused.previewFrames,
+    };
+    checks.push('foreground-preview-rate', 'preview-bandwidth-bounded', 'preview-pause-resume');
     const event = {
       id: randomUUID(),
       type: 'manual',
@@ -469,6 +514,7 @@ export async function runWorkerSmoke({
       media,
       releases,
       heartbeat,
+      previewPerformance,
       metrics,
       notes: [
         'All camera, microphone, system audio and game sources were synthetic; no hardware API fallback.',
@@ -485,6 +531,7 @@ export async function runWorkerSmoke({
         reportPath,
         clipPath: clip.path,
         heartbeat,
+        previewPerformance,
         media,
         workerPids: report.workerPids,
       }),

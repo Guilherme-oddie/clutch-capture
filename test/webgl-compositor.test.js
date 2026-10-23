@@ -18,6 +18,10 @@ function fixture({ compile = true, glAvailable = true, webgl2 = true, subImage =
     deletedPrograms: [],
     uniforms: {},
     lost: 0,
+    syncs: [],
+    deletedSyncs: [],
+    waits: [],
+    flushes: 0,
   };
   const constants = Object.fromEntries(
     [
@@ -40,6 +44,11 @@ function fixture({ compile = true, glAvailable = true, webgl2 = true, subImage =
       'RGBA',
       'UNSIGNED_BYTE',
       'TRIANGLE_STRIP',
+      'SYNC_GPU_COMMANDS_COMPLETE',
+      'ALREADY_SIGNALED',
+      'CONDITION_SATISFIED',
+      'TIMEOUT_EXPIRED',
+      'WAIT_FAILED',
     ].map((name, index) => [name, index + 1]),
   );
   const gl = {
@@ -95,6 +104,19 @@ function fixture({ compile = true, glAvailable = true, webgl2 = true, subImage =
       calls.draws++;
     },
     getError: () => 0,
+    fenceSync: (condition, flags) => {
+      assert.equal(condition, constants.SYNC_GPU_COMMANDS_COMPLETE);
+      assert.equal(flags, 0);
+      const sync = {};
+      calls.syncs.push(sync);
+      return sync;
+    },
+    clientWaitSync: (...args) => {
+      calls.waits.push(args);
+      return gl.syncStatuses?.get(args[0]) ?? gl.waitStatus ?? constants.ALREADY_SIGNALED;
+    },
+    deleteSync: (sync) => calls.deletedSyncs.push(sync),
+    flush: () => calls.flushes++,
     getExtension: () => ({
       loseContext: () => {
         calls.lost++;
@@ -181,6 +203,7 @@ function fixture({ compile = true, glAvailable = true, webgl2 = true, subImage =
   };
   return {
     calls,
+    gl,
     canvas,
     game,
     camera,
@@ -257,6 +280,7 @@ test('only two textures are allocated and unchanged frames are not uploaded agai
   assert.equal(state.calls.deletedPrograms.length, 1);
   assert.equal(state.calls.deletedShaders.length, 2);
   assert.equal(state.calls.lost, 1);
+  assert.equal(state.calls.deletedSyncs.length, state.calls.syncs.length);
   assert.equal(state.canvas.width, 0);
 });
 
@@ -321,6 +345,8 @@ test('a video-element fallback refreshes a reused object when its media time cha
     assert.equal(state.calls.uploads.length, 3);
     assert.equal(state.calls.uniforms.u_mirror, 0);
     assert.equal(compositor.getStats().frameTracking.camera, 'video-element');
+    assert.equal(state.calls.syncs.length, 0);
+    assert.equal(state.calls.flushes, state.calls.draws);
   } finally {
     compositor.stop();
   }
@@ -346,6 +372,115 @@ test('context loss releases both sources, its output, textures and timer and rep
   assert.equal(state.outputStopped, 1);
   assert.equal(state.pendingTimers, 0);
   assert.equal(state.calls.deletedTextures.length, 2);
+  assert.equal(state.calls.deletedSyncs.length, state.calls.syncs.length);
+});
+
+test('an occupied GPU keeps two frames pending and skips uploads without blocking the worker', async () => {
+  const state = fixture();
+  const compositor = await createWebGLCompositor(
+    { gameStream: state.gameStream, cameraStream: state.cameraStream },
+    state.dependencies,
+  );
+  try {
+    state.gl.waitStatus = state.gl.TIMEOUT_EXPIRED;
+    for (let index = 1; index <= 100; index++) {
+      state.game.frame = { timestamp: index * 16_667, displayWidth: 2560, displayHeight: 1440 };
+      state.camera.frame = { timestamp: index * 16_667, displayWidth: 640, displayHeight: 480 };
+      state.step();
+    }
+    assert.equal(state.calls.draws, 2);
+    assert.equal(state.calls.uploads.length, 4);
+    assert.equal(state.calls.syncs.length, 2);
+    assert.equal(state.calls.flushes, 2);
+    assert.equal(state.calls.deletedSyncs.length, 0);
+    assert.equal(compositor.getStats().gpuBusyFrames, 99);
+    assert.equal(compositor.getStats().gpuFencePending, true);
+    assert.equal(compositor.getStats().gpuPendingFrames, 2);
+    assert.ok(state.calls.waits.every((args) => args[1] === 0 && args[2] === 0));
+    state.gl.waitStatus = state.gl.CONDITION_SATISFIED;
+    state.step();
+    assert.equal(state.calls.draws, 3);
+    assert.equal(state.calls.uploads.length, 6);
+    assert.equal(state.calls.syncs.length, 3);
+    assert.equal(state.calls.deletedSyncs.length, 2);
+    assert.equal(state.calls.flushes, 3);
+    assert.equal(compositor.getStats().gpuPendingFrames, 1);
+  } finally {
+    compositor.stop();
+  }
+  assert.equal(state.calls.deletedSyncs.length, 3);
+});
+
+test('GPU fences drain in FIFO order and stopping releases both outstanding slots', async () => {
+  const state = fixture();
+  const compositor = await createWebGLCompositor(
+    { gameStream: state.gameStream, cameraStream: state.cameraStream },
+    state.dependencies,
+  );
+  state.gl.waitStatus = state.gl.TIMEOUT_EXPIRED;
+  state.step();
+  const [first, second] = state.calls.syncs;
+  state.gl.syncStatuses = new Map([
+    [first, state.gl.TIMEOUT_EXPIRED],
+    [second, state.gl.CONDITION_SATISFIED],
+  ]);
+  const checks = state.calls.waits.length;
+  state.step();
+  assert.equal(state.calls.waits.length, checks + 1);
+  assert.equal(state.calls.waits.at(-1)[0], first);
+  assert.equal(state.calls.deletedSyncs.length, 0);
+  assert.equal(state.calls.draws, 2);
+  state.gl.syncStatuses.set(first, state.gl.CONDITION_SATISFIED);
+  state.gl.syncStatuses.set(second, state.gl.TIMEOUT_EXPIRED);
+  state.step();
+  assert.deepEqual(state.calls.deletedSyncs, [first]);
+  assert.equal(state.calls.draws, 3);
+  assert.equal(compositor.getStats().gpuPendingFrames, 2);
+  compositor.stop();
+  assert.deepEqual(state.calls.deletedSyncs, state.calls.syncs);
+  assert.equal(compositor.getStats().gpuPendingFrames, 0);
+});
+
+test('a failed GPU fence releases the session and reports an explicit recording error', async () => {
+  const state = fixture();
+  const errors = [];
+  const compositor = await createWebGLCompositor(
+    {
+      gameStream: state.gameStream,
+      cameraStream: state.cameraStream,
+      onError: (error) => errors.push(error.message),
+    },
+    state.dependencies,
+  );
+  state.gl.waitStatus = state.gl.WAIT_FAILED;
+  state.step();
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /GPU/);
+  assert.match(compositor.getStats().sourceError, /GPU/);
+  assert.equal(state.calls.draws, 1);
+  assert.equal(state.calls.deletedSyncs.length, 1);
+  assert.equal(state.game.stops, 1);
+  assert.equal(state.camera.stops, 1);
+  assert.equal(state.outputStopped, 1);
+  assert.equal(state.pendingTimers, 0);
+  compositor.stop();
+  assert.equal(state.calls.deletedSyncs.length, 1);
+});
+
+test('a GPU fence allocation failure cleans prepared textures and sources during startup', async () => {
+  const state = fixture();
+  state.gl.fenceSync = () => null;
+  await assert.rejects(
+    createWebGLCompositor(
+      { gameStream: state.gameStream, cameraStream: state.cameraStream },
+      state.dependencies,
+    ),
+    /GPU/,
+  );
+  assert.equal(state.game.stops, 1);
+  assert.equal(state.camera.stops, 1);
+  assert.equal(state.calls.deletedTextures.length, 2);
+  assert.equal(state.pendingTimers, 0);
 });
 
 test('shader or context setup failures release the already prepared cloned sources', async () => {

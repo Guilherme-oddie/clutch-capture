@@ -265,6 +265,36 @@ test('Dota upgrades one pending group after its post window, then saves only the
   assert.equal(model.exported.length, 1);
 });
 
+test('an extended real detector chain schedules only one final Rampage window', async () => {
+  const model = schedulingEngine();
+  let time = 0;
+  const detector = new GameEventDetector({
+    game: 'dota2',
+    now: () => time,
+    onSequenceClosed: (value) => model.engine.closeSequence(value),
+    onSequenceActivity: (value) => model.engine.extendSequence(value),
+  });
+  const payload = (kills) => ({
+    provider: { appid: 570 },
+    player: { steamid: '76561198000000001', kills },
+  });
+  detector.ingest(payload(0));
+  for (let kills = 1; kills <= 5; kills += 1) {
+    time = kills * 17_000;
+    model.at(time);
+    for (const event of detector.ingest(payload(kills))) model.trigger(time, event);
+    model.poll();
+    if (kills < 5) assert.equal(model.exported.length, 0);
+  }
+  await model.flush();
+  assert.equal(model.exported.length, 1);
+  assert.equal(model.exported[0].label, 'Rampage');
+  assert.equal(model.exported[0].tier, 5);
+  assert.equal(model.exported[0].start, 65);
+  assert.equal(model.exported[0].end, 95);
+  assert.equal(model.exported[0].closureReason, 'max-tier');
+});
+
 test('Dota settles a lower tier after 18 seconds and activity can extend that deadline', async () => {
   const model = schedulingEngine();
   model.trigger(20_000, tier('chain-a', 'double-kill', 'Double kill'));

@@ -29,6 +29,10 @@ import { CaptureEngine } from './capture-engine.js';
 import { listGameSources } from './game-sources.js';
 import { trashHighlight } from './highlight-files.js';
 import { createCaptureHost } from './capture-host.js';
+import {
+  CAPTURE_PREVIEW_MAX_BYTES,
+  CAPTURE_PREVIEW_MIN_INTERVAL_MS,
+} from '../core/capture-preview.js';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(dirname, '../..');
@@ -411,8 +415,8 @@ function installHandlers() {
   handleCapture('capture:preview', (bytes) => {
     if (
       !(bytes instanceof Uint8Array) ||
-      bytes.byteLength > 512 * 1024 ||
-      Date.now() - lastPreviewAt < 250
+      bytes.byteLength > CAPTURE_PREVIEW_MAX_BYTES ||
+      Date.now() - lastPreviewAt < CAPTURE_PREVIEW_MIN_INTERVAL_MS
     )
       return false;
     if (!syncCapturePreview() || !engine.getStatus().recording) return false;
@@ -459,6 +463,7 @@ function installHandlers() {
       await engine.stop();
       throw new Error('A preparação da captura foi cancelada.');
     }
+    detectors.get(settings.game)?.resetCaptureSequence();
     blocker = powerSaveBlocker.start('prevent-app-suspension');
     updateState();
     return engine.getStatus();

@@ -1,8 +1,8 @@
-# Arquitetura — versão 0.4
+# Arquitetura — versão 0.4.1
 
 ## Processos e responsabilidades
 
-- A interface React controla preferências, biblioteca e comandos. Durante a gravação, não é dona das fontes de mídia nem do compositor; recebe diagnósticos em JSON e uma prévia JPEG limitada a 2 FPS.
+- A interface React controla preferências, biblioteca e comandos. Durante a gravação, não é dona das fontes de mídia nem do compositor; recebe diagnósticos em JSON e uma prévia JPEG limitada a 12 FPS.
 - Um renderer de captura separado, criado sob demanda por `capture-host.js`, é dono de `capture-session.js`, dispositivos, Web Audio, compositor e MediaRecorder. Sua janela fica oculta, com sandbox e isolamento de contexto. É destruída depois de parar a sessão, para liberar os recursos do renderer.
 - O processo principal Electron autoriza a janela do jogo, valida remetentes IPC, coordena início/parada, FFmpeg, arquivos, atalhos, overlay e dois endpoints GSI.
 - `src/core` contém configurações, seleção do formato e detector de eventos independentes da interface. O código da aplicação permanece em JavaScript/JSX.
@@ -15,6 +15,8 @@
 4. O pipeline mistura loopback do computador e microfone. Só a entrada de microfone recebe as preferências de cancelamento de eco e redução de ruído. Ganhos e medidores por fonte antecedem um limitador; a saída termina em `MediaStreamDestination`, sem reprodução audível do mix pelo app.
 
 A webcam começa em modo Fluidez, até 640 × 480/30 FPS, com HD opcional. O compositor aplica recorte, posição e espelhamento definidos por `webcam-layout.js`. A captura continua solicitando até 1080p60, mas os FPS de entrada, de submissão ao canvas e efetivamente codificados são medidas diferentes. A C270 variou entre aproximadamente 15 e 30 FPS nos testes; a taxa nominal solicitada não elimina efeitos de iluminação, autoexposição e condições do dispositivo.
+
+No WebGL2, uma FIFO de até duas fences limita os draws pendentes na GPU. O timer verifica as fences sem espera bloqueante; quando ambas estão ocupadas, descarta a tentativa antes de enviar novas texturas. `flush()` envia os comandos explicitamente no renderer oculto, que usa timer em vez de `requestAnimationFrame`. Ao parar ou perder contexto, as fences também são liberadas. WebGL1 faz flush, mas não possui esse controle por fences. O limite mantém a fila pequena quando o jogo ocupa a GPU; nesses momentos a taxa efetiva gravada pode cair abaixo da solicitada.
 
 O caminho Canvas2D permanece somente para comparações de desenvolvimento. Um teste A/B pelo aplicativo completo usou a mesma janela sintética via WGC, C270, loopback do PC e microfone reais, com a prévia desligada. Reproduziu o crescimento de memória em Canvas2D e observou um patamar de memória com WebGL. A rodada final de dois minutos incluiu prévia alternada e exportação de highlight. Isso não mede o impacto no FPS de Dota em primeiro plano nem certifica partidas prolongadas; consulte os limites e medições em [validação](validation.md).
 
@@ -44,9 +46,9 @@ O buffer rotativo apaga segmentos antigos que não estão sendo usados. Segmento
 
 ## Prévia e interface
 
-A prévia principal usa JPEGs de 384 × 216, até duas vezes por segundo. O worker não acumula conversões concorrentes de prévia. A transmissão pausa com a interface sem foco, minimizada ou oculta, e a interface revoga as URLs de imagens substituídas. Esses JPEGs transitam apenas no IPC local e não são arquivos de clipe.
+A prévia principal amostra o stream composto por `VideoFrameSource` e usa JPEGs de 384 × 216, até 12 vezes por segundo. Conserva um frame e uma operação JPEG/IPC em voo, sem fila de conversões; cada mensagem tem no máximo 64 KiB. A transmissão pausa e libera suas fontes com a interface sem foco, minimizada ou oculta. O componente de imagem atualiza isoladamente e revoga URLs substituídas, sem renderizar o dashboard a cada frame. Esses JPEGs transitam apenas no IPC local e não são arquivos de clipe.
 
-Desenhar uma prévia a 2 FPS não reduz a solicitação de 30/60 FPS do gravador. A prévia pode mostrar menos detalhes temporais que o arquivo final. Separar os processos também impede que a composição pesada ocupe o mesmo event loop da interface; isso não elimina o compartilhamento de CPU, GPU e memória do computador. O processo principal coordena a parada e o fechamento diretamente com o worker, sem depender de uma confirmação do renderer da interface. Se esse renderer falhar, o principal também encerra a captura.
+O limite da prévia não reduz a solicitação de 30/60 FPS do gravador. A prévia continua mostrando menos detalhes temporais que o arquivo final. Separar os processos também impede que a composição pesada ocupe o mesmo event loop da interface; isso não elimina o compartilhamento de CPU, GPU e memória do computador. O processo principal coordena a parada e o fechamento diretamente com o worker, sem depender de uma confirmação do renderer da interface. Se esse renderer falhar, o principal também encerra a captura.
 
 ## Eventos e GSI
 
@@ -54,7 +56,9 @@ Jogo → HTTP POST autenticado no loopback → validação de tamanho/formato/pr
 
 O primeiro snapshot estabelece baseline. O detector rejeita outra identidade, troca de observador e pacotes antigos; reinicia ao mudar partida/rodada ou cair o contador. Dota geralmente não fornece SteamID no provider: snapshots locais planos são aceitos, estruturas de espectador exigem identidade explícita.
 
-Cada sequência recebe um UUID opaco. Dota encerra após 18 segundos sem kill ou ao atingir Rampage. CS2 encerra no fim da rodada ou Ace, sem prazo artificial enquanto o jogo continua conectado. O timer de um segundo também verifica desconexão GSI após 30 segundos sem pacote. Fechamentos por contexto, desconexão e parada liberam os pedidos pendentes. O buffer de vídeo fica em disco; rodadas longas podem prolongar sua retenção até a consolidação.
+Cada sequência recebe um UUID opaco. Dota renova sua janela após cada kill: uma luta inteira pode durar mais de 18 segundos. Encerra após 18 segundos sem kill ou ao atingir Rampage. Iniciar a gravação cria uma cadeia Dota nova preservando o contador já lido, para não herdar um Rampage fechado enquanto o app estava ocioso. CS2 encerra no fim da rodada ou Ace, sem prazo artificial enquanto o jogo continua conectado. O timer de um segundo também verifica desconexão GSI após 30 segundos sem pacote. Fechamentos por contexto, desconexão e parada liberam os pedidos pendentes. O buffer de vídeo fica em disco; rodadas longas podem prolongar sua retenção até a consolidação.
+
+O status distingue conexão HTTP de detecção pronta. A interface informa quando há dados do jogador e quantos abates foram lidos. Não há gravação de payloads GSI ou credenciais em logs do aplicativo.
 
 GSI não exige leitura de memória do jogo nem injeção no processo. O overlay é uma janela visual separada, transparente e sem foco. Tela cheia exclusiva continua sendo uma limitação de validação, não uma garantia.
 
@@ -67,4 +71,4 @@ GSI não exige leitura de memória do jogo nem injeção no processo. O overlay 
 
 Excluir resolve somente arquivos de highlights dentro da biblioteca, rejeita links simbólicos e verifica os metadados antes de chamar a Lixeira do sistema. A interface envia o ID; não escolhe caminhos de exclusão.
 
-A captura solicita qualidade, não uma quantidade garantida de FPS do jogo. Uso de hardware, fallback, modo de tela e sincronização prolongada exigem validação no ambiente real. O eco relatado em gravações reais permanece em investigação; os ajustes e testes de mistura sintética não comprovam sua resolução. Consulte [validação](validation.md).
+A captura solicita qualidade, não uma quantidade garantida de FPS do jogo. Uso de hardware, fallback, modo de tela e sincronização prolongada exigem validação no ambiente real. Após a versão 0.4, o usuário confirmou câmera e áudio bons na gravação; isso é uma validação no seu ambiente, não uma garantia para outras rotas de áudio. Consulte [validação](validation.md).

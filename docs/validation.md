@@ -109,3 +109,29 @@ A C270 entregou aproximadamente 15–30 FPS nos ensaios físicos, mesmo informan
 - A regressão de webcam com o compositor WebGL passou 15 verificações, incluindo quatro posições, modo sem câmera, espelho, movimento com app minimizado e controles independentes do áudio. O executável Windows 0.4 também passou as 18 verificações do worker, usando seu próprio FFmpeg fora do ASAR.
 - O diagnóstico do MediaRecorder confirmou H.264 por hardware nesta máquina; a enumeração do formato, sozinha, não é uma garantia para outros computadores. NVENC também foi testado por codificação real.
 - O eco relatado no jogo e na voz não foi considerado resolvido: testes de mistura não substituem um novo teste com a voz do usuário e suas rotas de áudio.
+
+## Prévia e detecção Dota — versão 0.4.1
+
+Após reiniciar o PC, o usuário confirmou que câmera e áudio ficaram bons nos vídeos da versão 0.4. Relatou prévia pouco fluida e falta de highlight automático em demonstração de herói, embora o app mostrasse conexão. Essa confirmação substitui a pendência anterior de áudio/câmera para o teste feito por ele; não certifica outras configurações ou sessões prolongadas.
+
+- A prévia passou de 2 para até 12 FPS, mantendo 384 × 216 e uma única conversão/IPC em voo. Atualiza somente seu componente de imagem. O smoke com mídia sintética passou 21 verificações: aproximadamente 10,39 FPS, 40,7 kB/s, 172 JPEGs carregados, nenhum quadro durante a pausa e retomada confirmada; maior intervalo do heartbeat da interface de 65,5 ms. Continua solicitando 60 FPS ao vídeo.
+- A janela Dota agora renova a contagem após cada abate, em vez de descartar todos os abates anteriores a 18 segundos. Testes cobrem um Rampage distribuído por 68 segundos, mantendo intervalos de 17 segundos, e o agendamento de um único clipe final.
+- Começar a gravação reinicia a cadeia Dota preservando o contador e a ordenação de pacotes. O teste de regressão demonstra que um Rampage reconhecido enquanto o app estava ocioso não bloqueia a nova captura nem reproduz kills antigas. CS2 continua seguindo a rodada.
+- O status informa separadamente conexão e disponibilidade de dados do jogador, com contador de abates. A configuração instalada foi conferida: token correspondente, loopback ativo e pacotes reais da demonstração recebidos. O schema local plano, com `matchid: "0"` e provider sem SteamID, era válido e não exigiu relaxar a validação de identidade.
+- Um teste com Dota real em demonstração, C270, áudio do PC e microfone produziu automaticamente um único **Rampage**, sem marca manual nem clipes separados de Double/Triple/Ultra. A gravação começou com abates contínuos, reproduzindo o caso de cadeia ociosa. O MP4 contém H.264/AAC, 1920 × 1080 e aproximadamente 57,13 FPS, com 12,18 segundos disponíveis; o buffer ainda estava aquecendo, portanto não comprova a janela completa de 30 segundos. O arquivo inteiro decodificou sem erros; não houve inspeção humana da qualidade do áudio dessa rodada.
+- As verificações Node passaram: 137 testes, sem skips; sintaxe, formatação, build e empacotamento aprovados.
+- O worker do executável Windows, com FIFO de fences, passou as 21 verificações de mídia sintética: aproximadamente 10,38 FPS de prévia, 40,7 kB/s, 171 JPEGs carregados, pausa sem quadros e retomada com cinco quadros. O heartbeat teve intervalo máximo de 64,9 ms. O MP4 sintético de 10 segundos manteve H.264/AAC em 1920 × 1080, câmera móvel/espelhada e ambos os tons de áudio. Os dois processos de captura do teste foram encerrados.
+
+### Diagnóstico e limite de fila na GPU
+
+Antes da proteção da fila GPU, o teste automatizado do app completo com Dota acionou a guarda de memória privada GPU de 2 GiB em cerca de 15 segundos, com prévia desligada. A câmera perdeu FPS. Isso ocorreu tanto em 1280 × 720 quanto em 640 × 480, com WebGL confirmado; reduzir a resolução não resolveu essa rodada. Parar encerrou o worker, liberou as entradas e reduziu a memória. As preferências e o token ficaram preservados.
+
+O compositor agora faz `flush()` explícito no loop de timer e limita a duas fences pendentes no WebGL2. A checagem não bloqueia o JavaScript; tentativas que excederiam essa fila são descartadas antes dos uploads. Os testes incluem FIFO, 100 tentativas com GPU ocupada, falhas de sincronização e liberação de todas as fences.
+
+Com uma fence, uma nova rodada real de 60 segundos terminou normalmente, com pico de 689,7 MiB e cerca de 647,7 MiB após parar. A câmera ficou em torno de 15 FPS em HD e um Rampage automático produziu um único MP4 de 30 segundos, 1920 × 1080, H.264/AAC, decodificado inteiro sem erros. Essa variante conservadora produziu vídeo perto de 30 FPS.
+
+A variante final com duas fences também terminou os 60 segundos sem acionar a guarda: pico de 704,5 MiB, aproximadamente 677,2 MiB médios e 655,7 MiB depois de parar. Nos últimos 50 segundos, a submissão ao canvas variou de 31 a 54 FPS, com média de 41,2 FPS, câmera perto de 15 FPS e entrada do jogo perto de 52–57 FPS. São contadores da captura, não uma comparação do FPS interno do Dota. Essa rodada final não contém um novo clipe: o comando de ataque chegou após a janela observada. A regra de eventos é a mesma da rodada que gerou Rampage. Configurações, token e biblioteca anterior foram preservados.
+
+Assim, 1080p60 continua sendo o alvo solicitado; a taxa efetiva pode cair para limitar a fila e o consumo quando a GPU está ocupada. A interface informa esse limite. Dois ensaios de um minuto não certificam uma partida prolongada. As medições representam memória privada comprometida do processo GPU, não VRAM isolada.
+
+Um A/B adicional, apenas no processo de desenvolvimento e antes da proteção, desabilitou `MediaFoundationD3D11VideoCapture`: a câmera manteve cerca de 15 FPS em HD, mas a memória ainda atingiu a guarda. A opção não foi aplicada ao aplicativo entregue e nenhuma preferência persistente foi alterada. Os ensaios reais usaram o bootstrap de diagnóstico.
