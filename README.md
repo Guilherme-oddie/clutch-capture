@@ -27,10 +27,12 @@ npm start
    - Dota 2: `game/dota/cfg/gamestate_integration/`.
    - CS2: `game/csgo/cfg/`.
 3. Para Dota 2, adicione `-gamestateintegration` nas opções de inicialização do jogo no Steam.
-4. Reinicie o jogo. Escolha sua janela no app e clique **Iniciar captura**.
+4. Reinicie o jogo e use **janela sem bordas**. Em **JANELA DO JOGO**, clique **Atualizar**, escolha a janela e clique **Iniciar captura**.
 5. Espere o buffer acumular contexto. Multikills recebidas do jogo geram clipes automaticamente; `Ctrl+Shift+F8` marca uma jogada manualmente.
 
 A exportação abre uma caixa de diálogo e não instala a configuração automaticamente. Os endpoints usam `127.0.0.1:27654` para Dota e `127.0.0.1:27655` para CS2. O arquivo inclui um token local: não o publique nem envie ao GitHub.
+
+Se a lista estiver vazia, confira o jogo selecionado e deixe sua janela aberta, sem minimizar. Nesta versão, a tela cheia exclusiva pode retirar o jogo da lista ao alternar para o app. A busca lista janelas sem capturar miniaturas e informa quando está carregando ou quando não encontrou uma janela.
 
 ## Preferências iniciais
 

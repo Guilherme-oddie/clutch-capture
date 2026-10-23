@@ -24,3 +24,13 @@ O teste de captura do Windows usou uma janela de teste com título compatível p
 - Fontes e saída de vídeo encerradas antes da exportação; o fechamento do pipeline preserva a propriedade das fontes de entrada.
 
 O teste de webcam foi separado da enumeração/captura de janelas do Windows após falhas intermitentes de WGC ao reencontrar a janela sintética. A gravação de câmera física junto a uma partida e o desempenho real em 1080p60 continuam pendentes de validação com Guilherme.
+
+## Seleção da janela — versão 0.2.1
+
+- `npm run check`, `npm test` e `npm run build` aprovados: 42 testes, sem skips. Os sete novos testes verificam enumeração sem miniaturas, filtro de títulos e IDs, registros incompletos e propagação de erros.
+- `npm run pack:win` aprovado e smoke test do executável empacotado confirmou UI e ponte IPC.
+- A busca agora solicita miniaturas 0 × 0 e não acessa a imagem das fontes. A interface mostra carregamento, lista vazia e o texto visível **Atualizar**. O início da captura fica bloqueado durante a busca.
+- Com o Dota real em tela cheia exclusiva, a enumeração encontrou a janela em primeiro plano e deixou de encontrá-la após perder o foco. Miniaturas de 480 × 270 também causaram falha de primeiro frame e demora na busca.
+- Guilherme aplicou janela sem bordas, mantendo 1920 × 1080. Após restaurar o jogo e alternar para o app sem minimizá-lo, confirmou que Dota 2 apareceu na lista. A árvore de acessibilidade do executável atualizado confirmou **JANELA DO JOGO: Dota 2**, **Iniciar captura** habilitado e GSI **Conectado**.
+
+Esta verificação confirmou seleção e recepção de eventos do Dota instalado. Não iniciou captura do jogo, áudio ou câmera física. A gravação real e o comportamento do overlay durante a captura continuam para o teste do usuário.

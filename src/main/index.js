@@ -21,12 +21,12 @@ import {
   DEFAULT_SETTINGS,
   GAME_INFO,
   normalizeSettings,
-  isGameWindow,
   buildGsiConfig,
 } from '../core/settings.js';
 import { GameEventDetector } from '../core/game-events.js';
 import { createGsiServer } from './gsi-server.js';
 import { CaptureEngine } from './capture-engine.js';
+import { listGameSources } from './game-sources.js';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(dirname, '../..');
@@ -157,11 +157,7 @@ function handle(channel, callback, allowOverlay = false) {
   });
 }
 async function gameSources() {
-  const sources = await desktopCapturer.getSources({
-    types: ['window'],
-    thumbnailSize: { width: 480, height: 270 },
-  });
-  return sources.filter((source) => isGameWindow(settings.game, source.name));
+  return listGameSources(desktopCapturer, settings.game);
 }
 function stopBlocker() {
   if (blocker !== null && powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker);
@@ -203,7 +199,6 @@ function installHandlers() {
     (await gameSources()).map((source) => ({
       id: source.id,
       name: source.name,
-      thumbnail: source.thumbnail.toDataURL(),
     })),
   );
   handle('capture:prepare', async (id) => {

@@ -317,6 +317,8 @@ export default function App({ controller }) {
     busy = false,
     sourceId = '',
     sources = [],
+    sourcesBusy = false,
+    sourceStatus = 'idle',
     micEnabled = true,
     systemAudioEnabled = true,
     overlayEnabled = false,
@@ -675,7 +677,7 @@ export default function App({ controller }) {
                           </button>
                           <button
                             className={`button ${recording ? 'stop-button' : 'primary'}`}
-                            disabled={busy || (!recording && !sourceId)}
+                            disabled={busy || (!recording && (!sourceId || sourcesBusy))}
                             onClick={recording ? actions.stop : actions.start}
                           >
                             {busy ? (
@@ -873,24 +875,31 @@ export default function App({ controller }) {
                         JANELA DO JOGO
                       </label>
                       <button
-                        className="icon-button"
-                        disabled={recording || busy}
+                        className="text-button source-refresh-button"
+                        disabled={recording || busy || sourcesBusy}
                         onClick={actions.refreshSources}
                         aria-label="Atualizar janelas"
                         title="Atualizar janelas"
                       >
-                        <RefreshCw size={13} />
+                        <RefreshCw size={13} className={sourcesBusy ? 'spin' : ''} />
+                        {sourcesBusy ? 'Buscando…' : 'Atualizar'}
                       </button>
                     </div>
                     <div className="select-wrap">
                       <Monitor size={16} />
                       <select
                         id="game-source"
-                        disabled={recording || busy}
+                        disabled={recording || busy || sourcesBusy}
                         value={sourceId}
                         onChange={(event) => actions.selectSource(event.target.value)}
                       >
-                        <option value="">Selecione uma janela</option>
+                        <option value="">
+                          {sourcesBusy
+                            ? 'Buscando janela do jogo…'
+                            : sourceStatus === 'empty'
+                              ? 'Nenhuma janela encontrada'
+                              : 'Selecione uma janela'}
+                        </option>
                         {sources.map((source) => (
                           <option key={source.id} value={source.id}>
                             {source.name}
@@ -899,7 +908,11 @@ export default function App({ controller }) {
                       </select>
                       <ChevronDown size={14} />
                     </div>
-                    <p className="field-help">Somente a janela escolhida entra no vídeo.</p>
+                    <p className="field-help">
+                      {sourceStatus === 'empty'
+                        ? 'Abra o jogo em janela sem bordas e clique em Atualizar. Janelas minimizadas podem ficar fora da lista.'
+                        : 'Somente a janela escolhida entra no vídeo.'}
+                    </p>
                   </div>
                   <div className="settings-group audio-group">
                     <label className="field-label">ÁUDIO DO CLIPE</label>

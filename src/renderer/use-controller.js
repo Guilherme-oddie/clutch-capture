@@ -9,6 +9,8 @@ const initialState = {
   busy: false,
   sourceId: '',
   sources: [],
+  sourcesBusy: false,
+  sourceStatus: 'idle',
   bufferSeconds: 0,
   pendingCount: 0,
   clips: [],
@@ -33,6 +35,7 @@ export function useController() {
   const cameraPreview = useRef(null);
   const stopCameraPreviewRef = useRef(null);
   const pendingSettings = useRef(0);
+  const sourceRequest = useRef(0);
   const stopRef = useRef(null);
   const bridge = window.clutch;
   const patch = (value) => setState((previous) => ({ ...previous, ...value }));
@@ -71,17 +74,28 @@ export function useController() {
 
   async function refreshSources() {
     if (!bridge) return needDesktop();
+    if (capture.current || current.current.busy) return;
+    const request = ++sourceRequest.current;
+    const game = current.current.game;
+    patch({ sourcesBusy: true, sourceStatus: 'loading' });
     try {
       const sources = await bridge.getSources();
+      if (request !== sourceRequest.current || game !== current.current.game) return;
       const previous = current.current.sourceId;
       patch({
         sources,
+        sourceStatus: sources.length ? 'ready' : 'empty',
         sourceId: sources.some((source) => source.id === previous)
           ? previous
           : sources[0]?.id || '',
       });
     } catch (error) {
+      if (request !== sourceRequest.current || game !== current.current.game) return;
+      patch({ sourceStatus: 'error' });
       fail(error);
+    } finally {
+      if (request === sourceRequest.current && game === current.current.game)
+        patch({ sourcesBusy: false });
     }
   }
   useEffect(() => {
@@ -263,6 +277,7 @@ export function useController() {
       !needDesktop() ||
       capture.current ||
       current.current.busy ||
+      current.current.sourcesBusy ||
       current.current.cameraPreviewBusy ||
       pendingSettings.current
     )
@@ -297,7 +312,7 @@ export function useController() {
     };
     patch({ busy: true, error: '', notice: '' });
     try {
-      await bridge.prepareSource(current.current.sourceId);
+      await bridge.prepareSource(config.sourceId);
       assertActive();
       await receiveStream(
         navigator.mediaDevices.getDisplayMedia({
