@@ -66,3 +66,46 @@ São execuções únicas e curtas. A câmera tem carga diferente no modo Fluidez
 O executável 0.3 foi empacotado e seu smoke test confirmou UI e preload/IPC. Na abertura normal, a interface mostrou os cinco clipes existentes preservados, botões **Excluir**, Dota selecionado, GSI conectado e modo **Fluidez**. As preferências existentes e o token local foram preservados. A seleção do microfone HyperX foi aplicada sem iniciar captura. O atalho **Clutch Capture** foi criado na pasta pessoal do menu Iniciar e seu destino foi conferido como o executável existente.
 
 O usuário interrompeu a automação da interface com Esc após essa configuração; não houve mais ações de interface. A confirmação nativa de exclusão não foi acionada com um clipe real: os cenários de exclusão foram validados com arquivos sintéticos e adaptador de Lixeira.
+
+## Captura, interface e memória — versão 0.4
+
+O usuário autorizou novos testes locais durante sua ausência. A gravação foi movida para um renderer descartável separado da interface. O caminho preferido grava H.264/AAC fragmentado e copia as trilhas para o buffer; somente o recorte final é recodificado, com NVENC testado no driver e alternativa x264. A interface recebe diagnósticos e JPEGs de 384 × 216 a até 2 FPS. Fechar o app finaliza pelo processo principal, sem depender de resposta da interface.
+
+### Diagnóstico com Dota instalado
+
+- Uma captura local com Dota de demonstração, C270 e HyperX produziu MP4 de 30 segundos, H.264/AAC, 1862 × 1080, com 1.704 quadros (aproximadamente 56,8 FPS efetivos). O arquivo decodificou inteiro. Biblioteca e retorno à visão geral responderam durante a captura.
+- A primeira candidata ainda usava Canvas2D. No app completo, a memória privada do processo GPU cresceu para vários GiB e a câmera caiu para 1–2 FPS. Parar liberou os recursos. Portanto, apenas separar a interface e trocar codecs não resolveu esse consumo.
+- O problema também ocorreu com prévia explicitamente desligada, overlay desligado e nenhuma exportação pendente. Com câmera desligada, mantendo áudio do PC, HyperX, IPC e FFmpeg reais, uma rodada de 30 segundos ficou entre aproximadamente 252–295 MiB no processo GPU.
+- O Dota ficou minimizado antes da comparação final. A ferramenta não conseguiu restaurá-lo; o teste final de FPS dentro do jogo permanece pendente. Não houve fallback para capturar o monitor.
+
+### Comparação controlada do compositor
+
+Uma janela própria com animação foi capturada pelo WGC do Windows, selecionando exclusivamente seu ID. A janela solicitava 1920 × 1080; o Windows a limitou à área útil, resultando em captura de 1920 × 1020. C270, áudio do computador, HyperX, processo principal, interface, IPC, buffer FFmpeg e perfil local eram reais. A janela do jogo nesta comparação era sintética; as duas variantes usaram a mesma fonte.
+
+| Compositor                                | Duração                              | Memória privada do processo GPU                               | Câmera recebida                  |
+| ----------------------------------------- | ------------------------------------ | ------------------------------------------------------------- | -------------------------------- |
+| Canvas2D                                  | Cerca de 20 s, encerrado pela guarda | Atingiu o limite de aproximadamente 2 GiB                     | Caiu de cerca de 15 para 1–2 FPS |
+| WebGL, duas texturas reutilizadas         | 45 s                                 | Pico de 664 MiB; aproximadamente 648–659 MiB após aquecimento | Cerca de 13–16 FPS estáveis      |
+| WebGL, prévia alternada e exportação real | 120 s                                | Pico de 796,9 MiB; 647,8 MiB no final                         | Cerca de 15 FPS estáveis         |
+
+WebGL passou a ser o padrão. Apenas frames novos são enviados às texturas; a resolução determina realocações. Frames descartados, clones, texturas e contexto são liberados ao parar. A alternativa Canvas2D permanece somente para comparação interna de desenvolvimento.
+
+Na rodada de 120 segundos, a prévia foi ligada/desligada quatro vezes e entregou 120 JPEGs à interface. Uma marca manual aos 30 segundos gerou um highlight pela engine real, com buffer de 20 segundos e 10 segundos posteriores, durante a captura. Durante a exportação houve redução breve nas taxas de entrada/submissão da captura, seguida de recuperação; esses contadores não medem o FPS interno do jogo. O worker foi encerrado e as preferências locais foram preservadas. O ensaio inclui WGC e dispositivos físicos, mas usa nossa janela de animação como imagem principal.
+
+Esse MP4 foi decodificado inteiro, sem avisos: 30 segundos, 1.780 frames, H.264 Main/AAC estéreo a 48 kHz, 1920 × 1020 e aproximadamente 59,33 FPS médios. Somente o clipe de teste gerado nessa rodada foi identificado na biblioteca como **Teste do Clutch Capture**; highlights anteriores foram preservados.
+
+Esses números são memória privada comprometida do processo GPU, e não uma leitura isolada da VRAM ou da RAM física exclusiva. Working sets e contadores de memória dedicada/compartilhada têm sobreposição e não devem ser somados. Os ensaios curtos não certificam uma partida de várias horas.
+
+A C270 entregou aproximadamente 15–30 FPS nos ensaios físicos, mesmo informando 30 nas configurações. A exposição automática também variou; nenhum controle global de exposição ou configuração de privacidade do Windows foi alterado. A interface distingue FPS informados, quadros recebidos, prévia e taxa solicitada ao arquivo.
+
+### Verificações de mídia e ciclo de vida
+
+- `npm run check`, `npm test` e `npm run build` aprovados na versão final: 118 testes Node, sem skips. Cobrem também cancelamento durante o probe, isolamento IPC, controle de fila e reuso/liberação das texturas WebGL.
+
+- O probe físico da C270 contou aproximadamente 30 frames/s por `MediaStreamTrackProcessor`, enquanto callbacks de apresentação de um vídeo oculto marcavam aproximadamente 1/s. O compositor passou a consumir os frames diretamente, com um único frame retido por origem.
+- A fixture WebGL verificou orientação, quatro quadrantes, recorte 16:9 e espelho com canvas, VideoFrame, TrackProcessor e WebGL1: sete casos aprovados.
+- O teste do worker usa fontes inteiramente sintéticas. Verifica PID separado da interface, descarte real do processo, reinício em outro PID, liberação das entradas antes do backend, H.264/AAC, duração, movimento e espelho no MP4, dois tons de áudio e heartbeat da interface. Não abre hardware físico.
+- O smoke final do worker passou 18 verificações: MP4 de 10 segundos em 1920 × 1080, 33 JPEGs carregados na interface sob a CSP, dois PIDs de captura encerrados e maior intervalo do heartbeat de aproximadamente 64 ms.
+- A regressão de webcam com o compositor WebGL passou 15 verificações, incluindo quatro posições, modo sem câmera, espelho, movimento com app minimizado e controles independentes do áudio. O executável Windows 0.4 também passou as 18 verificações do worker, usando seu próprio FFmpeg fora do ASAR.
+- O diagnóstico do MediaRecorder confirmou H.264 por hardware nesta máquina; a enumeração do formato, sozinha, não é uma garantia para outros computadores. NVENC também foi testado por codificação real.
+- O eco relatado no jogo e na voz não foi considerado resolvido: testes de mistura não substituem um novo teste com a voz do usuário e suas rotas de áudio.

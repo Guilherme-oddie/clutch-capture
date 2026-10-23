@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_SETTINGS, GAME_INFO } from '../core/settings.js';
-import { createRecordingStream } from './capture-pipeline.js';
-import { getMicrophoneConstraints } from '../core/microphone-constraints.js';
 import { getCameraConstraints } from './camera-source.js';
 
 const initialState = {
@@ -21,7 +19,7 @@ const initialState = {
   error: '',
   notice: '',
   gsi: { connected: false },
-  previewStream: null,
+  previewImage: '',
   cameras: [],
   microphones: [],
   captureDiagnostics: null,
@@ -38,6 +36,7 @@ export function useController() {
   const current = useRef(state);
   current.current = state;
   const capture = useRef(null);
+  const capturePreviewURL = useRef('');
   const cameraPreview = useRef(null);
   const stopCameraPreviewRef = useRef(null);
   const pendingSettings = useRef(0);
@@ -54,6 +53,11 @@ export function useController() {
     });
     return false;
   };
+  function clearCapturePreview() {
+    if (capturePreviewURL.current) URL.revokeObjectURL(capturePreviewURL.current);
+    capturePreviewURL.current = '';
+    patch({ previewImage: '' });
+  }
 
   useEffect(() => {
     if (!bridge) return;
@@ -61,11 +65,21 @@ export function useController() {
     const unsubscribers = [
       bridge.onState((value) => {
         patch(value);
-        if (!value.recording && capture.current?.recorder?.state === 'recording') {
-          void stopRef.current?.();
+        if (!value.recording && !value.busy) {
+          capture.current = null;
+          clearCapturePreview();
         }
       }),
+      bridge.onCapturePreview((bytes) => {
+        if (!(bytes instanceof Uint8Array) || bytes.byteLength > 512 * 1024) return;
+        const previous = capturePreviewURL.current;
+        const next = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+        capturePreviewURL.current = next;
+        patch({ previewImage: next });
+        if (previous) URL.revokeObjectURL(previous);
+      }),
       bridge.onError((message) => fail(new Error(message))),
+      bridge.onNotice((notice) => patch({ notice })),
       bridge.onCloseRequest(async () => {
         await stopRef.current?.();
         await bridge.finishClose();
@@ -74,13 +88,14 @@ export function useController() {
     return () => {
       unsubscribers.forEach((unsubscribe) => unsubscribe());
       stopCameraPreviewRef.current?.();
+      clearCapturePreview();
       void stopRef.current?.();
     };
   }, []);
 
   async function refreshSources() {
     if (!bridge) return needDesktop();
-    if (capture.current || current.current.busy) return;
+    if (capture.current || current.current.recording || current.current.busy) return;
     const request = ++sourceRequest.current;
     const game = current.current.game;
     patch({ sourcesBusy: true, sourceStatus: 'loading' });
@@ -177,6 +192,7 @@ export function useController() {
       !needDesktop() ||
       !current.current.webcamEnabled ||
       capture.current ||
+      current.current.recording ||
       current.current.busy ||
       pendingSettings.current ||
       cameraPreview.current
@@ -253,47 +269,35 @@ export function useController() {
     }
   }
 
-  async function releaseCaptureInputs(active) {
-    clearInterval(active.diagnosticsTimer);
-    active.display?.getTracks().forEach((track) => track.stop());
-    active.mic?.getTracks().forEach((track) => track.stop());
-    active.camera?.getTracks().forEach((track) => track.stop());
-    await active.pipeline?.stop().catch(() => {});
-  }
-
   async function stop() {
+    if (!bridge) return;
     const active = capture.current;
-    if (!active || active.stopping) return active?.stopPromise;
-    active.stopping = true;
+    if (active?.stopPromise) return active.stopPromise;
+    if (!active && !current.current.recording && !current.current.busy) return;
+    const operation = active || { stopping: false };
+    capture.current = operation;
+    operation.stopping = true;
     patch({ busy: true });
-    active.stopPromise = (async () => {
+    operation.stopPromise = (async () => {
       try {
-        if (active.recorder?.state !== 'inactive' && active.recorder) {
-          await new Promise((resolve) => {
-            active.recorder.addEventListener('stop', resolve, { once: true });
-            active.recorder.stop();
-          });
-        }
-        await releaseCaptureInputs(active);
-        await active.queue;
-        await active.engineStartPromise?.catch(() => {});
-        await bridge.stopCapture();
+        await bridge.endCapture();
       } catch (error) {
         fail(error);
       } finally {
-        await releaseCaptureInputs(active);
-        capture.current = null;
-        patch({
-          busy: false,
-          recording: false,
-          previewStream: null,
-          bufferSeconds: 0,
-          captureDiagnostics: null,
-          cameraInfo: null,
-        });
+        if (!capture.current || capture.current === operation) {
+          capture.current = null;
+          clearCapturePreview();
+          patch({
+            busy: false,
+            recording: false,
+            bufferSeconds: 0,
+            captureDiagnostics: null,
+            cameraInfo: null,
+          });
+        }
       }
     })();
-    return active.stopPromise;
+    return operation.stopPromise;
   }
   stopRef.current = stop;
 
@@ -301,194 +305,31 @@ export function useController() {
     if (
       !needDesktop() ||
       capture.current ||
+      current.current.recording ||
       current.current.busy ||
       current.current.sourcesBusy ||
       current.current.cameraPreviewBusy ||
       pendingSettings.current
     )
       return;
-    if (!current.current.sourceId)
+    const sourceId = current.current.sourceId;
+    if (!sourceId)
       return fail(new Error('Abra o jogo, atualize as janelas e selecione a janela do jogo.'));
-    const active = {
-      display: null,
-      mic: null,
-      camera: null,
-      pipeline: null,
-      engineStartPromise: null,
-      recorder: null,
-      queue: Promise.resolve(),
-      pendingBytes: 0,
-      stopping: false,
-    };
+    const active = { stopping: false, startPromise: null, stopPromise: null };
     capture.current = active;
-    const config = { ...current.current };
-    const cancelled = () => active.stopping || capture.current !== active;
-    const assertActive = () => {
-      if (cancelled()) throw new DOMException('A captura foi cancelada.', 'AbortError');
-    };
-    const receiveStream = async (promise, key) => {
-      const stream = await promise;
-      if (cancelled()) {
-        stream.getTracks().forEach((track) => track.stop());
-        assertActive();
-      }
-      active[key] = stream;
-      return stream;
-    };
+    stopCameraPreview();
+    clearCapturePreview();
     patch({ busy: true, error: '', notice: '' });
+    active.startPromise = bridge.beginCapture({ sourceId });
     try {
-      await bridge.prepareSource(config.sourceId);
-      assertActive();
-      await receiveStream(
-        navigator.mediaDevices.getDisplayMedia({
-          video: {
-            width: { max: 1920 },
-            height: { max: 1080 },
-            frameRate: { ideal: config.fps, max: config.fps },
-          },
-          audio: config.systemAudioEnabled,
-        }),
-        'display',
-      );
-      const stopForAudioLoss = () => {
-        if (capture.current === active && !active.stopping) {
-          fail(
-            new Error(
-              'Uma fonte de áudio foi desconectada. A captura será finalizada para preservar os clipes.',
-            ),
-          );
-          void stopRef.current?.();
-        }
-      };
-      active.display
-        .getAudioTracks()
-        .forEach((track) => track.addEventListener('ended', stopForAudioLoss, { once: true }));
-      active.display.getVideoTracks()[0].addEventListener(
-        'ended',
-        () => {
-          if (capture.current === active && !active.stopping) void stopRef.current?.();
-        },
-        { once: true },
-      );
-      if (config.micEnabled) {
-        try {
-          await receiveStream(
-            navigator.mediaDevices.getUserMedia(getMicrophoneConstraints(config)),
-            'mic',
-          );
-        } catch (error) {
-          if (error.name === 'AbortError') throw error;
-          throw new Error(
-            'Não foi possível abrir o microfone escolhido. Atualize a lista e selecione o dispositivo conectado.',
-          );
-        }
-        active.mic
-          .getAudioTracks()
-          .forEach((track) => track.addEventListener('ended', stopForAudioLoss, { once: true }));
-      }
-      if (config.webcamEnabled) {
-        const preview = cameraPreview.current;
-        if (
-          preview?.requestedDeviceId === config.webcamDeviceId &&
-          preview?.requestedQuality === config.webcamQuality &&
-          preview?.stream?.getVideoTracks().some((track) => track.readyState === 'live')
-        ) {
-          active.camera = preview.stream;
-          cameraPreview.current = null;
-          patch({ cameraPreviewStream: null, cameraPreviewActive: false });
-        } else {
-          stopCameraPreview();
-          await receiveStream(requestCamera(config), 'camera');
-        }
-        active.camera.getVideoTracks()[0].addEventListener(
-          'ended',
-          () => {
-            if (!active.stopping) {
-              fail(
-                new Error(
-                  'A câmera foi desconectada. A captura será finalizada para preservar os clipes.',
-                ),
-              );
-              void stopRef.current?.();
-            }
-          },
-          { once: true },
-        );
-        void refreshCameras();
-        patch({ cameraInfo: active.camera.getVideoTracks()[0].getSettings() });
-      }
-      const pipeline = await createRecordingStream({
-        displayStream: active.display,
-        microphoneStream: active.mic,
-        cameraStream: active.camera,
-        settings: config,
-      });
-      if (cancelled()) {
-        await pipeline.stop();
-        assertActive();
-      }
-      active.pipeline = pipeline;
-      const combined = active.pipeline.stream;
-      const candidates = combined.getAudioTracks().length
-        ? ['video/webm;codecs=vp8,opus', 'video/webm']
-        : ['video/webm;codecs=vp8', 'video/webm'];
-      const mimeType = candidates.find((type) => MediaRecorder.isTypeSupported(type));
-      if (!mimeType) throw new Error('Este sistema não oferece o codificador de captura esperado.');
-      active.recorder = new MediaRecorder(combined, {
-        mimeType,
-        videoBitsPerSecond: config.fps === 60 ? 12_000_000 : 8_000_000,
-        audioBitsPerSecond: 192_000,
-      });
-      active.recorder.addEventListener('dataavailable', (event) => {
-        if (!event.data.size) return;
-        active.pendingBytes += event.data.size;
-        if (active.pendingBytes > 24 * 1024 * 1024) {
-          fail(
-            new Error(
-              'O computador não acompanhou a gravação. A captura será finalizada para preservar os clipes.',
-            ),
-          );
-          void stopRef.current?.();
-          return;
-        }
-        active.queue = active.queue
-          .then(async () => {
-            try {
-              await bridge.writeChunk(new Uint8Array(await event.data.arrayBuffer()));
-            } finally {
-              active.pendingBytes -= event.data.size;
-            }
-          })
-          .catch((error) => {
-            fail(error);
-            void stopRef.current?.();
-          });
-      });
-      active.recorder.addEventListener('error', (event) => {
-        fail(event.error || new Error('A gravação foi interrompida.'));
-        void stopRef.current?.();
-      });
-      assertActive();
-      active.engineStartPromise = bridge.startCapture();
-      await active.engineStartPromise;
-      assertActive();
-      active.recorder.start(250);
-      const updateDiagnostics = () => {
-        if (capture.current === active && !active.stopping) {
-          patch({
-            captureDiagnostics: {
-              ...pipeline.getStats(),
-              microphoneName: active.mic?.getAudioTracks()[0]?.label || '',
-            },
-          });
-        }
-      };
-      updateDiagnostics();
-      active.diagnosticsTimer = setInterval(updateDiagnostics, 1000);
-      patch({ recording: true, busy: false, previewStream: combined });
+      const result = await active.startPromise;
+      if (capture.current === active && !active.stopping) patch({ ...result, busy: false });
     } catch (error) {
-      if (error.name !== 'AbortError' || !cancelled()) fail(error);
-      if (capture.current === active) await stop();
+      if (!active.stopping && error.name !== 'AbortError') fail(error);
+      if (capture.current === active && !active.stopping) {
+        capture.current = null;
+        patch({ busy: false, recording: false });
+      }
     }
   }
 
@@ -513,6 +354,8 @@ export function useController() {
       start,
       stop,
       setFps: (fps) => saveSettings({ fps }),
+      setVideoEncoder: (videoEncoder) => saveSettings({ videoEncoder }),
+      setPreviewEnabled: (enabled) => bridge?.setCapturePreviewEnabled(Boolean(enabled)),
       setWebcamEnabled: async (webcamEnabled) => {
         if (!webcamEnabled) stopCameraPreview();
         await saveSettings({ webcamEnabled });

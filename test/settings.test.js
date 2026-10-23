@@ -13,6 +13,7 @@ test('bounds buffer durations and ignores arbitrary settings', () => {
   assert.deepEqual(settings, {
     game: 'cs2',
     fps: 60,
+    videoEncoder: 'auto',
     preSeconds: 60,
     postSeconds: 5,
     micEnabled: false,

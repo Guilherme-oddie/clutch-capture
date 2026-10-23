@@ -44,6 +44,7 @@ Se a lista estiver vazia, confira o jogo selecionado e deixe sua janela aberta, 
 | Webcam                  | Modo Fluidez até 640 × 480/30 FPS, quatro cantos e espelhamento |
 | Highlight               | 20 segundos antes + 10 depois do evento                         |
 | Formato                 | MP4 / H.264 / AAC                                               |
+| Codificador             | Automático; modo de compatibilidade por CPU disponível          |
 | Salvar manualmente      | `Ctrl+Shift+F8`                                                 |
 | Mostrar/ocultar overlay | `Ctrl+Shift+F9`                                                 |
 | Destino                 | Pasta Vídeos do Windows → `Clutch Capture`                      |
@@ -55,19 +56,33 @@ O app acessa imagem do jogo e áudio ao iniciar a captura. A webcam liga ao inic
 1. Ative **Câmera no vídeo** e escolha a webcam ou use a câmera padrão do Windows.
 2. Clique **Testar câmera** para conferir a imagem. **Fechar prévia** libera o dispositivo sem iniciar uma gravação.
 3. Escolha um dos quatro cantos, ajuste o tamanho de 10 a 35% da largura do vídeo e selecione se deseja espelhar a câmera.
-4. Inicie a captura. A prévia principal mostra a mesma composição que será gravada no MP4.
+4. Inicie a captura. A prévia principal mostra amostras da composição que será gravada no MP4.
 
-A webcam usa **Fluidez**, até 640 × 480/30 FPS, por padrão. **HD** solicita até 1280 × 720/30 FPS. Ambos são recortados para 16:9 no canto do jogo. O app mostra a resolução/FPS informados pela câmera e, durante a captura, a taxa de quadros recebidos. Uma solicitação de 30 FPS não garante que o dispositivo os entregue em todas as condições. O vídeo do jogo mantém a configuração de 30/60 FPS.
+A webcam usa **Fluidez**, até 640 × 480/30 FPS, por padrão. **HD** solicita até 1280 × 720/30 FPS. Ambos são recortados para 16:9 no canto do jogo. O app mostra a resolução/FPS informados pela câmera e, durante a captura, a taxa de quadros recebidos. Uma solicitação de 30 FPS não garante que o dispositivo os entregue em todas as condições: iluminação e autoexposição podem influenciar a taxa, que variou entre aproximadamente 15 e 30 FPS nos testes com a C270. O vídeo do jogo mantém a configuração de 30/60 FPS.
 
 Os ajustes de câmera ficam bloqueados durante a captura. Para alterar posição, tamanho ou qualidade, pare e inicie outra captura. Se a câmera ou uma fonte de áudio for desconectada, a captura é finalizada para preservar o contexto disponível.
 
 A câmera fica desligada por padrão em configurações novas. Nenhuma imagem é enviada para serviços externos pelo app.
 
+## Captura e desempenho na versão 0.4
+
+A gravação roda em um processo de captura separado da interface. A prévia principal recebe JPEGs pequenos de até **2 FPS**, e pausa quando a janela perde o foco, fica minimizada ou é ocultada. Essa taxa é somente da prévia: o arquivo continua solicitando os **30/60 FPS** escolhidos. Câmera, jogo e saída têm contadores próprios; a taxa recebida pela webcam pode ser diferente da taxa do vídeo final.
+
+No modo **Automático**, o app prefere MediaRecorder H.264/AAC em MP4 fragmentado quando disponível. O FFmpeg copia essas trilhas para o buffer, evitando uma segunda codificação contínua. Na exportação do highlight, faz o recorte preciso com NVENC se um pequeno teste real do driver funcionar; usa x264 por software se o teste falhar ou se a exportação NVENC precisar de fallback.
+
+O suporte a um MIME H.264, sozinho, não comprova aceleração por hardware. Nesta máquina com RTX 5060 Ti, um diagnóstico adicional do Chromium confirmou o caminho `H264Hw`; outras máquinas podem escolher outro caminho. O modo explícito **Compatibilidade por CPU** força VP8 no MediaRecorder e x264 no FFmpeg. O mesmo caminho VP8 permanece como alternativa quando MP4/H.264 não está disponível.
+
+O compositor padrão usa **WebGL**, com duas texturas reutilizadas para jogo e câmera. Lê diretamente os frames com `MediaStreamTrackProcessor` quando disponível, mantém somente o último de cada fonte e fecha o anterior. Atualiza as texturas quando chega um frame novo, sem depender dos callbacks de exibição de um vídeo oculto. Ao parar, libera dispositivos, frames, compositor e prévia antes de finalizar os clipes; depois destrói o processo de captura. Isso libera os recursos daquela sessão, mas não implica que os caches do Chromium ou do driver voltem imediatamente ao valor inicial.
+
+Uma comparação local pelo pipeline completo reproduziu o crescimento de memória da composição anterior e manteve o WebGL estável. A rodada final durou dois minutos, alternou a prévia e exportou um highlight com NVENC. Usou uma **janela sintética capturada por WGC**, câmera C270 e áudio reais. Isso valida esse cenário controlado; a medição de FPS com Dota em primeiro plano continua pendente.
+
+1080p60 é uma solicitação, não uma garantia de fluidez ou de FPS do jogo. Resolução, composição, fontes, driver, modo de tela e carga do computador continuam influenciando o resultado. Consulte os testes e seus limites em [validação](docs/validation.md).
+
 ## Áudio e eco
 
 Escolha o microfone do headset em **MICROFONE**; uma seleção explícita não troca silenciosamente para outro dispositivo. Os volumes do PC e microfone são independentes, com medidores durante a captura. Redução de eco e ruído atuam somente no microfone. O mix não é reproduzido pelo aplicativo.
 
-Se o jogo também tiver eco, grave um teste com **Seu microfone** desligado. Se o eco sumir, o som do PC estava entrando novamente pela entrada de microfone. Se continuar, a duplicação já está na fonte do PC ou na reprodução; o cancelamento de eco do microfone não corrige essa rota. Use fones e confira se algum retorno/monitoramento de áudio está habilitado em outro aplicativo.
+O eco relatado nos clipes reais **ainda não foi confirmado como resolvido**. Para ajudar a isolar a rota, grave um teste com **Seu microfone** desligado. Se o eco sumir, investigue a entrada de microfone e os retornos do headset. Se continuar, compare o loopback, a reprodução e o arquivo final; esse teste sozinho não identifica a causa. O cancelamento de eco do microfone não atua na trilha do computador. Confira também se outro aplicativo está monitorando o áudio.
 
 ## Um vídeo por sequência
 
@@ -81,12 +96,12 @@ Use **Excluir** no card, na visão geral ou em **Meus highlights**. O app pede c
 
 ## Estado desta versão
 
-Versão 0.3 executável. Contém seleção de janela, composição de webcam, mistura de áudio via Web Audio, buffer segmentado, exportação MP4, biblioteca com exclusão para a Lixeira, configuração GSI e overlay separado.
+Versão 0.4: captura em processo separado, composição WebGL com texturas reutilizadas, leitura direta dos frames, buffer H.264/AAC sem recodificação contínua no caminho MP4, exportação NVENC com fallback por software e prévia leve. Mantém seleção de janela, webcam, mistura via Web Audio, biblioteca com exclusão para a Lixeira, GSI e overlay separado.
 
 - Dota: inferência de double/triple/ultra/rampage pelo aumento de eliminações em uma janela de 18 segundos. É uma heurística e pode diferir do anúncio oficial.
 - CS2: double/triple/4K/ace a partir das eliminações do jogador local na rodada.
 - Jogadas bonitas: atalho manual. Reconhecimento visual e regras de clutch ainda não foram implementados.
-- A captura solicita até 1080p60; o jogo, o Windows e o hardware determinam os quadros realmente disponíveis. A primeira engine usa CPU para codificar; NVENC/AMF/Quick Sync ficam para a próxima etapa.
+- A captura solicita até 1080p60; o jogo, o Windows e o hardware determinam os quadros realmente disponíveis. NVENC é testado em tempo de execução; AMF e Quick Sync ainda não possuem seleção dedicada no app.
 - Overlay no monitor principal, excluído da captura via mecanismo do Windows. Em tela cheia exclusiva ele pode não aparecer; não houve validação em partida real ou em todos os modos de captura.
 - Janelas minimizadas ou tela cheia exclusiva podem produzir imagem congelada/preta dependendo do jogo e driver. Os testes sintéticos não certificam esses modos.
 - Eventos GSI são snapshots, portanto podem agrupar eliminações ou perder transições. Os níveis da mesma sequência são consolidados no maior resultado recebido.
@@ -106,9 +121,9 @@ npm run pack:win
 
 `pack:win` gera a pasta executável em `release/win-unpacked`. O binário não tem assinatura de código nesta etapa.
 
-Para medir o compositor com fontes inteiramente sintéticas: `node scripts/profile-capture.mjs --variant=current --seconds=60 --sample=10`. O relatório separa memória privada comprometida e working set; a soma de working sets inclui páginas compartilhadas e não representa RAM física exclusiva. O teste não abre câmera/microfone, não captura um jogo e não inclui FFmpeg.
+Para reproduzir o benchmark histórico do Canvas2D com fontes inteiramente sintéticas: `node scripts/profile-capture.mjs --variant=current --seconds=60 --sample=10`. Esse script não mede o compositor WebGL padrão nem o app completo. O relatório separa memória privada comprometida e working set; a soma de working sets inclui páginas compartilhadas e não representa RAM física exclusiva. O teste não abre câmera/microfone, não captura um jogo e não inclui FFmpeg.
 
-Os testes usam `node:test`: detector de eventos, servidor GSI autenticado e FFmpeg real com vídeo sintético. Os testes do motor verificam que o MP4 pode ser decodificado com e sem áudio.
+Os testes usam `node:test`: detector de eventos, GSI autenticado, ciclo de vida do processo de captura, frames com descarte controlado e FFmpeg real com vídeo sintético. Os testes do motor cobrem MP4 fragmentado com AAC, buffer por cópia, recorte preciso, cadência variável, agrupamento do maior multikill e alternativas por software. O teste NVENC usa o driver disponível e o caminho de software permite execução sem GPU NVIDIA.
 
 `test:desktop` verifica a abertura do Electron e a ponte IPC. `test:capture` abre por alguns segundos uma janela sintética própria, captura somente essa janela sem áudio e valida o MP4 resultante. `test:webcam` compõe jogo, câmera e áudio sintéticos pelo pipeline real, exporta MP4 e inspeciona pixels, espelho e movimento com o app minimizado. Os testes usam dados temporários isolados; não abrem webcam ou microfone físicos. Veja [a validação desta versão](docs/validation.md).
 

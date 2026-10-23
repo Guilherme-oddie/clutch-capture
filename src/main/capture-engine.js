@@ -3,6 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DOTA_SEQUENCE_WINDOW_MS } from '../core/game-events.js';
+import {
+  bufferInputArgs,
+  markVideoEncoderUnavailable,
+  selectVideoEncoder,
+  videoEncoderArgs,
+} from './video-encoder.js';
 
 const SEGMENT_SECONDS = 2;
 const MAX_PENDING = 12;
@@ -99,9 +105,10 @@ async function finishProcess(process, timeoutMs = 20000) {
 }
 
 /**
- * Receives every chunk of ONE continuous MediaRecorder WebM stream, in order.
+ * Receives every chunk of ONE continuous MediaRecorder MP4 or WebM stream, in order.
  * The renderer mixes desktop and microphone audio before sending that stream.
  * Never restart MediaRecorder per chunk: later chunks depend on its first header.
+ * H.264/AAC fragmented MP4 is remuxed directly; the legacy VP8 path is transcoded.
  */
 export class CaptureEngine {
   constructor({ ffmpegPath, clipsDir, tempDir, onStatus, onClip, onError, now = Date.now }) {
@@ -114,6 +121,7 @@ export class CaptureEngine {
     this.now = now;
     this.session = null;
     this.starting = false;
+    this.startup = null;
   }
 
   getStatus() {
@@ -125,6 +133,7 @@ export class CaptureEngine {
       recording: session.recording,
       bufferSeconds: Math.min(session.preSeconds, Math.max(0, available)),
       pendingCount: session.pending.size,
+      ...(session.encoding ? { encoding: { ...session.encoding } } : {}),
     };
   }
 
@@ -139,6 +148,9 @@ export class CaptureEngine {
     fps = 60,
     systemAudioEnabled = true,
     micEnabled = true,
+    recordingFormat = 'webm-vp8',
+    videoEncoder = 'auto',
+    recordingStartedAt,
   } = {}) {
     if (this.session || this.starting)
       throw new Error('A recording is already active or finishing.');
@@ -148,7 +160,27 @@ export class CaptureEngine {
       throw new RangeError('The recording frame rate must be 30 or 60 FPS.');
     if (pre + post <= 0) throw new RangeError('The highlight duration must be greater than zero.');
     if (!this.ffmpegPath) throw new Error('FFmpeg is unavailable. Reinstall the application.');
+    if (!['mp4-h264', 'webm-vp8'].includes(recordingFormat))
+      throw new RangeError('Invalid recording format.');
+    if (!['auto', 'software'].includes(videoEncoder))
+      throw new RangeError('Invalid video encoder preference.');
+    if (
+      recordingStartedAt !== undefined &&
+      (typeof recordingStartedAt !== 'number' ||
+        !Number.isFinite(recordingStartedAt) ||
+        recordingStartedAt < this.now() - 30_000 ||
+        recordingStartedAt > this.now() + 1000)
+    )
+      throw new RangeError('Invalid recorder start timestamp.');
     this.starting = true;
+    let finishStartup;
+    const startup = {
+      cancelled: false,
+      settled: new Promise((resolve) => {
+        finishStartup = resolve;
+      }),
+    };
+    this.startup = startup;
     let runDir;
     let session;
     try {
@@ -157,12 +189,21 @@ export class CaptureEngine {
         mkdir(this.tempDir, { recursive: true }),
       ]);
       runDir = await mkdtemp(path.join(this.tempDir, 'capture-'));
+      const encoder = await selectVideoEncoder(this.ffmpegPath, { videoEncoder });
+      if (startup.cancelled) {
+        const error = new Error('Capture startup was cancelled.');
+        error.name = 'AbortError';
+        throw error;
+      }
       session = {
         runDir,
         game: String(game || 'dota2'),
         preSeconds: pre,
         postSeconds: post,
-        startedAt: this.now(),
+        // The worker may already be recording while the one-time NVENC probe
+        // runs. Keep event windows anchored to MediaRecorder, not probe completion.
+        startedAt:
+          recordingStartedAt === undefined ? this.now() : Math.min(recordingStartedAt, this.now()),
         recording: true,
         accepting: true,
         stopping: false,
@@ -176,11 +217,13 @@ export class CaptureEngine {
         finalizing: false,
         failed: false,
         prunedThrough: -1,
+        bufferEncoder: recordingFormat === 'mp4-h264' ? 'copy' : encoder.name,
+        encoding: {
+          captureCodec: recordingFormat === 'mp4-h264' ? 'h264' : 'vp8',
+          captureMode: recordingFormat === 'mp4-h264' ? 'copy' : 'transcode',
+          exportEncoder: encoder.name,
+        },
       };
-      const audioArgs =
-        systemAudioEnabled || micEnabled
-          ? ['-map', '0:a:0?', '-c:a', 'aac', '-b:a', '160k']
-          : ['-an'];
       session.process = launch(
         this.ffmpegPath,
         [
@@ -188,39 +231,12 @@ export class CaptureEngine {
           '-loglevel',
           'warning',
           '-y',
-          '-probesize',
-          '1000000',
-          '-analyzeduration',
-          '1000000',
-          '-f',
-          'webm',
-          '-i',
-          'pipe:0',
-          '-map',
-          '0:v:0',
-          '-vf',
-          'scale=trunc(iw/2)*2:trunc(ih/2)*2',
-          '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-crf',
-          '23',
-          '-pix_fmt',
-          'yuv420p',
-          '-threads',
-          '2',
-          '-r',
-          String(fps),
-          '-g',
-          String(fps * SEGMENT_SECONDS),
-          '-keyint_min',
-          String(fps * SEGMENT_SECONDS),
-          '-force_key_frames',
-          `expr:gte(t,n_forced*${SEGMENT_SECONDS})`,
-          '-sc_threshold',
-          '0',
-          ...audioArgs,
+          ...bufferInputArgs({
+            recordingFormat,
+            encoder: encoder.name,
+            fps,
+            audioEnabled: systemAudioEnabled || micEnabled,
+          }),
           '-f',
           'segment',
           '-segment_time',
@@ -250,6 +266,11 @@ export class CaptureEngine {
         session.accepting = false;
         session.recording = false;
         session.failed = true;
+        if (session.bufferEncoder === 'h264_nvenc') {
+          // A continuous WebM stream cannot be restarted without its header.
+          // Preserve the available clips, and use software on the next session.
+          markVideoEncoderUnavailable(this.ffmpegPath, session.process.stderr());
+        }
         this.reportError(processFailure(result, session.process.stderr()));
         this.stop().catch((error) => this.reportError(error));
       });
@@ -269,11 +290,13 @@ export class CaptureEngine {
       }
       if (runDir) await rm(runDir, { recursive: true, force: true });
       this.session = null;
-      this.reportError(error);
+      if (error.name !== 'AbortError') this.reportError(error);
       this.emitStatus();
       throw error;
     } finally {
       this.starting = false;
+      if (this.startup === startup) this.startup = null;
+      finishStartup();
     }
   }
 
@@ -429,7 +452,16 @@ export class CaptureEngine {
 
   async stop() {
     const session = this.session;
-    if (!session) return;
+    if (!session) {
+      // A renderer can crash while the one-time driver probe is still pending.
+      // Do not let that probe later spawn an encoder with no producer left.
+      const startup = this.startup;
+      if (startup) {
+        startup.cancelled = true;
+        await startup.settled;
+      }
+      return;
+    }
     if (session.stopPromise) return session.stopPromise;
     session.stopping = true;
     session.accepting = false;
@@ -561,7 +593,7 @@ export class CaptureEngine {
       listPath,
       `ffconcat version 1.0\n${segments.map((segment) => `file '${segment.name}'`).join('\n')}\n`,
     );
-    try {
+    const encode = async (encoderName) => {
       const encoder = launch(
         this.ffmpegPath,
         [
@@ -583,16 +615,11 @@ export class CaptureEngine {
           '0:v:0',
           '-map',
           '0:a:0?',
-          '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-crf',
-          '20',
-          '-pix_fmt',
-          'yuv420p',
-          '-threads',
-          '2',
+          ...videoEncoderArgs(encoderName, { quality: 20 }),
+          // MediaRecorder MP4 can have a 120 Hz time base with fewer actual
+          // frames. Preserve its cadence rather than duplicating frames to 120.
+          '-fps_mode',
+          'vfr',
           '-c:a',
           'aac',
           '-b:a',
@@ -607,6 +634,19 @@ export class CaptureEngine {
       encoder.child.stdin.end();
       const result = await finishProcess(encoder, 120000);
       if (result.code !== 0 || result.error) throw processFailure(result, encoder.stderr());
+    };
+    try {
+      try {
+        await encode(session.encoding.exportEncoder);
+      } catch (error) {
+        if (session.encoding.exportEncoder !== 'h264_nvenc') throw error;
+        // Exports have seekable source segments, so retrying with software is
+        // safe and keeps the requested trim and AAC settings unchanged.
+        markVideoEncoderUnavailable(this.ffmpegPath, error.message);
+        session.encoding.exportEncoder = 'libx264';
+        this.emitStatus();
+        await encode('libx264');
+      }
       await rename(partialPath, clipPath);
       const clip = {
         id: pending.id,
@@ -615,6 +655,7 @@ export class CaptureEngine {
         createdAt: new Date(pending.timestamp).toISOString(),
         durationSeconds: Math.round(duration * 1000) / 1000,
         path: clipPath,
+        encoding: { ...session.encoding },
         ...(pending.groupKey
           ? {
               sequenceId: pending.sequenceId,

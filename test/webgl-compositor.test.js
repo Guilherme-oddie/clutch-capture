@@ -1,0 +1,390 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createWebGLCompositor, getWebGLGeometry } from '../src/renderer/webgl-compositor.js';
+
+function fixture({ compile = true, glAvailable = true, webgl2 = true, subImage = true } = {}) {
+  const calls = {
+    textures: [],
+    deletedTextures: [],
+    uploads: [],
+    allocations: [],
+    updates: [],
+    draws: 0,
+    shaders: [],
+    deletedShaders: [],
+    buffers: [],
+    deletedBuffers: [],
+    programs: [],
+    deletedPrograms: [],
+    uniforms: {},
+    lost: 0,
+  };
+  const constants = Object.fromEntries(
+    [
+      'VERTEX_SHADER',
+      'FRAGMENT_SHADER',
+      'COMPILE_STATUS',
+      'LINK_STATUS',
+      'ARRAY_BUFFER',
+      'STATIC_DRAW',
+      'FLOAT',
+      'UNPACK_FLIP_Y_WEBGL',
+      'TEXTURE0',
+      'TEXTURE_2D',
+      'TEXTURE_MIN_FILTER',
+      'TEXTURE_MAG_FILTER',
+      'TEXTURE_WRAP_S',
+      'TEXTURE_WRAP_T',
+      'LINEAR',
+      'CLAMP_TO_EDGE',
+      'RGBA',
+      'UNSIGNED_BYTE',
+      'TRIANGLE_STRIP',
+    ].map((name, index) => [name, index + 1]),
+  );
+  const gl = {
+    ...constants,
+    NO_ERROR: 0,
+    createTexture: () => {
+      const texture = {};
+      calls.textures.push(texture);
+      return texture;
+    },
+    deleteTexture: (value) => calls.deletedTextures.push(value),
+    createShader: () => {
+      const shader = {};
+      calls.shaders.push(shader);
+      return shader;
+    },
+    deleteShader: (value) => calls.deletedShaders.push(value),
+    createProgram: () => {
+      const program = {};
+      calls.programs.push(program);
+      return program;
+    },
+    deleteProgram: (value) => calls.deletedPrograms.push(value),
+    createBuffer: () => {
+      const buffer = {};
+      calls.buffers.push(buffer);
+      return buffer;
+    },
+    deleteBuffer: (value) => calls.deletedBuffers.push(value),
+    getShaderParameter: () => compile,
+    getShaderInfoLog: () => 'synthetic shader error',
+    getProgramParameter: () => true,
+    getProgramInfoLog: () => '',
+    getAttribLocation: () => 0,
+    getUniformLocation: (_program, name) => name,
+    uniform1i: (name, value) => {
+      calls.uniforms[name] = value;
+    },
+    uniform1f: (name, value) => {
+      calls.uniforms[name] = value;
+    },
+    uniform2f: (name, ...value) => {
+      calls.uniforms[name] = value;
+    },
+    uniform4f: (name, ...value) => {
+      calls.uniforms[name] = value;
+    },
+    texImage2D: (...args) => {
+      calls.allocations.push(args.at(-1));
+      calls.uploads.push(args.at(-1));
+    },
+    drawArrays: () => {
+      calls.draws++;
+    },
+    getError: () => 0,
+    getExtension: () => ({
+      loseContext: () => {
+        calls.lost++;
+      },
+    }),
+  };
+  if (subImage)
+    gl.texSubImage2D = (...args) => {
+      calls.updates.push(args.at(-1));
+      calls.uploads.push(args.at(-1));
+    };
+  for (const name of [
+    'shaderSource',
+    'compileShader',
+    'attachShader',
+    'linkProgram',
+    'useProgram',
+    'bindBuffer',
+    'bufferData',
+    'enableVertexAttribArray',
+    'vertexAttribPointer',
+    'pixelStorei',
+    'activeTexture',
+    'bindTexture',
+    'texParameteri',
+    'viewport',
+  ])
+    gl[name] = () => {};
+  let outputStopped = 0;
+  const outputTrack = {
+    stop: () => {
+      outputStopped++;
+    },
+  };
+  class Canvas extends EventTarget {
+    width = 0;
+    height = 0;
+    getContext(kind) {
+      if (!glAvailable || (kind === 'webgl2' && !webgl2)) return null;
+      return gl;
+    }
+    captureStream(fps) {
+      this.fps = fps;
+      return { getVideoTracks: () => [outputTrack], getTracks: () => [outputTrack] };
+    }
+  }
+  const canvas = new Canvas();
+  const gameStream = {},
+    cameraStream = {};
+  const makeSource = (width, height) => {
+    let stopped = false;
+    const state = {
+      width,
+      height,
+      frame: { timestamp: 0, displayWidth: width, displayHeight: height },
+      stops: 0,
+      mode: 'track-processor',
+    };
+    state.getFrame = () => state.frame;
+    state.getStats = () => ({ fps: 30, frames: 5, mediaTime: 0.1, maxGapMs: 35, mode: state.mode });
+    state.stop = () => {
+      if (!stopped) {
+        stopped = true;
+        state.stops++;
+      }
+    };
+    return state;
+  };
+  const game = makeSource(2560, 1440),
+    camera = makeSource(640, 480);
+  let at = 0;
+  let taskId = 0;
+  const scheduled = new Map();
+  const dependencies = {
+    createCanvas: () => canvas,
+    createFrameSource: async ({ stream }) => (stream === gameStream ? game : camera),
+    now: () => at,
+    schedule: (callback) => {
+      const id = ++taskId;
+      scheduled.set(id, callback);
+      return id;
+    },
+    cancel: (id) => scheduled.delete(id),
+  };
+  return {
+    calls,
+    canvas,
+    game,
+    camera,
+    gameStream,
+    cameraStream,
+    dependencies,
+    get outputStopped() {
+      return outputStopped;
+    },
+    get pendingTimers() {
+      return scheduled.size;
+    },
+    step: () => {
+      const [id, callback] = scheduled.entries().next().value;
+      scheduled.delete(id);
+      at += 17;
+      callback();
+    },
+  };
+}
+
+test('WebGL geometry shares the bounded 1080p layout and centered 16:9 camera crop', () => {
+  const geometry = getWebGLGeometry({
+    gameWidth: 2560,
+    gameHeight: 1440,
+    cameraWidth: 640,
+    cameraHeight: 480,
+    position: 'top-left',
+    size: 22,
+  });
+  assert.equal(geometry.width, 1920);
+  assert.equal(geometry.height, 1080);
+  assert.equal(geometry.box.x, 24);
+  assert.equal(geometry.box.y, 24);
+  assert.equal(geometry.box.width / geometry.box.height, 16 / 9);
+  assert.deepEqual(geometry.crop, [0, 0.125, 1, 0.75]);
+});
+
+test('only two textures are allocated and unchanged frames are not uploaded again', async () => {
+  const state = fixture();
+  const compositor = await createWebGLCompositor(
+    { gameStream: state.gameStream, cameraStream: state.cameraStream, fps: 60, mirror: true },
+    state.dependencies,
+  );
+  try {
+    assert.equal(state.calls.textures.length, 2);
+    assert.equal(state.calls.uploads.length, 2);
+    assert.equal(state.canvas.width, 1920);
+    assert.equal(state.canvas.height, 1080);
+    assert.equal(state.canvas.fps, 60);
+    assert.equal(state.calls.uniforms.u_mirror, 1);
+    assert.deepEqual(state.calls.uniforms.u_crop, [0, 0.125, 1, 0.75]);
+    state.step();
+    state.step();
+    assert.equal(state.calls.uploads.length, 2);
+    state.camera.frame = { timestamp: 33_333, displayWidth: 640, displayHeight: 480 };
+    state.step();
+    assert.equal(state.calls.uploads.length, 3);
+    assert.equal(state.calls.allocations.length, 2);
+    assert.equal(state.calls.updates.length, 1);
+    assert.deepEqual(compositor.getStats().textureUploads, { game: 1, camera: 2 });
+    assert.equal(state.calls.draws, 4);
+    assert.equal(compositor.getStats().compositor, 'webgl');
+  } finally {
+    compositor.stop();
+  }
+  compositor.stop();
+  assert.equal(state.game.stops, 1);
+  assert.equal(state.camera.stops, 1);
+  assert.equal(state.outputStopped, 1);
+  assert.equal(state.pendingTimers, 0);
+  assert.equal(state.calls.deletedTextures.length, 2);
+  assert.equal(state.calls.deletedBuffers.length, 1);
+  assert.equal(state.calls.deletedPrograms.length, 1);
+  assert.equal(state.calls.deletedShaders.length, 2);
+  assert.equal(state.calls.lost, 1);
+  assert.equal(state.canvas.width, 0);
+});
+
+test('texture storage is reallocated only when that source resolution changes', async () => {
+  const state = fixture();
+  const compositor = await createWebGLCompositor(
+    { gameStream: state.gameStream, cameraStream: state.cameraStream },
+    state.dependencies,
+  );
+  try {
+    state.camera.frame = { timestamp: 33_333, displayWidth: 640, displayHeight: 480 };
+    state.step();
+    assert.equal(state.calls.allocations.length, 2);
+    assert.equal(state.calls.updates.length, 1);
+    state.camera.width = 320;
+    state.camera.height = 240;
+    state.camera.frame = { timestamp: 66_666, displayWidth: 320, displayHeight: 240 };
+    state.step();
+    assert.equal(state.calls.allocations.length, 3);
+    assert.equal(state.calls.updates.length, 1);
+    assert.equal(state.calls.textures.length, 2);
+    state.camera.frame = { timestamp: 99_999, displayWidth: 320, displayHeight: 240 };
+    state.step();
+    assert.equal(state.calls.allocations.length, 3);
+    assert.equal(state.calls.updates.length, 2);
+  } finally {
+    compositor.stop();
+  }
+});
+
+test('an implementation without texSubImage2D keeps two texture objects', async () => {
+  const state = fixture({ subImage: false });
+  const compositor = await createWebGLCompositor(
+    { gameStream: state.gameStream, cameraStream: state.cameraStream },
+    state.dependencies,
+  );
+  try {
+    state.camera.frame = { timestamp: 33_333, displayWidth: 640, displayHeight: 480 };
+    state.step();
+    assert.equal(state.calls.allocations.length, 3);
+    assert.equal(state.calls.updates.length, 0);
+    assert.equal(state.calls.textures.length, 2);
+  } finally {
+    compositor.stop();
+  }
+});
+
+test('a video-element fallback refreshes a reused object when its media time changes', async () => {
+  const state = fixture({ webgl2: false });
+  delete state.camera.frame.timestamp;
+  state.camera.frame.currentTime = 0;
+  state.camera.mode = 'video-element';
+  const compositor = await createWebGLCompositor(
+    { gameStream: state.gameStream, cameraStream: state.cameraStream, mirror: false },
+    state.dependencies,
+  );
+  try {
+    state.step();
+    assert.equal(state.calls.uploads.length, 2);
+    state.camera.frame.currentTime = 1 / 30;
+    state.step();
+    assert.equal(state.calls.uploads.length, 3);
+    assert.equal(state.calls.uniforms.u_mirror, 0);
+    assert.equal(compositor.getStats().frameTracking.camera, 'video-element');
+  } finally {
+    compositor.stop();
+  }
+});
+
+test('context loss releases both sources, its output, textures and timer and reports once', async () => {
+  const state = fixture();
+  const errors = [];
+  const compositor = await createWebGLCompositor(
+    {
+      gameStream: state.gameStream,
+      cameraStream: state.cameraStream,
+      onError: (error) => errors.push(error.message),
+    },
+    state.dependencies,
+  );
+  state.canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+  state.canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+  assert.equal(errors.length, 1);
+  assert.match(compositor.getStats().sourceError, /WebGL/);
+  assert.equal(state.game.stops, 1);
+  assert.equal(state.camera.stops, 1);
+  assert.equal(state.outputStopped, 1);
+  assert.equal(state.pendingTimers, 0);
+  assert.equal(state.calls.deletedTextures.length, 2);
+});
+
+test('shader or context setup failures release the already prepared cloned sources', async () => {
+  for (const options of [{ compile: false }, { glAvailable: false }]) {
+    const state = fixture(options);
+    await assert.rejects(
+      createWebGLCompositor(
+        { gameStream: state.gameStream, cameraStream: state.cameraStream },
+        state.dependencies,
+      ),
+      /shader|WebGL/,
+    );
+    assert.equal(state.game.stops, 1);
+    assert.equal(state.camera.stops, 1);
+    assert.equal(state.calls.deletedTextures.length, 0);
+    assert.equal(state.pendingTimers, 0);
+  }
+});
+
+test('a first-frame failure closes a second source that resolves after cancellation', async () => {
+  const state = fixture();
+  let resolveGame;
+  state.dependencies.createFrameSource = ({ stream }) =>
+    stream === state.gameStream
+      ? new Promise((resolve) => {
+          resolveGame = resolve;
+        })
+      : Promise.reject(new Error('camera produced no frame'));
+  await assert.rejects(
+    createWebGLCompositor(
+      { gameStream: state.gameStream, cameraStream: state.cameraStream },
+      state.dependencies,
+    ),
+    /no frame/,
+  );
+  resolveGame(state.game);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(state.game.stops, 1);
+  assert.equal(state.calls.textures.length, 0);
+  assert.equal(state.pendingTimers, 0);
+});

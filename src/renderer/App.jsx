@@ -416,8 +416,8 @@ function CameraSettings({ state, actions }) {
             )}
             {captureDiagnostics?.video && (
               <p className="field-help">
-                Recebidos: câmera {Math.round(captureDiagnostics.video.cameraFPS || 0)} FPS · jogo{' '}
-                {Math.round(captureDiagnostics.video.gameFPS || 0)} FPS
+                Capturados: câmera {Math.round(captureDiagnostics.video.cameraFPS || 0)} FPS ·
+                janela {Math.round(captureDiagnostics.video.gameFPS || 0)} FPS
               </p>
             )}
           </div>
@@ -544,33 +544,29 @@ export default function App({ controller }) {
     preSeconds = 20,
     postSeconds = 10,
     fps = 60,
+    videoEncoder = 'auto',
+    encoding = null,
     bufferSeconds = 0,
     clips = [],
     events = [],
     error = '',
     notice = '',
     gsi = {},
-    previewStream = null,
+    previewImage = '',
     setupInfo = null,
   } = state;
   const [page, setPage] = useState('capture');
   const [showSetup, setShowSetup] = useState(false);
-  const videoRef = useRef(null);
   const selectedSource = sources.find((source) => source.id === sourceId);
   const currentClips = clips.filter((clip) => clip.game === game);
   const bufferPercent = Math.min(100, (bufferSeconds / Math.max(1, preSeconds)) * 100);
 
   useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.muted = true;
-    video.srcObject = previewStream;
-    if (previewStream) video.play().catch(() => {});
+    void actions.setPreviewEnabled?.(page === 'capture');
     return () => {
-      video.pause();
-      video.srcObject = null;
+      void actions.setPreviewEnabled?.(false);
     };
-  }, [previewStream, page]);
+  }, [page]);
 
   function openSetup() {
     setPage('capture');
@@ -827,16 +823,15 @@ export default function App({ controller }) {
                           {recording ? 'Captura ativa' : 'Em espera'}
                         </span>
                       </div>
-                      <div className={`video-stage ${previewStream ? 'has-stream' : ''}`}>
-                        <video
-                          ref={videoRef}
-                          autoPlay
-                          muted
-                          playsInline
-                          className="capture-preview"
-                          aria-label="Prévia da janela capturada"
-                        />
-                        {!previewStream && (
+                      <div className={`video-stage ${previewImage ? 'has-stream' : ''}`}>
+                        {previewImage && (
+                          <img
+                            src={previewImage}
+                            className="capture-preview"
+                            alt="Prévia da janela capturada"
+                          />
+                        )}
+                        {!previewImage && (
                           <div className="preview-idle">
                             <div className="preview-art">
                               <span className="orbit orbit-one" />
@@ -850,10 +845,11 @@ export default function App({ controller }) {
                                 <Sparkles size={15} />
                               </span>
                             </div>
-                            <h3>O próximo highlight é seu.</h3>
+                            <h3>{recording ? 'Captura ativa' : 'O próximo highlight é seu.'}</h3>
                             <p>
-                              Selecione a janela do jogo e inicie a captura.
-                              <br />A gente cuida dos segundos que importam.
+                              {recording
+                                ? 'O jogo continua sendo gravado. A prévia é reduzida para poupar recursos.'
+                                : 'Selecione a janela do jogo e inicie a captura.'}
                             </p>
                           </div>
                         )}
@@ -1174,6 +1170,32 @@ export default function App({ controller }) {
                         ))}
                       </div>
                     </div>
+                    <label className="field-label" htmlFor="video-encoder">
+                      PROCESSAMENTO
+                    </label>
+                    <div className="select-wrap">
+                      <select
+                        id="video-encoder"
+                        value={videoEncoder}
+                        disabled={recording || busy}
+                        onChange={(event) => actions.setVideoEncoder(event.target.value)}
+                      >
+                        <option value="auto">Automático · aceleração disponível</option>
+                        <option value="software">Compatibilidade · CPU</option>
+                      </select>
+                      <ChevronDown size={14} />
+                    </div>
+                    <p className="field-help">
+                      {encoding
+                        ? `${encoding.captureMode === 'copy' ? 'Buffer H.264 direto' : 'Buffer convertido'} · exportação ${encoding.exportEncoder === 'h264_nvenc' ? 'NVIDIA' : 'CPU'}. `
+                        : ''}
+                      {recording
+                        ? state.captureDiagnostics?.previewEnabled
+                          ? 'Prévia ativa · até 2 FPS. '
+                          : 'Prévia pausada. '
+                        : 'A prévia pausa quando você volta ao jogo. '}
+                      O vídeo mantém a taxa escolhida acima.
+                    </p>
                   </div>
                   <div className="settings-group timing-group">
                     <div className="field-label-row">

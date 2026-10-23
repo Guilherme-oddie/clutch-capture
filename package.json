@@ -1,6 +1,6 @@
 {
   "name": "clutch-capture",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "author": "Guilherme-oddie",
   "description": "Highlights de Dota 2 e CS2 com áudio do PC, microfone e overlay",
@@ -14,6 +14,7 @@
     "test:desktop": "npm run build && node scripts/start.mjs --smoke-test",
     "test:capture": "npm run build && node scripts/start.mjs --capture-smoke-test",
     "test:webcam": "npm run build && node scripts/start.mjs --webcam-smoke-test",
+    "test:worker": "npm run build && node scripts/start.mjs --worker-smoke-test",
     "test": "node --test test/*.test.js",
     "check": "node scripts/check.mjs",
     "format": "prettier --write .",

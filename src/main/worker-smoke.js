@@ -1,0 +1,503 @@
+import { app } from 'electron';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { getWebcamLayout } from '../core/webcam-layout.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const assert = (condition, message) => {
+  if (!condition) throw new Error(message);
+};
+
+async function run(executable, args, timeoutMs = 45_000) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks = [];
+    let bytes = 0;
+    let stderr = '';
+    let settled = false;
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      finish(new Error('A validação do vídeo sintético excedeu seu limite de tempo.'));
+    }, timeoutMs);
+    child.stdout.on('data', (data) => {
+      bytes += data.length;
+      if (bytes > 8 * 1024 * 1024) {
+        child.kill('SIGKILL');
+        finish(new Error('A saída da validação sintética excedeu seu limite.'));
+      } else chunks.push(data);
+    });
+    child.stderr.on('data', (data) => {
+      stderr = (stderr + data).slice(-128 * 1024);
+    });
+    child.once('error', (error) => finish(error));
+    child.once('close', (code) =>
+      finish(code === 0 ? null : new Error(stderr || `Processo de validação: ${code}.`), {
+        stdout: Buffer.concat(chunks),
+        stderr,
+      }),
+    );
+  });
+}
+
+function cameraPixels(frame) {
+  const width = 320;
+  const scale = width / 1920;
+  const box = getWebcamLayout(1920, 1080, { position: 'bottom-right', size: 25 });
+  for (const key of ['x', 'y', 'width', 'height']) box[key] *= scale;
+  const pixel = (x, y) => [
+    ...frame.subarray(
+      (Math.floor(y) * width + Math.floor(x)) * 3,
+      (Math.floor(y) * width + Math.floor(x)) * 3 + 3,
+    ),
+  ];
+  const left = pixel(box.x + box.width * 0.2, box.y + box.height * 0.5);
+  const right = pixel(box.x + box.width * 0.8, box.y + box.height * 0.5);
+  assert(
+    left[2] > 120 && left[2] > left[0] * 2 && right[0] > 120 && right[0] > right[2] * 2,
+    'O MP4 não preservou a câmera sintética espelhada.',
+  );
+  const background = pixel(20, 35);
+  assert(
+    background[1] > background[0] && background[1] > background[2],
+    'O MP4 não preservou o fundo do jogo sintético.',
+  );
+  let count = 0;
+  let sumX = 0;
+  for (let y = Math.ceil(box.y + box.height * 0.65); y < box.y + box.height * 0.85; y++)
+    for (let x = Math.ceil(box.x + box.width * 0.04); x < box.x + box.width * 0.96; x++)
+      if (pixel(x, y).every((value) => value > 175)) {
+        count++;
+        sumX += x;
+      }
+  assert(count >= 2, 'O marcador móvel da câmera não foi encontrado no MP4.');
+  return sumX / count;
+}
+
+function toneAmplitude(pcm, frequency) {
+  const count = pcm.length / 4;
+  let real = 0;
+  let imaginary = 0;
+  for (let index = 0; index < count; index++) {
+    const angle = (2 * Math.PI * frequency * index) / 48000;
+    const value = pcm.readFloatLE(index * 4);
+    real += value * Math.cos(angle);
+    imaginary -= value * Math.sin(angle);
+  }
+  return (2 * Math.hypot(real, imaginary)) / count;
+}
+
+async function validateClip(ffmpegPath, clip) {
+  assert(
+    clip.durationSeconds >= 9.5 && clip.durationSeconds <= 10.5,
+    'O highlight sintético não contém 10 segundos.',
+  );
+  assert((await stat(clip.path)).size > 1000, 'O MP4 sintético está vazio.');
+  const decoded = await run(ffmpegPath, [
+    '-hide_banner',
+    '-nostats',
+    '-i',
+    clip.path,
+    '-map',
+    '0:v:0',
+    '-map',
+    '0:a:0',
+    '-f',
+    'null',
+    '-',
+  ]);
+  const input = decoded.stderr.split('Output #')[0];
+  assert(
+    /Input #0, mov,mp4/.test(input) && /Video: h264[^\r\n]*\b1920x1080\b/.test(input),
+    'O worker não exportou um MP4 H.264 em 1920×1080.',
+  );
+  assert(/Audio: aac\b/.test(input), 'O MP4 do worker não contém áudio AAC.');
+  const time = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(input);
+  const duration = time && Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]);
+  assert(duration >= 9.5 && duration <= 10.5, `Duração inesperada no arquivo MP4: ${duration}.`);
+  let probeTool = 'ffmpeg-decode-and-metadata';
+  let probe;
+  const sibling = path.join(
+    path.dirname(ffmpegPath),
+    process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe',
+  );
+  for (const executable of [sibling, 'ffprobe']) {
+    try {
+      const output = await run(executable, [
+        '-v',
+        'error',
+        '-show_streams',
+        '-show_format',
+        '-of',
+        'json',
+        clip.path,
+      ]);
+      probe = JSON.parse(output.stdout.toString('utf8'));
+      probeTool = 'ffprobe-and-ffmpeg-decode';
+      break;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  if (probe) {
+    assert(
+      probe.streams.some(
+        (stream) => stream.codec_name === 'h264' && stream.width === 1920 && stream.height === 1080,
+      ),
+      'ffprobe não confirmou o vídeo H.264 1080p.',
+    );
+    assert(
+      probe.streams.some((stream) => stream.codec_name === 'aac'),
+      'ffprobe não confirmou o áudio AAC.',
+    );
+    assert(
+      Number(probe.format.duration) >= 9.5 && Number(probe.format.duration) <= 10.5,
+      'ffprobe não confirmou a duração do highlight.',
+    );
+  }
+  const markers = [];
+  for (const second of [1, 8]) {
+    const frame = await run(ffmpegPath, [
+      '-v',
+      'error',
+      '-ss',
+      String(second),
+      '-i',
+      clip.path,
+      '-frames:v',
+      '1',
+      '-vf',
+      'scale=320:180',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'rawvideo',
+      'pipe:1',
+    ]);
+    assert(
+      frame.stdout.length === 320 * 180 * 3,
+      'Não foi possível decodificar o quadro sintético.',
+    );
+    markers.push(cameraPixels(frame.stdout));
+  }
+  assert(Math.abs(markers[0] - markers[1]) > 2, 'A câmera sintética congelou no vídeo exportado.');
+  const audio = await run(ffmpegPath, [
+    '-v',
+    'error',
+    '-ss',
+    '2',
+    '-i',
+    clip.path,
+    '-t',
+    '0.25',
+    '-map',
+    '0:a:0',
+    '-ac',
+    '1',
+    '-ar',
+    '48000',
+    '-f',
+    'f32le',
+    'pipe:1',
+  ]);
+  const system440 = toneAmplitude(audio.stdout, 440);
+  const microphone880 = toneAmplitude(audio.stdout, 880);
+  assert(
+    system440 > 0.01 && microphone880 > 0.01,
+    'O AAC exportado não preservou os dois tons independentes de PC e microfone.',
+  );
+  return {
+    probeTool,
+    duration,
+    videoCodec: 'h264',
+    audioCodec: 'aac',
+    width: 1920,
+    height: 1080,
+    cameraMarkers: markers,
+    tones: { system440, microphone880 },
+  };
+}
+
+function processExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
+}
+
+async function waitForProcessExit(pid) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline && processExists(pid)) await wait(50);
+  assert(
+    !processExists(pid),
+    `O processo antigo do worker (${pid}) permaneceu ativo após a parada.`,
+  );
+}
+
+/** Exercise the production worker/session IPC with synthetic media, never real devices. */
+export async function runWorkerSmoke({
+  mainWindow,
+  captureHost,
+  engine,
+  ffmpegPath,
+  settings = {},
+}) {
+  const checks = [];
+  const clips = [];
+  const releases = [];
+  const metrics = [];
+  const uiPid = mainWindow.webContents.getOSProcessId();
+  const originalStop = engine.stop;
+  const originalOnClip = engine.onClip;
+  let stage = 'initial';
+  let monitoring;
+  let sampleBusy = false;
+  let monitorError;
+  let heartbeat;
+  const config = {
+    ...settings,
+    game: 'dota2',
+    sourceId: 'synthetic-dota',
+    preSeconds: 5,
+    postSeconds: 5,
+    fps: 60,
+    webcamEnabled: true,
+    webcamQuality: 'smooth',
+    webcamDeviceId: '',
+    webcamPosition: 'bottom-right',
+    webcamSize: 25,
+    webcamMirror: true,
+    micEnabled: true,
+    micDeviceId: '',
+    micVolume: 80,
+    systemAudioEnabled: true,
+    systemAudioVolume: 80,
+    overlayEnabled: false,
+  };
+  const sample = async () => {
+    if (sampleBusy) return;
+    sampleBusy = true;
+    try {
+      const started = Date.now();
+      heartbeat = await mainWindow.webContents.executeJavaScript(
+        'window.__clutchWorkerSmokeUi.read()',
+      );
+      const workerPid = captureHost.getWindow()?.webContents.getOSProcessId();
+      metrics.push({
+        stage,
+        at: Date.now(),
+        uiRoundTripMs: Date.now() - started,
+        heartbeat,
+        processes: app.getAppMetrics().map((entry) => ({
+          pid: entry.pid,
+          role:
+            entry.pid === uiPid ? 'ui' : entry.pid === workerPid ? 'capture-worker' : entry.type,
+          cpuPercent: entry.cpu.percentCPUUsage,
+          privateCommitMiB: entry.memory.privateBytes / 1024,
+          workingSetMiB: entry.memory.workingSetSize / 1024,
+        })),
+      });
+    } catch (error) {
+      monitorError ||= error;
+    } finally {
+      sampleBusy = false;
+    }
+  };
+  engine.onClip = async (clip) => {
+    clips.push(clip);
+    await originalOnClip?.call(engine, clip);
+  };
+  engine.stop = async function (...args) {
+    const window = captureHost.getWindow();
+    if (window && !window.isDestroyed()) {
+      const sourceState = await window.webContents.executeJavaScript(
+        'window.clutchSyntheticCapture.getStatus()',
+      );
+      releases.push(sourceState);
+      assert(
+        sourceState.sourceCount === 4 &&
+          sourceState.liveTracks === 0 &&
+          sourceState.releasedSources === 4,
+        'O worker chamou a finalização do backend antes de liberar jogo, câmera, PC e microfone sintéticos.',
+      );
+    }
+    return originalStop.apply(engine, args);
+  };
+  try {
+    await mainWindow.webContents.executeJavaScript(`(() => {
+      window.__clutchWorkerSmokeUi?.stop();
+      const state = {ticks:0,maxGapMs:0,previewFrames:0,previewBytes:0,previewDecoded:0,diagnostics:0};
+      const start = performance.now(); let last = start;
+      const timer = setInterval(() => { const now=performance.now(); state.ticks++; state.maxGapMs=Math.max(state.maxGapMs,now-last); last=now; },50);
+      const offPreview = window.clutch.onCapturePreview(bytes => { state.previewFrames++; state.previewBytes+=bytes.byteLength; });
+      const offState = window.clutch.onState(value => { if(value.captureDiagnostics?.recordingFormat) state.diagnostics++; });
+      const imageLoaded = event => { if(event.target.matches?.('img.capture-preview') && event.target.naturalWidth > 0) state.previewDecoded++; };
+      document.addEventListener('load',imageLoaded,true);
+      window.__clutchWorkerSmokeUi = {read:()=>({...state,elapsedMs:performance.now()-start}),stop(){clearInterval(timer);offPreview();offState();document.removeEventListener('load',imageLoaded,true);}};
+    })()`);
+    const { sourceId: _source, ...savedSettings } = config;
+    await mainWindow.webContents.executeJavaScript(
+      `window.clutch.saveSettings(${JSON.stringify(savedSettings)})`,
+    );
+    await mainWindow.webContents.executeJavaScript('window.clutch.setCapturePreviewEnabled(true)');
+    await sample();
+    monitoring = setInterval(() => void sample(), 500);
+    stage = 'start';
+    const result = await captureHost.start(config);
+    assert(
+      result.recording && result.recordingFormat === 'mp4-h264',
+      'O smoke exige o caminho MediaRecorder MP4/H.264 + AAC.',
+    );
+    const worker = captureHost.getWindow();
+    const workerPid = worker.webContents.getOSProcessId();
+    assert(
+      workerPid > 0 && workerPid !== uiPid && worker.webContents !== mainWindow.webContents,
+      'A captura não está em um processo renderer separado da interface.',
+    );
+    const input = await worker.webContents.executeJavaScript(
+      'window.clutchSyntheticCapture.getStatus()',
+    );
+    assert(
+      input.synthetic && input.hardwareRequests === 0 && input.liveTracks === 4,
+      'As quatro fontes sintéticas não estão ativas.',
+    );
+    assert(
+      input.tracks.some(
+        (track) => track.source === 'game' && track.width === 1920 && track.height === 1080,
+      ),
+      'A fonte do jogo sintético não está em 1080p.',
+    );
+    checks.push(
+      'separate-renderer-pid',
+      'real-session-ipc',
+      'synthetic-four-inputs',
+      'h264-aac-capture',
+    );
+    stage = 'recording';
+    await wait(6000);
+    const event = {
+      id: randomUUID(),
+      type: 'manual',
+      game: 'dota2',
+      label: 'Smoke worker sintético',
+      timestamp: Date.now(),
+    };
+    engine.trigger(event);
+    stage = 'post-highlight';
+    await wait(7000);
+    stage = 'stop-export';
+    const stopped = await captureHost.stop();
+    assert(
+      !stopped?.recording && !stopped?.error && !engine.isBusy(),
+      `O worker não terminou sua captura: ${stopped?.error || ''}`,
+    );
+    assert(
+      captureHost.getWindow() === null && captureHost.getPhase() === 'idle',
+      'A janela do worker não foi descartada.',
+    );
+    await waitForProcessExit(workerPid);
+    checks.push(
+      'sources-ended-before-backend-stop',
+      'worker-window-destroyed',
+      'worker-process-exited',
+    );
+    const clip = clips.find((entry) => entry.id === event.id);
+    assert(clip, 'O worker não produziu o highlight solicitado por engine.trigger.');
+    stage = 'validate-clip';
+    const media = await validateClip(ffmpegPath, clip);
+    checks.push(
+      'ten-second-highlight',
+      'mp4-h264-aac-decode',
+      'mirrored-camera-in-mp4',
+      'camera-motion-in-mp4',
+      'both-audio-tones-in-aac',
+    );
+    stage = 'restart';
+    const restarted = await captureHost.start(config);
+    const secondPid = captureHost.getWindow().webContents.getOSProcessId();
+    assert(
+      restarted.recording && secondPid !== uiPid && secondPid !== workerPid,
+      'O segundo início não criou um novo worker isolado.',
+    );
+    await wait(3000);
+    stage = 'restart-stop';
+    const secondStop = await captureHost.stop();
+    assert(
+      !secondStop?.recording && !secondStop?.error && !engine.isBusy(),
+      'A captura reiniciada não terminou corretamente.',
+    );
+    await waitForProcessExit(secondPid);
+    assert(releases.length >= 2, 'Faltam auditorias de liberação das duas sessões.');
+    checks.push('restart-new-worker-pid', 'restart-inputs-released', 'restart-process-exited');
+    stage = 'complete';
+    await sample();
+    assert(!monitorError, monitorError?.message || 'A observação da interface falhou.');
+    assert(
+      heartbeat.ticks >= (heartbeat.elapsedMs / 50) * 0.35 && heartbeat.maxGapMs < 2000,
+      `A interface não manteve seu heartbeat: ${JSON.stringify(heartbeat)}.`,
+    );
+    assert(
+      heartbeat.previewFrames > 0 && heartbeat.diagnostics > 0,
+      'Os IPCs reais de preview e diagnóstico não chegaram à interface.',
+    );
+    assert(
+      heartbeat.previewDecoded > 0,
+      'O JPEG da prévia não carregou na interface; confira a CSP e o Blob URL.',
+    );
+    checks.push(
+      'ui-heartbeat-during-capture-and-export',
+      'preview-and-diagnostics-ipc',
+      'preview-image-loaded-under-csp',
+    );
+    const report = {
+      synthetic: true,
+      uiPid,
+      workerPids: [workerPid, secondPid],
+      checks,
+      clip,
+      media,
+      releases,
+      heartbeat,
+      metrics,
+      notes: [
+        'All camera, microphone, system audio and game sources were synthetic; no hardware API fallback.',
+        'CPU percentages refer to process CPU usage, including the GPU process; they are not GPU utilization or game FPS.',
+        'Private commit and working sets are separate metrics; summed working sets are not unique physical RAM.',
+      ],
+    };
+    const reportPath = path.join(app.getPath('userData'), 'worker-smoke.json');
+    await writeFile(reportPath, JSON.stringify(report, null, 2));
+    console.log(
+      'CLUTCH_WORKER_SMOKE',
+      JSON.stringify({
+        checks,
+        reportPath,
+        clipPath: clip.path,
+        heartbeat,
+        media,
+        workerPids: report.workerPids,
+      }),
+    );
+    return report;
+  } finally {
+    clearInterval(monitoring);
+    await captureHost.stop().catch(() => {});
+    await originalStop.call(engine).catch(() => {});
+    engine.stop = originalStop;
+    engine.onClip = originalOnClip;
+    await mainWindow.webContents
+      .executeJavaScript('window.__clutchWorkerSmokeUi?.stop()')
+      .catch(() => {});
+  }
+}

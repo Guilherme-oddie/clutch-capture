@@ -28,6 +28,7 @@ import { createGsiServer } from './gsi-server.js';
 import { CaptureEngine } from './capture-engine.js';
 import { listGameSources } from './game-sources.js';
 import { trashHighlight } from './highlight-files.js';
+import { createCaptureHost } from './capture-host.js';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(dirname, '../..');
@@ -38,7 +39,8 @@ const devURL =
 const indexURL = devURL || pathToFileURL(path.join(root, 'dist/index.html')).href;
 const captureSmoke = process.argv.includes('--capture-smoke-test');
 const webcamSmoke = process.argv.includes('--webcam-smoke-test');
-const smoke = process.argv.includes('--smoke-test') || captureSmoke || webcamSmoke;
+const workerSmoke = process.argv.includes('--worker-smoke-test');
+const smoke = process.argv.includes('--smoke-test') || captureSmoke || webcamSmoke || workerSmoke;
 app.setName('Clutch Capture');
 if (!smoke && !app.requestSingleInstanceLock()) app.exit(0);
 if (smoke) app.setPath('userData', path.join(os.tmpdir(), `clutch-smoke-${randomUUID()}`));
@@ -49,6 +51,14 @@ let clips = [];
 let blocker = null;
 let closing = false;
 let statusTimer;
+let captureHost;
+let captureStarting = false;
+let captureStopping = false;
+let captureEndPromise;
+let captureDiagnostics = null;
+let previewRequested = true;
+let lastPreviewAt = 0;
+let captureGeneration = 0;
 let persistenceTail = Promise.resolve();
 const deletingClips = new Set();
 const detectors = new Map();
@@ -59,6 +69,18 @@ const events = [];
 function send(channel, value) {
   for (const win of [mainWindow, overlayWindow]) {
     if (win && !win.isDestroyed()) win.webContents.send(channel, value);
+  }
+  const worker = captureHost?.getWindow();
+  if (worker && !worker.isDestroyed() && ['app:state', 'app:error'].includes(channel)) {
+    worker.webContents.send(
+      channel,
+      channel === 'app:state'
+        ? {
+            ...engine?.getStatus(),
+            busy: captureStarting || captureStopping,
+          }
+        : value,
+    );
   }
 }
 function reportError(error) {
@@ -74,17 +96,81 @@ function publicState() {
     platform: process.platform,
     ...settings,
     ...engine?.getStatus(),
+    busy:
+      captureStarting ||
+      captureStopping ||
+      Boolean(engine?.isBusy() && !engine.getStatus().recording),
+    captureDiagnostics,
+    cameraInfo: captureDiagnostics?.cameraInfo || null,
     clips,
     events: [...events],
     gsi,
     setupInfo: { ...GAME_INFO[settings.game] },
   };
 }
+function syncCapturePreview() {
+  const enabled =
+    previewRequested &&
+    (workerSmoke ||
+      Boolean(
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        mainWindow.isVisible() &&
+        !mainWindow.isMinimized() &&
+        mainWindow.isFocused(),
+      ));
+  void captureHost?.setPreviewEnabled(enabled).catch(reportError);
+  return enabled;
+}
+async function endCapture() {
+  if (captureEndPromise) return captureEndPromise;
+  captureGeneration++;
+  captureStopping = true;
+  updateState();
+  captureEndPromise = (async () => {
+    try {
+      await captureHost?.stop();
+    } finally {
+      try {
+        await engine.stop();
+      } finally {
+        selectedSource = null;
+        stopBlocker();
+        captureDiagnostics = null;
+        captureStopping = false;
+        updateState();
+      }
+    }
+    return publicState();
+  })();
+  try {
+    return await captureEndPromise;
+  } finally {
+    captureEndPromise = null;
+  }
+}
+function requestClose() {
+  if (closing) return;
+  closing = true;
+  void (async () => {
+    try {
+      await endCapture();
+    } catch (error) {
+      reportError(error);
+    } finally {
+      await captureHost?.destroy().catch(reportError);
+      stopBlocker();
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
+      app.quit();
+    }
+  })();
+}
 function updateState() {
   send('app:state', publicState());
   if (!overlayWindow || overlayWindow.isDestroyed()) return;
-  if (settings.overlayEnabled && engine?.getStatus().recording) overlayWindow.showInactive();
-  else overlayWindow.hide();
+  if (settings.overlayEnabled && engine?.getStatus().recording) {
+    if (!overlayWindow.isVisible()) overlayWindow.showInactive();
+  } else if (overlayWindow.isVisible()) overlayWindow.hide();
 }
 function persistSettings() {
   const snapshot = JSON.stringify({ ...settings, authToken }, null, 2);
@@ -160,6 +246,15 @@ function handle(channel, callback, allowOverlay = false) {
     return callback(...args);
   });
 }
+function handleCapture(channel, callback) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!captureHost?.isSender(event)) {
+      if (!smoke) throw new Error('Origem de captura não autorizada.');
+      assertMain(event);
+    }
+    return callback(...args);
+  });
+}
 async function gameSources() {
   return listGameSources(desktopCapturer, settings.game);
 }
@@ -187,7 +282,7 @@ function installHandlers() {
   handle('app:settings', async (patch) => {
     if (!patch || typeof patch !== 'object') throw new Error('Configuração inválida.');
     if (
-      engine.getStatus().recording &&
+      (engine.isBusy() || captureStarting || captureStopping) &&
       Object.keys(patch).some((key) => key !== 'overlayEnabled')
     ) {
       throw new Error('Pare a captura antes de alterar jogo, áudio ou duração.');
@@ -234,29 +329,146 @@ function installHandlers() {
       deletingClips.delete(id);
     }
   });
-  handle('capture:prepare', async (id) => {
+  handle('capture:begin', async ({ sourceId } = {}) => {
+    if (captureStarting || captureStopping || engine.isBusy() || captureHost.getPhase() !== 'idle')
+      throw new Error('Uma captura já está ativa ou sendo finalizada.');
+    if (typeof sourceId !== 'string') throw new Error('Selecione a janela do jogo.');
+    captureStarting = true;
+    captureDiagnostics = null;
+    updateState();
+    try {
+      const result = await captureHost.start({ ...settings, sourceId });
+      syncCapturePreview();
+      return { ...publicState(), notice: result?.notice || '' };
+    } catch (error) {
+      await captureHost.stop().catch(() => {});
+      await engine.stop();
+      stopBlocker();
+      throw error;
+    } finally {
+      captureStarting = false;
+      updateState();
+    }
+  });
+  handle('capture:end', endCapture);
+  handle('capture:preview-enabled', (enabled) => {
+    previewRequested = enabled === true;
+    return syncCapturePreview();
+  });
+  handleCapture('capture:diagnostics', (value) => {
+    if (!value || typeof value !== 'object') return;
+    const number = (entry, max = 1000000) =>
+      Number.isFinite(entry) ? Math.max(0, Math.min(max, entry)) : 0;
+    const camera = value.cameraInfo;
+    captureDiagnostics = {
+      previewEnabled: value.previewEnabled === true,
+      recordingFormat: value.recordingFormat === 'mp4-h264' ? 'mp4-h264' : 'webm-vp8',
+      microphoneName:
+        typeof value.microphoneName === 'string' ? value.microphoneName.slice(0, 256) : '',
+      mainThreadLagMs: number(value.mainThreadLagMs),
+      pendingBytes: number(value.pendingBytes, 24 * 1024 * 1024),
+      audio: {
+        system: number(value.audio?.system, 1),
+        microphone: number(value.audio?.microphone, 1),
+      },
+      video: value.video
+        ? Object.fromEntries(
+            [
+              'cameraFPS',
+              'gameFPS',
+              'outputFPS',
+              'cameraFrames',
+              'gameFrames',
+              'cameraMaxGapMs',
+              'drawAverageMs',
+              'drawMaxMs',
+            ].map((key) => [key, number(value.video[key])]),
+          )
+        : null,
+      cameraInfo: camera
+        ? {
+            width: number(camera.width, 8192),
+            height: number(camera.height, 8192),
+            frameRate: number(camera.frameRate, 240),
+          }
+        : null,
+    };
+    if (typeof value.error === 'string' && value.error)
+      reportError(new Error(value.error.slice(0, 1400)));
+    if (typeof value.notice === 'string' && value.notice)
+      mainWindow?.webContents.send('app:notice', value.notice.slice(0, 1000));
+    updateState();
+    if (
+      value.recording === false &&
+      value.busy === false &&
+      !captureStarting &&
+      !captureStopping &&
+      captureHost.getPhase() === 'running'
+    ) {
+      void endCapture().catch(reportError);
+    }
+  });
+  handleCapture('capture:preview', (bytes) => {
+    if (
+      !(bytes instanceof Uint8Array) ||
+      bytes.byteLength > 512 * 1024 ||
+      Date.now() - lastPreviewAt < 250
+    )
+      return false;
+    if (!syncCapturePreview() || !engine.getStatus().recording) return false;
+    lastPreviewAt = Date.now();
+    mainWindow.webContents.send('capture:preview', bytes);
+    return true;
+  });
+  handleCapture('capture:prepare', async (id) => {
     if (engine.getStatus().recording) throw new Error('Uma captura já está ativa.');
-    selectedSource = (await gameSources()).find((source) => source.id === id) || null;
+    if (workerSmoke && id === 'synthetic-dota') {
+      selectedSource = { id };
+      return true;
+    }
+    const generation = captureGeneration;
+    const sources = await gameSources();
+    if (generation !== captureGeneration) throw new Error('A preparação da captura foi cancelada.');
+    selectedSource = sources.find((source) => source.id === id) || null;
     if (!selectedSource) throw new Error('Abra o jogo e selecione novamente sua janela.');
     return true;
   });
-  handle('capture:start', async () => {
+  handleCapture('capture:start', async (options = {}) => {
     if (process.platform !== 'win32')
       throw new Error('Esta primeira versão suporta captura no Windows.');
     if (!selectedSource) throw new Error('Selecione a janela do jogo.');
-    if (!(await gameSources()).some((source) => source.id === selectedSource.id))
+    const generation = captureGeneration;
+    const source = selectedSource;
+    const sources = workerSmoke ? [source] : await gameSources();
+    if (generation !== captureGeneration) throw new Error('A preparação da captura foi cancelada.');
+    if (!sources.some((item) => item.id === source.id))
       throw new Error('A janela do jogo foi fechada.');
-    await engine.start(settings);
+    const recordingFormat = options.recordingFormat || 'webm-vp8';
+    if (!['webm-vp8', 'mp4-h264'].includes(recordingFormat))
+      throw new Error('Formato de captura inválido.');
+    const recordingStartedAt = options.recordingStartedAt;
+    if (
+      recordingStartedAt !== undefined &&
+      (!Number.isFinite(recordingStartedAt) ||
+        recordingStartedAt < Date.now() - 30000 ||
+        recordingStartedAt > Date.now() + 1000)
+    )
+      throw new Error('Relógio de captura inválido.');
+    await engine.start({ ...settings, recordingFormat, recordingStartedAt });
+    if (generation !== captureGeneration) {
+      await engine.stop();
+      throw new Error('A preparação da captura foi cancelada.');
+    }
     blocker = powerSaveBlocker.start('prevent-app-suspension');
     updateState();
     return engine.getStatus();
   });
-  handle('capture:chunk', async (data) => {
+  handleCapture('capture:chunk', async (data) => {
     if (!(data instanceof Uint8Array) || data.byteLength > 8 * 1024 * 1024)
       throw new Error('Bloco de captura inválido.');
     await engine.writeChunk(data);
   });
-  handle('capture:stop', async () => {
+  handleCapture('capture:stop', async () => {
     try {
       await engine.stop();
     } finally {
@@ -290,7 +502,8 @@ function installHandlers() {
   handle('app:close-ready', async () => {
     if (!closing) return;
     try {
-      await engine.stop();
+      await endCapture();
+      await captureHost?.destroy();
     } catch (error) {
       reportError(error);
     }
@@ -314,6 +527,26 @@ async function createWindows() {
     nodeIntegration: false,
     backgroundThrottling: false,
   };
+  captureHost = createCaptureHost({
+    createWindow: () => {
+      captureGeneration++;
+      const win = new BrowserWindow({
+        title: 'Clutch Capture · captura',
+        width: 640,
+        height: 360,
+        show: false,
+        skipTaskbar: true,
+        webPreferences,
+      });
+      secureWindow(win);
+      return win;
+    },
+    url: `${indexURL}?capture-worker=1${workerSmoke ? '&synthetic-capture=1' : ''}`,
+    onUnexpectedClose: (error) => {
+      reportError(error);
+      return endCapture().catch(reportError);
+    },
+  });
   mainWindow = new BrowserWindow({
     title: 'Clutch Capture',
     width: 1440,
@@ -326,21 +559,24 @@ async function createWindows() {
   });
   secureWindow(mainWindow);
   mainWindow.on('close', (event) => {
-    if (engine.isBusy()) {
+    if (
+      engine.isBusy() ||
+      captureStarting ||
+      captureStopping ||
+      captureHost.getPhase() !== 'idle'
+    ) {
       event.preventDefault();
-      if (!closing) {
-        closing = true;
-        mainWindow.webContents.send('app:close-request');
-      }
+      requestClose();
     }
   });
   mainWindow.on('closed', () => {
     if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.destroy();
+    void captureHost.destroy().catch(reportError);
     app.quit();
   });
   mainWindow.webContents.on('render-process-gone', async () => {
     try {
-      await engine.stop();
+      await endCapture();
     } catch (error) {
       reportError(error);
     }
@@ -349,6 +585,8 @@ async function createWindows() {
   mainWindow.once('ready-to-show', () => {
     if (!smoke) mainWindow.show();
   });
+  for (const event of ['show', 'hide', 'focus', 'blur', 'minimize', 'restore'])
+    mainWindow.on(event, syncCapturePreview);
   const area = screen.getPrimaryDisplay().workArea;
   overlayWindow = new BrowserWindow({
     x: area.x + 24,
@@ -370,24 +608,28 @@ async function createWindows() {
   secureWindow(overlayWindow);
   session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
     return (
-      contents === mainWindow.webContents &&
+      (contents === mainWindow.webContents || contents === captureHost.getWindow()?.webContents) &&
       details?.isMainFrame !== false &&
       (permission === 'media' || (permission === 'display-capture' && selectedSource !== null))
     );
   });
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     const allowed =
-      contents === mainWindow.webContents &&
+      (contents === mainWindow.webContents || contents === captureHost.getWindow()?.webContents) &&
       details.isMainFrame !== false &&
       (permission === 'media' || (permission === 'display-capture' && selectedSource !== null));
     callback(allowed);
   });
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     try {
-      if (request.frame !== mainWindow.webContents.mainFrame || !selectedSource)
-        return callback({});
-      const source = (await gameSources()).find((item) => item.id === selectedSource.id);
-      if (!source) return callback({});
+      const allowedFrame =
+        request.frame === captureHost.getWindow()?.webContents.mainFrame ||
+        (smoke && request.frame === mainWindow.webContents.mainFrame);
+      if (!allowedFrame || !selectedSource) return callback({});
+      const generation = captureGeneration;
+      const sourceId = selectedSource.id;
+      const source = (await gameSources()).find((item) => item.id === sourceId);
+      if (!source || generation !== captureGeneration) return callback({});
       callback({
         video: source,
         ...(settings.systemAudioEnabled && request.audioRequested ? { audio: 'loopback' } : {}),
@@ -513,6 +755,25 @@ app
           startSyntheticRecording: () => engine.start(settings),
         });
       }
+      if (workerSmoke) {
+        settings = normalizeSettings({
+          ...settings,
+          preSeconds: 5,
+          postSeconds: 5,
+          fps: 60,
+          webcamEnabled: true,
+          micEnabled: true,
+          systemAudioEnabled: true,
+        });
+        const { runWorkerSmoke } = await import('./worker-smoke.js');
+        await runWorkerSmoke({
+          mainWindow,
+          captureHost,
+          engine,
+          ffmpegPath,
+          settings,
+        });
+      }
       for (const server of gsiServers) await server.stop();
       app.exit(check.app && check.bridge ? 0 : 1);
     }
@@ -529,12 +790,16 @@ app.on('second-instance', () => {
   mainWindow.focus();
 });
 app.on('before-quit', (event) => {
-  if (engine?.isBusy() && mainWindow && !mainWindow.isDestroyed()) {
+  if (
+    (engine?.isBusy() ||
+      captureStarting ||
+      captureStopping ||
+      !['idle', 'destroyed'].includes(captureHost?.getPhase() || 'idle')) &&
+    mainWindow &&
+    !mainWindow.isDestroyed()
+  ) {
     event.preventDefault();
-    if (!closing) {
-      closing = true;
-      mainWindow.webContents.send('app:close-request');
-    }
+    requestClose();
   }
 });
 app.on('will-quit', () => {

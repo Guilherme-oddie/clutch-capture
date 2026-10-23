@@ -1,4 +1,5 @@
 import { createVideoCompositor } from './video-compositor.js';
+import { createWebGLCompositor } from './webgl-compositor.js';
 
 /** Build the exact stream used by preview and recording, leaving input streams owned by the caller. */
 export async function createRecordingStream({
@@ -33,7 +34,9 @@ export async function createRecordingStream({
           'A câmera não está disponível. Selecione outra câmera ou desative a câmera no vídeo.',
         );
       }
-      compositor = await createVideoCompositor({
+      const createCompositor =
+        settings.videoCompositor === 'canvas2d' ? createVideoCompositor : createWebGLCompositor;
+      compositor = await createCompositor({
         gameStream: displayStream,
         cameraStream,
         fps: settings.fps,

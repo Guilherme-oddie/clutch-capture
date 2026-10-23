@@ -8,6 +8,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CaptureEngine, parseSegmentList } from '../src/main/capture-engine.js';
 import { GameEventDetector } from '../src/core/game-events.js';
+import { selectVideoEncoder } from '../src/main/video-encoder.js';
 
 const require = createRequire(import.meta.url);
 let ffmpegPath = process.env.FFMPEG_PATH;
@@ -165,6 +166,16 @@ test('inactive engines reject chunks and triggers and validate durations before 
   await assert.rejects(engine.start({ preSeconds: -1 }), /between 0 and 120/);
   await assert.rejects(engine.start({ preSeconds: 0, postSeconds: 0 }), /greater than zero/);
   await assert.rejects(engine.start({ fps: 45 }), /30 or 60 FPS/);
+  await assert.rejects(engine.start({ recordingFormat: 'raw' }), /Invalid recording format/);
+  await assert.rejects(engine.start({ videoEncoder: 'turbo' }), /Invalid video encoder preference/);
+  await assert.rejects(
+    engine.start({ recordingStartedAt: 'yesterday' }),
+    /Invalid recorder start timestamp/,
+  );
+  await assert.rejects(
+    engine.start({ recordingStartedAt: Date.now() - 31_000 }),
+    /Invalid recorder start timestamp/,
+  );
   await engine.stop();
 });
 
@@ -183,6 +194,47 @@ test('failed encoder startup reports an error and removes only its own session d
     assert.equal(engine.getStatus().recording, false);
     assert.deepEqual(await readdir(path.join(root, 'buffer')), []);
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('stop during an unresolved encoder probe cancels startup before any encoder can spawn', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'clutch-cancelled-probe-'));
+  const executable = path.join(root, 'never-spawn-this-ffmpeg.exe');
+  let resolveProbe;
+  let probeStarted = false;
+  const selection = selectVideoEncoder(executable, {
+    probe: () => {
+      probeStarted = true;
+      return new Promise((resolve) => {
+        resolveProbe = resolve;
+      });
+    },
+  });
+  const errors = [];
+  const engine = new CaptureEngine({
+    ffmpegPath: executable,
+    clipsDir: path.join(root, 'clips'),
+    tempDir: path.join(root, 'buffer'),
+    onError: (error) => errors.push(error),
+  });
+  try {
+    const starting = engine.start({ game: 'dota2' });
+    const rejected = assert.rejects(starting, { name: 'AbortError' });
+    await waitFor(() => probeStarted, 'the deferred encoder probe');
+    const stopping = engine.stop();
+    assert.equal(engine.isBusy(), true, 'restart stays blocked until the probe and cleanup settle');
+    resolveProbe({ available: false, reason: 'Synthetic driver result' });
+    await Promise.all([selection, stopping, rejected]);
+    assert.equal(engine.isBusy(), false);
+    assert.deepEqual(engine.getStatus(), { recording: false, bufferSeconds: 0, pendingCount: 0 });
+    assert.deepEqual(errors, [], 'an intentional cancellation is not an encoder error');
+    assert.deepEqual(await readdir(path.join(root, 'buffer')), []);
+    // A new attempt reaches spawn/ENOENT, rather than a stale startup lock.
+    await assert.rejects(engine.start({ game: 'dota2', videoEncoder: 'software' }), /ENOENT/);
+  } finally {
+    resolveProbe?.({ available: false });
+    await engine.stop();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -372,6 +424,7 @@ for (const withAudio of [false, true]) {
           preSeconds: 2,
           postSeconds: 2,
           fps: 30,
+          videoEncoder: 'software',
           systemAudioEnabled: true,
           micEnabled: true,
         });
@@ -450,7 +503,13 @@ test(
       // Continue beyond the requested end (9 s) so the segment containing it can
       // close naturally at its next keyframe, without EOF finalizing that file.
       const source = await makeVideo(root, 12);
-      await engine.start({ game: 'dota2', preSeconds: 2, postSeconds: 2, fps: 30 });
+      await engine.start({
+        game: 'dota2',
+        preSeconds: 2,
+        postSeconds: 2,
+        fps: 30,
+        videoEncoder: 'software',
+      });
       clock += 7000;
       engine.trigger({ id: 'live-double-kill', label: 'Double kill', timestamp: clock });
 
@@ -513,7 +572,13 @@ test(
     });
     try {
       const source = await makeVideo(root, 48);
-      await engine.start({ game: 'cs2', preSeconds: 2, postSeconds: 2, fps: 30 });
+      await engine.start({
+        game: 'cs2',
+        preSeconds: 2,
+        postSeconds: 2,
+        fps: 30,
+        videoEncoder: 'software',
+      });
       await engine.writeChunk(source);
       const [runDirectory] = await readdir(tempDir);
       const runPath = path.join(tempDir, runDirectory);
@@ -595,7 +660,13 @@ test(
     });
     try {
       const source = await makeVideo(root, 32);
-      await engine.start({ game: 'dota2', preSeconds: 20, postSeconds: 10, fps: 30 });
+      await engine.start({
+        game: 'dota2',
+        preSeconds: 20,
+        postSeconds: 10,
+        fps: 30,
+        videoEncoder: 'software',
+      });
       detector.ingest(payload(0));
       let finalEvent;
       for (const [seconds, kills] of [
@@ -640,3 +711,154 @@ test(
     }
   },
 );
+
+for (const preference of ['software', 'auto']) {
+  test(
+    `fragmented H.264/AAC is copied into the buffer and precisely exported with ${preference}`,
+    {
+      skip: !ffmpegPath,
+      timeout: 30000,
+    },
+    async (context) => {
+      const root = await mkdtemp(path.join(os.tmpdir(), 'clutch fragmented mp4 '));
+      const clips = [];
+      const errors = [];
+      let clock = 1700000000000;
+      const tempDir = path.join(root, 'buffer');
+      const engine = new CaptureEngine({
+        ffmpegPath,
+        clipsDir: path.join(root, 'clips'),
+        tempDir,
+        now: () => clock,
+        onClip: (clip) => clips.push(clip),
+        onError: (error) => errors.push(error.message),
+      });
+      try {
+        const sourcePath = path.join(root, 'fragmented.mp4');
+        await run(
+          [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-y',
+            '-f',
+            'lavfi',
+            '-i',
+            `testsrc2=size=160x90:rate=${preference === 'auto' ? 60 : 30}`,
+            '-f',
+            'lavfi',
+            '-i',
+            'sine=frequency=880:sample_rate=48000',
+            '-t',
+            '12',
+            ...(preference === 'auto'
+              ? ['-vf', "select='not(mod(n,3))+not(mod(n,5))'", '-fps_mode', 'vfr']
+              : []),
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            '-crf',
+            '23',
+            '-threads',
+            '2',
+            '-g',
+            '60',
+            '-keyint_min',
+            '60',
+            '-sc_threshold',
+            '0',
+            '-force_key_frames',
+            'expr:gte(t,n_forced*2)',
+            '-bf',
+            '0',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '128k',
+            '-movflags',
+            '+empty_moov+default_base_moof+frag_keyframe',
+            sourcePath,
+          ],
+          root,
+        );
+        const expected = await selectVideoEncoder(ffmpegPath, { videoEncoder: preference });
+        clock += 500; // Worker started before backend initialization/probing.
+        const started = await engine.start({
+          game: 'dota2',
+          preSeconds: 2,
+          postSeconds: 2,
+          fps: 30,
+          recordingFormat: 'mp4-h264',
+          videoEncoder: preference,
+          recordingStartedAt: 1700000000000,
+        });
+        assert.equal(engine.session.startedAt, 1700000000000);
+        assert.deepEqual(started.encoding, {
+          captureCodec: 'h264',
+          captureMode: 'copy',
+          exportEncoder: expected.name,
+        });
+        const bufferArgs = engine.session.process.child.spawnargs;
+        assert.equal(bufferArgs[bufferArgs.indexOf('-c:v') + 1], 'copy');
+        assert.equal(bufferArgs[bufferArgs.indexOf('-c:a') + 1], 'copy');
+        assert.ok(!bufferArgs.includes('-r'));
+        assert.ok(!bufferArgs.includes('-vf'));
+        for (const [time, type, label] of [
+          [4000, 'double-kill', 'Double kill'],
+          [5000, 'triple-kill', 'Triple kill'],
+          [5500, 'ultra-kill', 'Ultra kill'],
+          [6500, 'rampage', 'Rampage'],
+        ]) {
+          clock = 1700000000000 + time;
+          engine.trigger({ ...tier('fragmented-chain', type, label), timestamp: clock });
+        }
+        const source = await readFile(sourcePath);
+        await engine.writeChunk(source.subarray(0, 3));
+        for (let offset = 3; offset < source.length; offset += 8191) {
+          await engine.writeChunk(source.subarray(offset, offset + 8191));
+        }
+        await waitFor(
+          () => clips.length === 1 || errors.length,
+          'one precisely trimmed fragmented MP4 highlight',
+        );
+        assert.deepEqual(errors, []);
+        assert.equal(engine.getStatus().recording, true);
+        assert.equal(clips.length, 1);
+        assert.equal(clips[0].label, 'Rampage');
+        assert.equal(clips[0].durationSeconds, 4);
+        assert.deepEqual(clips[0].encoding, started.encoding);
+        const [directory] = await readdir(tempDir);
+        const list = parseSegmentList(
+          await readFile(path.join(tempDir, directory, 'segments.csv'), 'utf8'),
+        );
+        assert.ok(list.length >= 5);
+        assert.ok(
+          list.slice(1).every((segment) => Math.abs(segment.end - segment.start - 2) < 0.1),
+          'the source two-second keyframes define the copied segments',
+        );
+        const decoded = await run(['-hide_banner', '-i', clips[0].path, '-f', 'null', '-'], root);
+        assert.match(decoded, /Video: h264/);
+        assert.match(decoded, /Audio: aac/);
+        if (preference === 'auto') {
+          const actualRate = Number(/([\d.]+) fps/.exec(decoded)?.[1]);
+          assert.ok(
+            actualRate > 20 && actualRate < 35,
+            'VFR export does not duplicate frames to the nominal 60 Hz rate',
+          );
+        } else assert.match(decoded, /30 fps/);
+        const duration = /Duration:\s*(\d+):(\d+):([\d.]+)/.exec(decoded);
+        assert.ok(duration);
+        assert.ok(
+          Math.abs(
+            Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]) - 4,
+          ) < 0.15,
+        );
+        context.diagnostic(`Buffer copies H.264/AAC; precise export uses ${expected.name}.`);
+      } finally {
+        await engine.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+}

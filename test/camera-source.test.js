@@ -43,8 +43,10 @@ test('camera constraints are fresh and leave saved settings unchanged', () => {
   assert.deepEqual(config, { webcamQuality: 'smooth', webcamDeviceId: 'usb-camera' });
 });
 
-function installVideoEnvironment(t, { failCamera = false, frameCallbacks = true } = {}) {
+function installVideoEnvironment(t, { failCamera = false, processor = true } = {}) {
   const previousDocument = globalThis.document;
+  const previousMediaStream = globalThis.MediaStream;
+  const previousProcessor = globalThis.MediaStreamTrackProcessor;
   const previousSetTimeout = globalThis.setTimeout;
   const previousClearTimeout = globalThis.clearTimeout;
   const timers = new Map();
@@ -56,19 +58,98 @@ function installVideoEnvironment(t, { failCamera = false, frameCallbacks = true 
   globalThis.clearTimeout = (id) => timers.delete(id);
   t.after(() => {
     globalThis.document = previousDocument;
+    globalThis.MediaStream = previousMediaStream;
+    globalThis.MediaStreamTrackProcessor = previousProcessor;
     globalThis.setTimeout = previousSetTimeout;
     globalThis.clearTimeout = previousClearTimeout;
   });
+  const clones = [];
   class Track extends EventTarget {
     readyState = 'live';
     frameRequests = 0;
     requestFrame() {
       this.frameRequests++;
     }
+    clone() {
+      const clone = new Track();
+      clones.push(clone);
+      return clone;
+    }
     stop() {
       this.readyState = 'ended';
     }
   }
+  globalThis.MediaStream = class {
+    constructor(tracks) {
+      this.tracks = tracks;
+    }
+    getVideoTracks() {
+      return this.tracks;
+    }
+  };
+  const processors = [];
+  class Processor {
+    constructor(options) {
+      assert.equal(options.maxBufferSize, 1);
+      let first = true;
+      let pending;
+      const frames = [];
+      const entry = {
+        frames,
+        cancelled: false,
+        pushFrame(timestamp) {
+          const frame = {
+            displayWidth: 1920,
+            displayHeight: 1080,
+            timestamp,
+            closed: 0,
+            close() {
+              this.closed++;
+            },
+          };
+          frames.push(frame);
+          const waiting = pending;
+          pending = null;
+          waiting.resolve({ value: frame, done: false });
+        },
+        fail(error) {
+          pending.reject(error);
+        },
+      };
+      const reader = {
+        read() {
+          if (first) {
+            first = false;
+            if (failCamera && processors.indexOf(entry) === 1)
+              return Promise.reject(new Error('câmera indisponível'));
+            const frame = {
+              displayWidth: 1920,
+              displayHeight: 1080,
+              timestamp: 0,
+              closed: 0,
+              close() {
+                this.closed++;
+              },
+            };
+            frames.push(frame);
+            return Promise.resolve({ value: frame, done: false });
+          }
+          return new Promise((resolve, reject) => {
+            pending = { resolve, reject };
+          });
+        },
+        cancel() {
+          entry.cancelled = true;
+          pending?.resolve({ done: true });
+          return Promise.resolve();
+        },
+        releaseLock() {},
+      };
+      processors.push(entry);
+      this.readable = { getReader: () => reader };
+    }
+  }
+  globalThis.MediaStreamTrackProcessor = processor ? Processor : undefined;
   const makeStream = () => {
     const track = new Track();
     return { track, getVideoTracks: () => [track], getTracks: () => [track] };
@@ -139,15 +220,14 @@ function installVideoEnvironment(t, { failCamera = false, frameCallbacks = true 
     createElement(type) {
       if (type === 'canvas') return canvas;
       const video = new Video();
-      if (!frameCallbacks) video.requestVideoFrameCallback = undefined;
       videos.push(video);
       return video;
     },
   };
-  return { makeStream, videos, canvas, output, timers };
+  return { makeStream, videos, canvas, output, timers, clones, processors };
 }
 
-test('compositor owns only its output and cancels timers and frame callbacks on stop', async (t) => {
+test('compositor draws processor frames without video elements and releases clones and timers', async (t) => {
   const fixture = installVideoEnvironment(t);
   const game = fixture.makeStream();
   const camera = fixture.makeStream();
@@ -158,21 +238,28 @@ test('compositor owns only its output and cancels timers and frame callbacks on 
     compositor.getStats().outputFrames > 0,
     'initial composed frame is submitted immediately',
   );
-  fixture.videos[0].presentFrame(1, 0.1);
-  fixture.videos[1].presentFrame(1, 0.1);
-  fixture.videos[0].presentFrame(3, 0.1333);
-  fixture.videos[1].presentFrame(2, 0.1333);
+  assert.equal(fixture.videos.length, 0);
+  fixture.processors[0].pushFrame(100_000);
+  fixture.processors[1].pushFrame(133_300);
+  await Promise.resolve();
+  await Promise.resolve();
+  fixture.processors[0].pushFrame(133_300);
+  await Promise.resolve();
+  await Promise.resolve();
   const stats = compositor.getStats();
   assert.equal(stats.gameFrames, 3);
   assert.equal(stats.cameraFrames, 2);
   assert.equal(stats.cameraMediaTime, 0.1333);
-  assert.equal(stats.frameTracking.camera, 'video-frame-callback');
+  assert.equal(stats.frameTracking.camera, 'track-processor');
   assert.ok(fixture.timers.size > 0);
   compositor.stop();
   compositor.stop();
   assert.equal(fixture.timers.size, 0);
-  assert.ok(fixture.videos.every((video) => video.paused && video.srcObject === null));
-  assert.ok(fixture.videos.every((video) => video.callbacks.size === 0));
+  assert.ok(fixture.clones.every((track) => track.readyState === 'ended'));
+  assert.ok(fixture.processors.every((source) => source.cancelled));
+  assert.ok(
+    fixture.processors.every((source) => source.frames.every((frame) => frame.closed === 1)),
+  );
   assert.equal(fixture.output.track.readyState, 'ended');
   assert.equal(game.track.readyState, 'live');
   assert.equal(camera.track.readyState, 'live');
@@ -184,22 +271,15 @@ test('compositor cleans preparation failures without stopping the caller streams
   const fixture = installVideoEnvironment(t, { failCamera: true });
   const game = fixture.makeStream();
   const camera = fixture.makeStream();
-  // No frame has arrived: play rejection must abort both metadata waits.
-  const createElement = globalThis.document.createElement;
-  globalThis.document.createElement = (type) => {
-    const element = createElement(type);
-    if (type === 'video') element.readyState = 0;
-    return element;
-  };
   await assert.rejects(createVideoCompositor({ gameStream: game, cameraStream: camera }), /câmera/);
   assert.equal(fixture.timers.size, 0);
-  assert.ok(fixture.videos.every((video) => video.paused && video.srcObject === null));
+  assert.ok(fixture.clones.every((track) => track.readyState === 'ended'));
   assert.equal(game.track.readyState, 'live');
   assert.equal(camera.track.readyState, 'live');
 });
 
-test('compositor falls back to bounded playback-quality counters for frame statistics', async (t) => {
-  const fixture = installVideoEnvironment(t, { frameCallbacks: false });
+test('compositor marks the explicit video-element fallback only when the processor is unavailable', async (t) => {
+  const fixture = installVideoEnvironment(t, { processor: false });
   const compositor = await createVideoCompositor({
     gameStream: fixture.makeStream(),
     cameraStream: fixture.makeStream(),
@@ -207,9 +287,25 @@ test('compositor falls back to bounded playback-quality counters for frame stati
   fixture.videos[0].qualityFrames = 5;
   fixture.videos[1].qualityFrames = 2;
   const stats = compositor.getStats();
-  assert.equal(stats.frameTracking.camera, 'playback-quality');
+  assert.equal(stats.frameTracking.camera, 'video-element');
   assert.equal(stats.gameFrames, 5);
   assert.equal(stats.cameraFrames, 2);
   compositor.stop();
   assert.equal(fixture.timers.size, 0);
+  assert.ok(fixture.videos.every((video) => video.paused && video.srcObject === null));
+});
+
+test('compositor surfaces a source failure and stops output without stopping caller tracks', async (t) => {
+  const fixture = installVideoEnvironment(t);
+  const game = fixture.makeStream(),
+    camera = fixture.makeStream();
+  const compositor = await createVideoCompositor({ gameStream: game, cameraStream: camera });
+  fixture.processors[1].fail(new Error('camera decoder failed'));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.match(compositor.getStats().sourceError, /camera decoder failed/);
+  assert.equal(fixture.output.track.readyState, 'ended');
+  assert.equal(fixture.timers.size, 0);
+  assert.equal(game.track.readyState, 'live');
+  assert.equal(camera.track.readyState, 'live');
 });

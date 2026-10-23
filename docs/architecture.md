@@ -1,47 +1,70 @@
-# Arquitetura
+# Arquitetura — versão 0.4
 
-## Processos
+## Processos e responsabilidades
 
-- `src/renderer`: React e controlador da captura. `getDisplayMedia` recebe a janela aprovada pelo processo principal; `getUserMedia` recebe o microfone e, opcionalmente, a webcam em chamadas separadas. Web Audio mistura as trilhas e um único MediaRecorder produz WebM contínuo.
-- `src/main`: Electron coordena janelas, atalhos, arquivos, os dois endpoints GSI e o FFmpeg. O renderer tem sandbox, isolamento de contexto e uma API IPC restrita no preload.
-- `src/core`: configurações validadas e detector de eventos independente da UI.
+- A interface React controla preferências, biblioteca e comandos. Durante a gravação, não é dona das fontes de mídia nem do compositor; recebe diagnósticos em JSON e uma prévia JPEG limitada a 2 FPS.
+- Um renderer de captura separado, criado sob demanda por `capture-host.js`, é dono de `capture-session.js`, dispositivos, Web Audio, compositor e MediaRecorder. Sua janela fica oculta, com sandbox e isolamento de contexto. É destruída depois de parar a sessão, para liberar os recursos do renderer.
+- O processo principal Electron autoriza a janela do jogo, valida remetentes IPC, coordena início/parada, FFmpeg, arquivos, atalhos, overlay e dois endpoints GSI.
+- `src/core` contém configurações, seleção do formato e detector de eventos independentes da interface. O código da aplicação permanece em JavaScript/JSX.
 
-## Fluxo de mídia
+## Fontes e composição
 
-1. Usuário seleciona uma janela com título de Dota/CS2. Não há captura de monitor como fallback.
-   Se a câmera estiver habilitada, `video-compositor.js` desenha jogo e webcam em um canvas com layout definido por `webcam-layout.js`. `capture-pipeline.js` entrega o stream final, com vídeo composto e áudio misturado, tanto à prévia quanto ao gravador. O overlay de status continua separado.
-2. O renderer envia todos os chunks WebM em ordem, com backpressure, ao processo principal. Não descarta pedaços do MediaRecorder: esses pedaços dependem dos headers iniciais.
-3. FFmpeg gera segmentos MP4 completos de dois segundos com keyframes regulares e timestamps no CSV.
-4. Um evento fixa a janela temporal anterior e posterior. Tiers maiores da mesma sequência atualizam esse pedido. O exportador espera o encerramento da sequência e os segmentos posteriores; concatena e recorta um único MP4. Marcações manuais seguem independentes, e há apenas uma exportação simultânea.
-5. O buffer rotativo remove segmentos antigos que não estão sendo usados. A biblioteca persiste metadados ao lado do clipe.
+1. O usuário escolhe uma janela de Dota/CS2. `getDisplayMedia` recebe somente a janela aprovada; não existe fallback silencioso para monitor. Microfone e webcam são abertos separadamente por `getUserMedia` conforme as preferências.
+2. Com webcam habilitada, `video-frame-source.js` usa `MediaStreamTrackProcessor` sobre uma track clonada de cada fonte. A aplicação conserva no máximo o último `VideoFrame` de cada fonte, fecha o anterior ao substituí-lo e fecha os frames e clones ao parar. A fila solicitada ao processor tem tamanho 1. Estatísticas usam contadores de tamanho fixo, sem histórico de imagens.
+3. `webgl-compositor.js` é o compositor padrão. Usa um canvas e contexto WebGL por sessão, duas texturas e um shader para combinar jogo, recorte 16:9, espelho, cantos e borda da câmera. Só envia uma imagem quando muda o frame da fonte: `texImage2D` aloca a textura inicialmente ou quando a resolução muda; `texSubImage2D` atualiza o armazenamento existente nas demais trocas. Desenha no ritmo solicitado de 30/60 FPS, sem leitura de pixels pela CPU. A contagem de entrada é independente dos callbacks de exibição de vídeos ocultos. Se TrackProcessor estiver indisponível, existe uma alternativa por elemento de vídeo. Sem webcam, o pipeline pode usar diretamente o vídeo da janela.
+4. O pipeline mistura loopback do computador e microfone. Só a entrada de microfone recebe as preferências de cancelamento de eco e redução de ruído. Ganhos e medidores por fonte antecedem um limitador; a saída termina em `MediaStreamDestination`, sem reprodução audível do mix pelo app.
 
-O evento usa relógio local em milissegundos. O início da engine fica imediatamente antes do MediaRecorder para reduzir diferença de relógios; sincronização em sessões prolongadas ainda exige medição real.
+A webcam começa em modo Fluidez, até 640 × 480/30 FPS, com HD opcional. O compositor aplica recorte, posição e espelhamento definidos por `webcam-layout.js`. A captura continua solicitando até 1080p60, mas os FPS de entrada, de submissão ao canvas e efetivamente codificados são medidas diferentes. A C270 variou entre aproximadamente 15 e 30 FPS nos testes; a taxa nominal solicitada não elimina efeitos de iluminação, autoexposição e condições do dispositivo.
 
-O controlador é dono das fontes de jogo, câmera e microfone; o pipeline é dono da saída de canvas e do AudioContext. Ao parar, o último Blob é emitido e os dispositivos são liberados antes de aguardar a exportação. Prévia de câmera não grava arquivos. Respostas de câmera atrasadas após cancelamento têm suas tracks encerradas imediatamente.
+O caminho Canvas2D permanece somente para comparações de desenvolvimento. Um teste A/B pelo aplicativo completo usou a mesma janela sintética via WGC, C270, loopback do PC e microfone reais, com a prévia desligada. Reproduziu o crescimento de memória em Canvas2D e observou um patamar de memória com WebGL. A rodada final de dois minutos incluiu prévia alternada e exportação de highlight. Isso não mede o impacto no FPS de Dota em primeiro plano nem certifica partidas prolongadas; consulte os limites e medições em [validação](validation.md).
 
-A câmera começa em VGA/30 FPS, com HD opcional. O compositor reutiliza geometria e recorte, evita sombra desfocada por frame e mantém apenas contadores de quadros de tamanho fixo. Estatísticas não retêm imagens. A prévia libera o vídeo ao sair da tela, e o app permite uma única instância normal.
+## Formato e buffer
 
-O microfone tem seleção explícita e processamento de eco/ruído; loopback do PC é mantido separado desse processamento. Ganhos e medidores por fonte antecedem um limitador de picos próximo do nível máximo. O grafo termina em MediaStreamDestination, sem monitor audível do mix.
+O modo Automático prefere MediaRecorder H.264/AAC em MP4 fragmentado quando suportado, com solicitação de keyframes a cada dois segundos. Isso não garante, por si só, uso de hardware: a seleção do encoder do MediaRecorder pertence ao Chromium. O caminho `H264Hw` foi confirmado por diagnóstico adicional na máquina com RTX 5060 Ti; essa evidência não certifica outros dispositivos.
 
-## Fluxo de eventos
+No caminho `mp4-h264`, o FFmpeg recebe o contêiner MP4 contínuo e usa `-c:v copy` e, quando há áudio, `-c:a copy` para formar o buffer. Não aplica escala, alteração de FPS nem recodificação nessa etapa. Os limites dos segmentos seguem os keyframes reais da origem; o CSV registra seus timestamps.
+
+O modo explícito Compatibilidade por CPU força MediaRecorder VP8 e x264 por software. VP8/WebM também é a alternativa quando o formato MP4 não está disponível. No caminho legado, FFmpeg transcodifica VP8 para H.264 e Opus para AAC; no modo Automático pode usar NVENC nessa transcodificação se o teste do driver passar.
+
+Todos os bytes do MediaRecorder são enviados em ordem, incluindo headers iniciais. Cada mensagem IPC tem até 1 MiB, com backpressure e limite de bytes pendentes. Não é válido guardar somente os blobs próximos do evento ou reiniciar o contêiner a cada chunk.
+
+`recordingStartedAt` ancora os eventos no início real do MediaRecorder, mesmo quando o probe do encoder ou a preparação do backend terminam depois. O principal e a engine validam esse timestamp. Uma parada durante o probe cancela o início e aguarda a limpeza, evitando um encoder sem produtor.
+
+## Exportação e limpeza
+
+Um evento define uma janela anterior/posterior. Um tier maior da mesma sequência atualiza esse pedido, inclusive seu instante de referência. O exportador aguarda o fechamento da sequência e os segmentos posteriores necessários; concatena os arquivos completos e recodifica o recorte exato em um único MP4. Marcações manuais não se agrupam. Há apenas uma exportação simultânea.
+
+`video-encoder.js` testa NVENC com uma pequena codificação sintética real, com timeout, e guarda o resultado por caminho do executável FFmpeg. Exportações usam NVENC quando esse teste passa e tentam x264 se NVENC falhar. A preferência por software dispensa o probe. A exportação preserva a cadência variável da origem, evitando preencher artificialmente um MP4 VFR com quadros duplicados na taxa nominal do contêiner. O áudio final continua AAC.
+
+O status ativo e os metadados do clipe registram `captureCodec`, `captureMode` e `exportEncoder` em `encoding`. Um buffer por cópia não significa que o recorte final também seja por cópia; o recorte continua preciso.
+
+Ao parar, o renderer emite o último Blob, libera câmera, microfone, compositor e prévia, drena a fila de bytes e aguarda o backend finalizar os clipes. O compositor remove timers, fecha suas fontes clonadas, encerra a saída e libera texturas, buffers, programa e contexto WebGL. A janela de captura só é destruída após esse encerramento, ou após falha/timeout com limpeza pelo principal. Recomeçar exige terminar a sessão anterior. Fontes retornadas depois de um cancelamento têm suas tracks encerradas imediatamente.
+
+O buffer rotativo apaga segmentos antigos que não estão sendo usados. Segmentos selecionados por uma exportação não são apagados enquanto ela estiver ativa. Encerrar o renderer libera seus recursos; caches do Chromium/driver podem persistir em outros processos, portanto isso não promete retorno instantâneo de toda a memória ao valor inicial.
+
+## Prévia e interface
+
+A prévia principal usa JPEGs de 384 × 216, até duas vezes por segundo. O worker não acumula conversões concorrentes de prévia. A transmissão pausa com a interface sem foco, minimizada ou oculta, e a interface revoga as URLs de imagens substituídas. Esses JPEGs transitam apenas no IPC local e não são arquivos de clipe.
+
+Desenhar uma prévia a 2 FPS não reduz a solicitação de 30/60 FPS do gravador. A prévia pode mostrar menos detalhes temporais que o arquivo final. Separar os processos também impede que a composição pesada ocupe o mesmo event loop da interface; isso não elimina o compartilhamento de CPU, GPU e memória do computador. O processo principal coordena a parada e o fechamento diretamente com o worker, sem depender de uma confirmação do renderer da interface. Se esse renderer falhar, o principal também encerra a captura.
+
+## Eventos e GSI
 
 Jogo → HTTP POST autenticado no loopback → validação de tamanho/formato/provider → detector → evento → engine.
 
 O primeiro snapshot estabelece baseline. O detector rejeita outra identidade, troca de observador e pacotes antigos; reinicia ao mudar partida/rodada ou cair o contador. Dota geralmente não fornece SteamID no provider: snapshots locais planos são aceitos, estruturas de espectador exigem identidade explícita.
 
-Cada sequência recebe um UUID opaco. Dota encerra após 18 segundos sem kill ou ao atingir Rampage. CS2 encerra no fim da rodada ou Ace, sem timeout artificial enquanto o jogo continua conectado. O timer de um segundo também verifica desconexão GSI após 30 segundos sem pacote. Fechamentos por contexto, desconexão e parada liberam pedidos pendentes. O buffer de vídeo fica em disco; pedidos de rodadas longas podem prolongar a retenção em disco até sua consolidação.
+Cada sequência recebe um UUID opaco. Dota encerra após 18 segundos sem kill ou ao atingir Rampage. CS2 encerra no fim da rodada ou Ace, sem prazo artificial enquanto o jogo continua conectado. O timer de um segundo também verifica desconexão GSI após 30 segundos sem pacote. Fechamentos por contexto, desconexão e parada liberam os pedidos pendentes. O buffer de vídeo fica em disco; rodadas longas podem prolongar sua retenção até a consolidação.
 
-GSI independe de leitura de memória do jogo e de injeção no processo. A janela do overlay também é um processo visual separado, transparente e sem foco. Suporte a tela cheia exclusiva é um ponto de validação, não uma garantia da implementação.
+GSI não exige leitura de memória do jogo nem injeção no processo. O overlay é uma janela visual separada, transparente e sem foco. Tela cheia exclusiva continua sendo uma limitação de validação, não uma garantia.
 
-## Dados locais
+## Dados locais e limites
 
 - Configuração e token: `app.getPath('userData')/settings.json`.
 - Clipes e JSON: `app.getPath('videos')/Clutch Capture`.
 - Buffer: `app.getPath('temp')/clutch-capture-buffer/capture-*`.
 - Nenhum upload ou serviço remoto é usado pelo app.
 
-Excluir resolve somente arquivos de highlights dentro da biblioteca, rejeita links simbólicos e verifica os metadados correspondentes antes de chamar a Lixeira do sistema. O renderer envia o ID do card; não escolhe caminhos de exclusão.
+Excluir resolve somente arquivos de highlights dentro da biblioteca, rejeita links simbólicos e verifica os metadados antes de chamar a Lixeira do sistema. A interface envia o ID; não escolhe caminhos de exclusão.
 
-## Decisões para evoluir
-
-Manter adaptadores de evento desacoplados do motor permite adicionar outros jogos. As próximas medições devem incluir sessões longas, áudio real e câmera física. Codificação por hardware e novas heurísticas continuam como evoluções separadas.
+A captura solicita qualidade, não uma quantidade garantida de FPS do jogo. Uso de hardware, fallback, modo de tela e sincronização prolongada exigem validação no ambiente real. O eco relatado em gravações reais permanece em investigação; os ajustes e testes de mistura sintética não comprovam sua resolução. Consulte [validação](validation.md).
