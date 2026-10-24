@@ -11,10 +11,12 @@ function positiveDimension(value) {
   return value;
 }
 
-export function getCaptureDimensions(sourceWidth, sourceHeight) {
+export function getCaptureDimensions(sourceWidth, sourceHeight, videoResolution = '1080p') {
   positiveDimension(sourceWidth);
   positiveDimension(sourceHeight);
-  const scale = Math.min(1, 1920 / sourceWidth, 1080 / sourceHeight);
+  const maxWidth = videoResolution === '720p' ? 1280 : 1920;
+  const maxHeight = videoResolution === '720p' ? 720 : 1080;
+  const scale = Math.min(1, maxWidth / sourceWidth, maxHeight / sourceHeight);
   // Even dimensions keep the composed recording compatible with H.264 export.
   const even = (value) => Math.max(2, Math.floor(value / 2) * 2);
   return { width: even(sourceWidth * scale), height: even(sourceHeight * scale) };

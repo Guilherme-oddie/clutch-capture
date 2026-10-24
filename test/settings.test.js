@@ -13,6 +13,7 @@ test('bounds buffer durations and ignores arbitrary settings', () => {
   assert.deepEqual(settings, {
     game: 'cs2',
     fps: 60,
+    videoResolution: '1080p',
     videoEncoder: 'auto',
     preSeconds: 60,
     postSeconds: 5,
@@ -33,6 +34,13 @@ test('bounds buffer durations and ignores arbitrary settings', () => {
     webcamSize: 22,
     webcamMirror: true,
   });
+});
+
+test('video resolution is explicit, bounded and preserves existing 1080p60 preferences', () => {
+  assert.equal(normalizeSettings({ videoResolution: '720p' }).videoResolution, '720p');
+  assert.equal(normalizeSettings({ videoResolution: '4k' }).videoResolution, '1080p');
+  assert.equal(normalizeSettings({ fps: 60 }).videoResolution, '1080p');
+  assert.equal(normalizeSettings({ videoResolution: '720p', fps: 60 }).fps, 60);
 });
 test('audio devices and processing are explicit and mixer volumes stay bounded', () => {
   const settings = normalizeSettings({

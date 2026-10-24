@@ -265,7 +265,8 @@ test('only two textures are allocated and unchanged frames are not uploaded agai
     assert.equal(state.calls.allocations.length, 2);
     assert.equal(state.calls.updates.length, 1);
     assert.deepEqual(compositor.getStats().textureUploads, { game: 1, camera: 2 });
-    assert.equal(state.calls.draws, 4);
+    assert.equal(state.calls.draws, 2);
+    assert.equal(compositor.getStats().unchangedFrames, 2);
     assert.equal(compositor.getStats().compositor, 'webgl');
   } finally {
     compositor.stop();
@@ -282,6 +283,53 @@ test('only two textures are allocated and unchanged frames are not uploaded agai
   assert.equal(state.calls.lost, 1);
   assert.equal(state.calls.deletedSyncs.length, state.calls.syncs.length);
   assert.equal(state.canvas.width, 0);
+});
+
+test('720p output downsizes an oversized source and keeps the camera within the recorded image', async () => {
+  const state = fixture();
+  const compositor = await createWebGLCompositor(
+    { gameStream: state.gameStream, cameraStream: state.cameraStream, videoResolution: '720p' },
+    state.dependencies,
+  );
+  try {
+    assert.equal(state.canvas.width, 1280);
+    assert.equal(state.canvas.height, 720);
+    const [x, y, width, height] = state.calls.uniforms.u_box;
+    assert.ok(x >= 0 && y >= 0 && x + width <= 1280 && y + height <= 720);
+    assert.deepEqual(state.calls.uniforms.u_resolution, [1280, 720]);
+    assert.equal(state.calls.uniforms.u_hasCamera, 1);
+  } finally {
+    compositor.stop();
+  }
+});
+
+test('720p resizing without a camera opens only the game source and avoids repeated draws', async () => {
+  const state = fixture();
+  state.dependencies.createFrameSource = async ({ stream }) => {
+    assert.equal(stream, state.gameStream);
+    return state.game;
+  };
+  const compositor = await createWebGLCompositor(
+    { gameStream: state.gameStream, videoResolution: '720p' },
+    state.dependencies,
+  );
+  try {
+    assert.equal(state.canvas.width, 1280);
+    assert.equal(state.canvas.height, 720);
+    assert.equal(state.calls.uniforms.u_hasCamera, 0);
+    assert.equal(state.calls.draws, 1);
+    state.step();
+    assert.equal(state.calls.draws, 1);
+    state.game.frame = { timestamp: 33_333 };
+    state.step();
+    assert.equal(state.calls.draws, 2);
+    assert.equal(compositor.getStats().cameraFrames, 0);
+    assert.equal(state.camera.stops, 0);
+  } finally {
+    compositor.stop();
+  }
+  assert.equal(state.game.stops, 1);
+  assert.equal(state.camera.stops, 0);
 });
 
 test('texture storage is reallocated only when that source resolution changes', async () => {
@@ -306,6 +354,32 @@ test('texture storage is reallocated only when that source resolution changes', 
     state.step();
     assert.equal(state.calls.allocations.length, 3);
     assert.equal(state.calls.updates.length, 2);
+  } finally {
+    compositor.stop();
+  }
+});
+
+test('a 30 FPS source does not submit duplicate 1080p work on a 60 FPS recording timer', async () => {
+  const state = fixture();
+  const compositor = await createWebGLCompositor(
+    { gameStream: state.gameStream, cameraStream: state.cameraStream, fps: 60 },
+    state.dependencies,
+  );
+  try {
+    for (let tick = 1; tick <= 60; tick++) {
+      if (tick % 2 === 0) state.game.frame = { timestamp: tick * 16_667 };
+      state.step();
+    }
+    assert.equal(state.calls.draws, 31);
+    assert.equal(state.calls.flushes, 31);
+    assert.equal(state.calls.uploads.length, 32);
+    assert.equal(compositor.getStats().unchangedFrames, 30);
+    // Camera motion still updates the recording even while the game is paused.
+    state.camera.frame = { timestamp: 1_033_333 };
+    state.step();
+    assert.equal(state.calls.draws, 32);
+    assert.equal(state.calls.uploads.length, 33);
+    assert.equal(state.calls.allocations.length, 2);
   } finally {
     compositor.stop();
   }
@@ -418,6 +492,7 @@ test('GPU fences drain in FIFO order and stopping releases both outstanding slot
     state.dependencies,
   );
   state.gl.waitStatus = state.gl.TIMEOUT_EXPIRED;
+  state.game.frame = { timestamp: 16_667 };
   state.step();
   const [first, second] = state.calls.syncs;
   state.gl.syncStatuses = new Map([
@@ -432,6 +507,7 @@ test('GPU fences drain in FIFO order and stopping releases both outstanding slot
   assert.equal(state.calls.draws, 2);
   state.gl.syncStatuses.set(first, state.gl.CONDITION_SATISFIED);
   state.gl.syncStatuses.set(second, state.gl.TIMEOUT_EXPIRED);
+  state.game.frame = { timestamp: 33_334 };
   state.step();
   assert.deepEqual(state.calls.deletedSyncs, [first]);
   assert.equal(state.calls.draws, 3);

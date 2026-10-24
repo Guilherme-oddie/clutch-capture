@@ -3,6 +3,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   preSeconds: 20,
   postSeconds: 10,
   fps: 60,
+  videoResolution: '1080p',
   videoEncoder: 'auto',
   micEnabled: true,
   micDeviceId: '',
@@ -38,6 +39,7 @@ export function normalizeSettings(value = {}) {
   return {
     game: value.game === 'cs2' ? 'cs2' : 'dota2',
     fps: value.fps === 30 ? 30 : 60,
+    videoResolution: value.videoResolution === '720p' ? '720p' : '1080p',
     videoEncoder: value.videoEncoder === 'software' ? 'software' : 'auto',
     preSeconds: integer('preSeconds', 5, 60),
     postSeconds: integer('postSeconds', 5, 30),

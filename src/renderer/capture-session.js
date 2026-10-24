@@ -23,6 +23,7 @@ export function createCaptureSession(api) {
     previewEnabled,
     pendingBytes: active?.pendingBytes || 0,
     cameraInfo: active?.cameraInfo || null,
+    videoInfo: active?.videoInfo || null,
     microphoneName: active?.microphoneName || '',
     systemAudioDeviceName: active?.systemAudioSource?.deviceName || '',
   });
@@ -188,8 +189,8 @@ export function createCaptureSession(api) {
       await acquire(
         navigator.mediaDevices.getDisplayMedia({
           video: {
-            width: { max: 1920 },
-            height: { max: 1080 },
+            width: { max: config.videoResolution === '720p' ? 1280 : 1920 },
+            height: { max: config.videoResolution === '720p' ? 720 : 1080 },
             frameRate: { ideal: config.fps, max: config.fps },
           },
           audio: Boolean(config.systemAudioEnabled && !config.systemAudioDeviceKey),
@@ -252,6 +253,7 @@ export function createCaptureSession(api) {
         assertActive();
       }
       session.pipeline = pipeline;
+      session.videoInfo = pipeline.stream.getVideoTracks()[0]?.getSettings() || null;
       const hasAudio = pipeline.stream.getAudioTracks().length > 0;
       let compatibility =
         config.recordingFormat === 'webm-vp8' || config.videoEncoder === 'software';
@@ -264,7 +266,14 @@ export function createCaptureSession(api) {
         try {
           const recorder = new MediaRecorder(pipeline.stream, {
             mimeType: session.plan.mimeType,
-            videoBitsPerSecond: config.fps === 30 ? 8_000_000 : 12_000_000,
+            videoBitsPerSecond:
+              config.videoResolution === '720p'
+                ? config.fps === 30
+                  ? 4_000_000
+                  : 6_000_000
+                : config.fps === 30
+                  ? 8_000_000
+                  : 12_000_000,
             audioBitsPerSecond: 192_000,
             videoKeyFrameIntervalDuration: 2000,
           });

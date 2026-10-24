@@ -121,7 +121,11 @@ export async function installSyntheticCapture() {
   }
 
   const getDisplayMedia = async (constraints = {}) => {
-    requests.push({ api: 'display', at: performance.now() - startedAt });
+    requests.push({
+      api: 'display',
+      constraints: structuredClone(constraints),
+      at: performance.now() - startedAt,
+    });
     const game = video('game');
     try {
       const system = constraints.audio ? await audio('system', 440) : null;

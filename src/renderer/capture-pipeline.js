@@ -35,12 +35,26 @@ export async function createRecordingStream({
           'A câmera não está disponível. Selecione outra câmera ou desative a câmera no vídeo.',
         );
       }
+    }
+    const inputVideo = displayStream.getVideoTracks()[0].getSettings?.() || {};
+    const resizeVideo =
+      settings.videoResolution === '720p' &&
+      (!inputVideo.width ||
+        !inputVideo.height ||
+        inputVideo.width > 1280 ||
+        inputVideo.height > 720);
+    if (settings.webcamEnabled || resizeVideo) {
+      // Enforce the selected limit even when a Windows source ignores its
+      // display-capture constraints. Already bounded video can pass straight through.
       const createCompositor =
-        settings.videoCompositor === 'canvas2d' ? createVideoCompositor : createWebGLCompositor;
+        settings.webcamEnabled && settings.videoCompositor === 'canvas2d'
+          ? createVideoCompositor
+          : createWebGLCompositor;
       compositor = await createCompositor({
         gameStream: displayStream,
-        cameraStream,
+        cameraStream: settings.webcamEnabled ? cameraStream : undefined,
         fps: settings.fps,
+        videoResolution: settings.videoResolution,
         position: settings.webcamPosition,
         size: settings.webcamSize,
         mirror: settings.webcamMirror,

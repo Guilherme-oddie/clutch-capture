@@ -26,6 +26,7 @@ import {
 import { GameEventDetector } from '../core/game-events.js';
 import { createGsiServer } from './gsi-server.js';
 import { CaptureEngine } from './capture-engine.js';
+import { createHighlightErrorReporter } from './highlight-errors.js';
 import { listGameSources } from './game-sources.js';
 import { trashHighlight } from './highlight-files.js';
 import { createCaptureHost } from './capture-host.js';
@@ -94,6 +95,10 @@ function reportError(error) {
   send('app:error', message);
   console.error('[Clutch]', message);
 }
+const reportHighlightError = createHighlightErrorReporter({
+  onNotice: (message) => send('app:notice', message),
+  onError: reportError,
+});
 function publicState() {
   const detector = detectors.get(settings.game);
   const gsi = { ...(detector?.getStatus() || {}), ...serverStatuses.get(settings.game) };
@@ -738,7 +743,7 @@ async function startGsi() {
             try {
               engine.trigger(event);
             } catch (error) {
-              reportError(error);
+              reportHighlightError(error);
             }
           }
         }
@@ -781,7 +786,7 @@ app
             try {
               manualHighlight();
             } catch (error) {
-              reportError(error);
+              reportHighlightError(error);
             }
           },
         ],

@@ -604,6 +604,7 @@ export default function App({ controller }) {
     preSeconds = 20,
     postSeconds = 10,
     fps = 60,
+    videoResolution = '1080p',
     videoEncoder = 'auto',
     encoding = null,
     bufferSeconds = 0,
@@ -1206,7 +1207,22 @@ export default function App({ controller }) {
                   <div className="settings-group quality-group">
                     <div className="field-label-row">
                       <label className="field-label">QUALIDADE DO VÍDEO</label>
-                      <span className="timing-total">Até 1080p</span>
+                      <span className="timing-total">Até {videoResolution}</span>
+                    </div>
+                    <label className="field-label" htmlFor="video-resolution">
+                      RESOLUÇÃO
+                    </label>
+                    <div className="select-wrap">
+                      <select
+                        id="video-resolution"
+                        value={videoResolution}
+                        disabled={recording || busy}
+                        onChange={(event) => actions.setVideoResolution(event.target.value)}
+                      >
+                        <option value="1080p">1080p · mais detalhes</option>
+                        <option value="720p">720p · menor carga</option>
+                      </select>
+                      <ChevronDown size={14} />
                     </div>
                     <div className="quality-row">
                       <span>Quadros por segundo</span>
@@ -1248,7 +1264,8 @@ export default function App({ controller }) {
                           ? `Prévia ativa · até ${CAPTURE_PREVIEW_FPS} FPS. `
                           : 'Prévia pausada. '
                         : 'A prévia pausa quando você volta ao jogo. '}
-                      Vídeo até {fps} FPS, conforme a carga do PC.
+                      Vídeo até {videoResolution} e {fps} FPS, conforme a carga do PC. Para
+                      priorizar o FPS do jogo, use 720p e 30 FPS.
                     </p>
                   </div>
                   <div className="settings-group timing-group">

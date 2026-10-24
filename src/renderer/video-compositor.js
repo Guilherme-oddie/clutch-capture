@@ -32,6 +32,7 @@ export async function createVideoCompositor({
   gameStream,
   cameraStream,
   fps = 60,
+  videoResolution = '1080p',
   position = 'bottom-right',
   size = 22,
   mirror = true,
@@ -123,7 +124,7 @@ export async function createVideoCompositor({
       if (resized) {
         gameWidth = gameSource.width;
         gameHeight = gameSource.height;
-        const dimensions = getCaptureDimensions(gameWidth, gameHeight);
+        const dimensions = getCaptureDimensions(gameWidth, gameHeight, videoResolution);
         canvas.width = dimensions.width;
         canvas.height = dimensions.height;
         box = getWebcamLayout(canvas.width, canvas.height, { position, size });

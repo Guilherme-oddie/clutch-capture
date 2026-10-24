@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DOTA_SEQUENCE_WINDOW_MS } from '../core/game-events.js';
+import { HIGHLIGHT_QUEUE_FULL } from './highlight-errors.js';
 import {
   bufferInputArgs,
   markVideoEncoderUnavailable,
@@ -355,8 +356,11 @@ export class CaptureEngine {
     if (existing?.exporting || (existing && tier <= existing.tier)) {
       return this.pendingResult(existing);
     }
-    if (!existing && session.pending.size >= MAX_PENDING)
-      throw new Error('Twelve highlights are already being processed.');
+    if (!existing && session.pending.size >= MAX_PENDING) {
+      const error = new Error('A fila já está processando 12 highlights. Aguarde abrir espaço.');
+      error.code = HIGHLIGHT_QUEUE_FULL;
+      throw error;
+    }
     const waitForClose = Boolean(groupKey && eventGame === 'cs2');
     const requestedExpiry = sequenceExpiresAt ?? settleAt;
     // null means that CS2 waits for a round/context/connection closure. Never

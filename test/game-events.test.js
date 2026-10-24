@@ -64,27 +64,31 @@ test('hero-demo snapshots accept match ID zero and a local player without provid
 });
 
 test('starting a recording after an idle Rampage detects only its new kills', () => {
-  let time = 0;
-  const detector = new GameEventDetector({ game: 'dota2', now: () => time });
-  detector.ingest(dota(20));
-  const [idleRampage] = detector.ingest(dota(25));
-  time = 1000;
-  assert.deepEqual(detector.ingest(dota(27)), [], 'the idle chain already reached Rampage');
-  const status = detector.resetCaptureSequence();
-  assert.equal(status.killsCounter, 27, 'the cumulative counter baseline remains intact');
-  assert.equal(status.sequenceKills, 0);
-  assert.deepEqual(detector.ingest(dota(27)), [], 'unchanged old kills cannot be replayed');
-  const events = [];
-  for (let kills = 28; kills <= 32; kills += 1) {
-    time += 1000;
-    events.push(...detector.ingest(dota(kills)));
+  // Start both immediately after the closed Rampage and after an additional
+  // idle Double kill. Neither an old closed nor an open chain may leak through.
+  for (const baseline of [25, 27]) {
+    let time = 0;
+    const detector = new GameEventDetector({ game: 'dota2', now: () => time });
+    detector.ingest(dota(20));
+    const [idleRampage] = detector.ingest(dota(25));
+    time = 1000;
+    detector.ingest(dota(baseline));
+    const status = detector.resetCaptureSequence();
+    assert.equal(status.killsCounter, baseline, 'the cumulative counter baseline remains intact');
+    assert.equal(status.sequenceKills, 0);
+    assert.deepEqual(detector.ingest(dota(baseline)), [], 'unchanged old kills cannot be replayed');
+    const events = [];
+    for (let kills = baseline + 1; kills <= baseline + 5; kills += 1) {
+      time += 1000;
+      events.push(...detector.ingest(dota(kills)));
+    }
+    assert.deepEqual(
+      events.map((event) => event.type),
+      ['double-kill', 'triple-kill', 'ultra-kill', 'rampage'],
+    );
+    assert.notEqual(events[0].sequenceId, idleRampage.sequenceId);
+    assert.equal(new Set(events.map((event) => event.sequenceId)).size, 1);
   }
-  assert.deepEqual(
-    events.map((event) => event.type),
-    ['double-kill', 'triple-kill', 'ultra-kill', 'rampage'],
-  );
-  assert.notEqual(events[0].sequenceId, idleRampage.sequenceId);
-  assert.equal(new Set(events.map((event) => event.sequenceId)).size, 1);
 });
 
 test('a capture reset closes an open old chain while preserving stale-packet protection', () => {
@@ -359,25 +363,28 @@ test('Dota heartbeats cannot renew a chain, and kills after its deadline start a
   assert.equal(double.kills, 2);
 });
 
-test('extra kills after Rampage keep the same chain quiet until the latest kill expires', () => {
+test('the next real Dota kills after Rampage open a fresh group without needing a pause', () => {
   let time = 0;
   const detector = new GameEventDetector({ game: 'dota2', now: () => time });
   detector.ingest(dota(0));
   const [rampage] = detector.ingest(dota(5));
-  time = 17_000;
+  time = 1000;
+  assert.deepEqual(detector.ingest(dota(5)), [], 'unchanged heartbeat cannot rearm old kills');
+  assert.equal(detector.getStatus().sequenceKills, 5);
+  time = 2000;
   assert.deepEqual(detector.ingest(dota(6)), []);
-  time = 20_000;
-  assert.deepEqual(detector.ingest(dota(7)), []);
-  time = 37_999;
-  assert.deepEqual(detector.ingest(dota(8)), []);
-  time = 56_000;
-  assert.deepEqual(detector.ingest(dota(9)), []);
-  const [double] = detector.ingest(dota(10));
+  assert.equal(detector.getStatus().sequenceKills, 1);
+  time = 3000;
+  const [double] = detector.ingest(dota(7));
   assert.equal(double.type, 'double-kill');
+  assert.equal(double.kills, 2);
   assert.notEqual(double.sequenceId, rampage.sequenceId);
+  assert.equal(detector.ingest(dota(8))[0].type, 'triple-kill');
+  assert.equal(detector.ingest(dota(9))[0].type, 'ultra-kill');
+  assert.equal(detector.ingest(dota(10))[0].type, 'rampage');
 });
 
-test('game activity continues through a long demo while clip triggers keep one highest tier', () => {
+test('continuous hero-demo kills produce independent groups with one highest tier per five new kills', () => {
   let time = 0;
   const activity = [];
   const detector = new GameEventDetector({
@@ -395,12 +402,19 @@ test('game activity continues through a long demo while clip triggers keep one h
   }
   assert.deepEqual(
     highlights.map((event) => event.type),
-    ['double-kill', 'triple-kill', 'ultra-kill', 'rampage'],
+    Array.from({ length: 6 }, () => ['double-kill', 'triple-kill', 'ultra-kill', 'rampage']).flat(),
   );
-  assert.equal(new Set(highlights.map((event) => event.sequenceId)).size, 1);
-  assert.equal(activity.length, 26, 'first kill and 25 kills after Rampage remain visible');
+  assert.equal(new Set(highlights.map((event) => event.sequenceId)).size, 6);
+  for (let index = 0; index < highlights.length; index += 4) {
+    assert.equal(
+      new Set(highlights.slice(index, index + 4).map((event) => event.sequenceId)).size,
+      1,
+    );
+    assert.equal(highlights[index + 3].sequenceClosed, true);
+  }
+  assert.equal(activity.length, 6, 'each group begins with a visible first kill');
   assert.equal(activity[0].timestamp, 1000);
-  assert.equal(activity.at(-1).timestamp, 30_000);
+  assert.equal(activity.at(-1).timestamp, 26_000);
   assert.ok(activity.every((event) => event.type === 'kill' && event.capture === false));
   assert.ok(activity.every((event) => event.kills === 1 && event.label === 'Eliminação'));
   assert.ok(
@@ -421,13 +435,12 @@ test('display-only activity deduplicates batched kills and never replays baselin
     onPlayerActivity: (event) => activity.push(event),
   });
   detector.ingest(dota(10));
-  detector.ingest(dota(15));
   time = 1000;
-  assert.deepEqual(detector.ingest(dota(18)), []);
+  assert.deepEqual(detector.ingest(dota(11)), []);
   assert.equal(activity.length, 1);
-  assert.equal(activity[0].kills, 3);
-  assert.equal(activity[0].label, '3 eliminações');
-  assert.deepEqual(detector.ingest(dota(18)), []);
+  assert.equal(activity[0].kills, 1);
+  assert.equal(activity[0].label, 'Eliminação');
+  assert.deepEqual(detector.ingest(dota(11)), []);
   assert.deepEqual(detector.ingest(dota(20, { provider: { appid: 570, timestamp: 9 } })), []);
   assert.equal(activity.length, 1);
   detector.ingest(dota(0));
@@ -436,6 +449,24 @@ test('display-only activity deduplicates batched kills and never replays baselin
   detector.ingest(dota(1));
   assert.equal(activity.length, 2);
   assert.equal(activity.at(-1).kills, 1);
+});
+
+test('a batched delta after Rampage belongs only to new kills and cannot invent unseen groups', () => {
+  const detector = new GameEventDetector({ game: 'dota2' });
+  detector.ingest(dota(0));
+  const [first] = detector.ingest(dota(5));
+  const [second] = detector.ingest(dota(8));
+  assert.equal(second.type, 'triple-kill');
+  assert.equal(second.kills, 3);
+  assert.notEqual(first.sequenceId, second.sequenceId);
+  const [nextRampage] = detector.ingest(dota(15));
+  assert.equal(nextRampage.type, 'rampage');
+  assert.equal(nextRampage.sequenceId, second.sequenceId);
+  const afterLargeDelta = detector.ingest(dota(30));
+  assert.equal(afterLargeDelta.length, 1, 'one snapshot cannot invent multiple timestamps');
+  assert.equal(afterLargeDelta[0].type, 'rampage');
+  assert.notEqual(afterLargeDelta[0].sequenceId, nextRampage.sequenceId);
+  assert.deepEqual(detector.ingest(dota(30)), []);
 });
 
 test('CS2 first kills are display activity while multikills remain capture triggers', () => {

@@ -327,11 +327,12 @@ export async function runWorkerSmoke({
         'window.clutchSyntheticCapture.getStatus()',
       );
       releases.push(sourceState);
+      const expectedSources = stage === '720p-without-camera' ? 3 : 4;
       assert(
-        sourceState.sourceCount === 4 &&
+        sourceState.sourceCount === expectedSources &&
           sourceState.liveTracks === 0 &&
-          sourceState.releasedSources === 4,
-        'O worker chamou a finalização do backend antes de liberar jogo, câmera, PC e microfone sintéticos.',
+          sourceState.releasedSources === expectedSources,
+        'O worker chamou a finalização do backend antes de liberar todas as fontes sintéticas solicitadas.',
       );
     }
     return originalStop.apply(engine, args);
@@ -507,12 +508,33 @@ export async function runWorkerSmoke({
       'both-audio-tones-in-aac',
     );
     stage = 'restart';
-    const restarted = await captureHost.start(config);
+    const lighterConfig = { ...config, videoResolution: '720p', fps: 30 };
+    await mainWindow.webContents.executeJavaScript(
+      `window.clutch.saveSettings(${JSON.stringify({ videoResolution: '720p', fps: 30 })})`,
+    );
+    const restarted = await captureHost.start(lighterConfig);
     const secondPid = captureHost.getWindow().webContents.getOSProcessId();
     assert(
       restarted.recording && secondPid !== uiPid && secondPid !== workerPid,
       'O segundo início não criou um novo worker isolado.',
     );
+    assert(
+      restarted.videoInfo?.width === 1280 &&
+        restarted.videoInfo?.height === 720 &&
+        restarted.videoInfo?.frameRate <= 30,
+      `O modo leve não produziu uma trilha 1280×720/30: ${JSON.stringify(restarted.videoInfo)}.`,
+    );
+    const lighterSources = await captureHost
+      .getWindow()
+      .webContents.executeJavaScript('window.clutchSyntheticCapture.getStatus()');
+    const lighterDisplay = lighterSources.requests.find((entry) => entry.api === 'display');
+    assert(
+      lighterDisplay?.constraints?.video?.width?.max === 1280 &&
+        lighterDisplay?.constraints?.video?.height?.max === 720 &&
+        lighterDisplay?.constraints?.video?.frameRate?.max === 30,
+      'O modo leve não limitou a solicitação de captura ao Windows.',
+    );
+    checks.push('720p30-output-track', '720p30-capture-constraints');
     await wait(3000);
     stage = 'restart-stop';
     const secondStop = await captureHost.stop();
@@ -523,6 +545,28 @@ export async function runWorkerSmoke({
     await waitForProcessExit(secondPid);
     assert(releases.length >= 2, 'Faltam auditorias de liberação das duas sessões.');
     checks.push('restart-new-worker-pid', 'restart-inputs-released', 'restart-process-exited');
+    stage = '720p-without-camera';
+    await mainWindow.webContents.executeJavaScript(
+      'window.clutch.saveSettings({ webcamEnabled: false })',
+    );
+    const resizedOnly = await captureHost.start({ ...lighterConfig, webcamEnabled: false });
+    const resizedPid = captureHost.getWindow().webContents.getOSProcessId();
+    const resizedSources = await captureHost
+      .getWindow()
+      .webContents.executeJavaScript('window.clutchSyntheticCapture.getStatus()');
+    assert(
+      resizedOnly.recording &&
+        resizedOnly.videoInfo?.width === 1280 &&
+        resizedOnly.videoInfo?.height === 720 &&
+        !resizedSources.requests.some((entry) => entry.api === 'camera'),
+      'A captura 720p sem câmera não limitou a imagem ou abriu uma câmera indevidamente.',
+    );
+    await wait(1000);
+    const resizedStop = await captureHost.stop();
+    assert(!resizedStop?.error && !engine.isBusy(), 'A captura sem câmera não terminou.');
+    await waitForProcessExit(resizedPid);
+    assert(releases.length >= 3, 'Falta a auditoria de liberação da captura sem câmera.');
+    checks.push('720p-output-without-camera', '720p-without-camera-process-exited');
     stage = 'complete';
     await sample();
     assert(!monitorError, monitorError?.message || 'A observação da interface falhou.');
@@ -546,13 +590,15 @@ export async function runWorkerSmoke({
     const report = {
       synthetic: true,
       uiPid,
-      workerPids: [workerPid, secondPid],
+      workerPids: [workerPid, secondPid, resizedPid],
       checks,
       clip,
       media,
       releases,
       heartbeat,
       previewPerformance,
+      lighterCapture: { videoInfo: restarted.videoInfo, constraints: lighterDisplay.constraints },
+      resizedOnlyCapture: { videoInfo: resizedOnly.videoInfo, requests: resizedSources.requests },
       metrics,
       notes: [
         'All camera, microphone, system audio and game sources were synthetic; no hardware API fallback.',

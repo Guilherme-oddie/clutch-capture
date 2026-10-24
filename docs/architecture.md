@@ -1,4 +1,4 @@
-# Arquitetura — versão 0.5.0
+# Arquitetura — versão 0.5.1
 
 ## Processos e responsabilidades
 
@@ -25,6 +25,8 @@ No WebGL2, uma FIFO de até duas fences limita os draws pendentes na GPU. O time
 
 O caminho Canvas2D permanece somente para comparações de desenvolvimento. Um teste A/B pelo aplicativo completo usou a mesma janela sintética via WGC, C270, loopback do PC e microfone reais, com a prévia desligada. Reproduziu o crescimento de memória em Canvas2D e observou um patamar de memória com WebGL. A rodada final de dois minutos incluiu prévia alternada e exportação de highlight. Isso não mede o impacto no FPS de Dota em primeiro plano nem certifica partidas prolongadas; consulte os limites e medições em [validação](validation.md).
 
+A composição pula o redraw quando jogo e câmera conservam os mesmos frames, depois de verificar as fences pendentes. O shader só calcula e amostra a câmera na região ocupada por ela. `videoResolution` limita a saída a 1080p ou 720p, mantendo aspecto e dimensões pares, sem ampliar fontes menores. A solicitação ao Windows já aplica esse limite; se a fonte ignorá-lo, o compositor redimensiona inclusive sem câmera. Sem câmera e com a fonte já dentro do limite, o vídeo passa diretamente. A escolha existente de 1080p60 permanece preservada.
+
 ## Formato e buffer
 
 O modo Automático prefere MediaRecorder H.264/AAC em MP4 fragmentado quando suportado, com solicitação de keyframes a cada dois segundos. Isso não garante, por si só, uso de hardware: a seleção do encoder do MediaRecorder pertence ao Chromium. O caminho `H264Hw` foi confirmado por diagnóstico adicional na máquina com RTX 5060 Ti; essa evidência não certifica outros dispositivos.
@@ -38,6 +40,8 @@ Todos os bytes do MediaRecorder são enviados em ordem, incluindo headers inicia
 `recordingStartedAt` ancora os eventos no início real do MediaRecorder, mesmo quando o probe do encoder ou a preparação do backend terminam depois. O principal e a engine validam esse timestamp. Uma parada durante o probe cancela o início e aguarda a limpeza, evitando um encoder sem produtor.
 
 ## Exportação e limpeza
+
+A fila aceita no máximo 12 pedidos pendentes. `HIGHLIGHT_QUEUE_FULL` rejeita uma nova marcação e gera um aviso limitado a uma vez por cinco segundos; não envia o erro fatal ao worker nem encerra a captura. Os níveis maiores de um grupo já pendente continuam sendo aceitos. Assim que uma exportação libera espaço, novos grupos voltam a entrar.
 
 Um evento define uma janela anterior/posterior. Um tier maior da mesma sequência atualiza esse pedido, inclusive seu instante de referência. O exportador aguarda o fechamento da sequência e os segmentos posteriores necessários; concatena os arquivos completos e recodifica o recorte exato em um único MP4. Marcações manuais não se agrupam. Há apenas uma exportação simultânea.
 
@@ -67,7 +71,7 @@ O status distingue conexão HTTP de detecção pronta. A interface informa quand
 
 O servidor também publica horários de último pedido/aceite e um motivo fixo de rejeição, sem valores de credenciais ou corpo HTTP. Resultados iguais têm notificações limitadas a 500 ms; mudanças e recuperação são imediatas. O painel distingue configuração desatualizada, pacote inválido e ausência de dados.
 
-Atividade e gatilho de clipe são separados: `onPlayerActivity` publica abates que não elevaram um tier, incluindo a primeira eliminação e as posteriores ao Rampage. Esses eventos têm `capture: false`. O retorno de `ingest()` continua reservado aos tiers capturáveis, preservando um clipe por sequência e evitando que um Rampage contínuo deixe o painel silencioso.
+Atividade e gatilho de clipe são separados: `onPlayerActivity` publica abates que não elevaram um tier, como a primeira eliminação de cada grupo. Esses eventos têm `capture: false`. O retorno de `ingest()` continua reservado aos tiers capturáveis, preservando um clipe por sequência. Depois de um Rampage no Dota, o próximo aumento real do contador inicia outro grupo com UUID novo, sem exigir 18 segundos sem matar. Heartbeats não reabrem grupos nem reaproveitam os cinco abates anteriores; um delta agrupado não inventa múltiplos eventos. CS2 continua limitado à rodada/Ace.
 
 GSI não exige leitura de memória do jogo nem injeção no processo. O overlay é uma janela visual separada, transparente e sem foco. Tela cheia exclusiva continua sendo uma limitação de validação, não uma garantia.
 

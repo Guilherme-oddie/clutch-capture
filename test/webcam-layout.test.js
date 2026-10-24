@@ -39,6 +39,26 @@ test('camera uses a 16:9 rectangle in each requested corner with consistent marg
   }
 });
 
+test('720p mode bounds large, ultrawide and portrait sources without upscaling small windows', () => {
+  for (const [width, height] of [
+    [3840, 2160],
+    [3440, 1440],
+    [1080, 1920],
+    [1365, 767],
+  ]) {
+    const result = getCaptureDimensions(width, height, '720p');
+    assert.equal(result.width % 2, 0);
+    assert.equal(result.height % 2, 0);
+    assert.ok(result.width <= 1280 && result.height <= 720);
+    const scale = Math.min(1, 1280 / width, 720 / height);
+    assert.ok(Math.abs(result.width - width * scale) < 2);
+    assert.ok(Math.abs(result.height - height * scale) < 2);
+  }
+  assert.deepEqual(getCaptureDimensions(1920, 1080, '720p'), { width: 1280, height: 720 });
+  assert.deepEqual(getCaptureDimensions(640, 480, '720p'), { width: 640, height: 480 });
+  assert.deepEqual(getCaptureDimensions(3840, 2160, '1080p'), { width: 1920, height: 1080 });
+});
+
 test('camera always stays inside the game, including portrait and ultrawide game windows', () => {
   for (const [width, height] of [
     [1920, 1080],

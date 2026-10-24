@@ -9,6 +9,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { CaptureEngine, parseSegmentList } from '../src/main/capture-engine.js';
 import { GameEventDetector } from '../src/core/game-events.js';
 import { selectVideoEncoder } from '../src/main/video-encoder.js';
+import {
+  createHighlightErrorReporter,
+  HIGHLIGHT_QUEUE_FULL,
+} from '../src/main/highlight-errors.js';
 
 const require = createRequire(import.meta.url);
 let ffmpegPath = process.env.FFMPEG_PATH;
@@ -293,6 +297,116 @@ test('an extended real detector chain schedules only one final Rampage window', 
   assert.equal(model.exported[0].start, 65);
   assert.equal(model.exported[0].end, 95);
   assert.equal(model.exported[0].closureReason, 'max-tier');
+});
+
+test('continuous demo kills save a Rampage for each new group without intermediate clips', async () => {
+  const model = schedulingEngine();
+  let time = 0;
+  const detector = new GameEventDetector({
+    game: 'dota2',
+    now: () => time,
+    onSequenceClosed: (value) => model.engine.closeSequence(value),
+    onSequenceActivity: (value) => model.engine.extendSequence(value),
+  });
+  const payload = (kills) => ({
+    provider: { appid: 570 },
+    map: { matchid: '0', game_state: 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS' },
+    player: { steamid: '76561198000000001', kills, activity: 'playing' },
+  });
+  detector.ingest(payload(100));
+  for (let added = 1; added <= 15; added += 1) {
+    time = 20_000 + added * 1000;
+    model.at(time);
+    for (const event of detector.ingest(payload(100 + added))) model.trigger(time, event);
+    model.poll();
+    // Allow each completed export to settle before the next real kill. This
+    // exercises group tombstones as well as a still-open next group.
+    await model.flush();
+    assert.equal(model.exported.length, Math.floor(added / 5));
+    assert.ok(model.exported.every((pending) => pending.label === 'Rampage' && pending.tier === 5));
+  }
+  assert.equal(new Set(model.exported.map((pending) => pending.sequenceId)).size, 3);
+  assert.deepEqual(
+    model.exported.map(({ start, end }) => [start, end]),
+    [
+      [5, 35],
+      [10, 40],
+      [15, 45],
+    ],
+  );
+  assert.equal(model.engine.getStatus().pendingCount, 0);
+  assert.deepEqual(detector.ingest(payload(115)), []);
+  model.poll();
+  await model.flush();
+  assert.equal(model.exported.length, 3, 'unchanged final snapshot cannot save a fourth clip');
+});
+
+test('a rapid continuous demo bounds pending groups and recovers without stopping the recording', async () => {
+  const model = schedulingEngine();
+  const bufferedSegments = model.engine.session.segments;
+  model.engine.session.segments = new Map(); // No post-event video is available yet.
+  let time = 0;
+  const notices = [];
+  const fatalErrors = [];
+  const rejectedCodes = [];
+  const report = createHighlightErrorReporter({
+    now: () => time,
+    onNotice: (message) => notices.push(message),
+    onError: (error) => fatalErrors.push(error),
+  });
+  const detector = new GameEventDetector({
+    game: 'dota2',
+    now: () => time,
+    onSequenceClosed: (value) => model.engine.closeSequence(value),
+    onSequenceActivity: (value) => model.engine.extendSequence(value),
+  });
+  const payload = (kills) => ({
+    provider: { appid: 570 },
+    map: { matchid: '0', game_state: 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS' },
+    player: { steamid: '76561198000000001', kills, activity: 'playing' },
+  });
+  detector.ingest(payload(0));
+  const kill = (kills) => {
+    time = 20_000 + kills * 100;
+    model.at(time);
+    for (const event of detector.ingest(payload(kills))) {
+      try {
+        model.trigger(time, event);
+      } catch (error) {
+        rejectedCodes.push(error.code);
+        report(error);
+      }
+    }
+    assert.equal(model.engine.getStatus().recording, true);
+    assert.ok(model.engine.getStatus().pendingCount <= 12);
+  };
+  for (let kills = 1; kills <= 70; kills++) kill(kills);
+  assert.equal(model.engine.getStatus().pendingCount, 12);
+  assert.equal(model.exported.length, 0);
+  assert.equal(rejectedCodes.length, 8, 'only the four tiers of each excess group are rejected');
+  assert.ok(rejectedCodes.every((code) => code === HIGHLIGHT_QUEUE_FULL));
+  assert.equal(notices.length, 1, 'the burst must not flood the interface with notices');
+  assert.deepEqual(
+    fatalErrors,
+    [],
+    'queue backpressure must never reach the worker failure channel',
+  );
+
+  // Buffered video arriving later drains the bounded queue one export at a time.
+  model.engine.session.segments = bufferedSegments;
+  model.poll();
+  await model.flush();
+  assert.equal(model.engine.getStatus().pendingCount, 0);
+  assert.equal(model.exported.length, 12);
+  assert.ok(
+    model.exported.every((pending) => pending.type !== 'double-kill' && pending.tier === 5),
+  );
+  assert.equal(model.peakExports(), 1);
+  for (let kills = 71; kills <= 75; kills++) kill(kills);
+  await model.flush();
+  assert.equal(model.exported.length, 13, 'a later new Rampage is accepted after the queue drains');
+  assert.equal(model.engine.getStatus().recording, true);
+  assert.deepEqual(fatalErrors, []);
 });
 
 test('Dota settles a lower tier after 18 seconds and activity can extend that deadline', async () => {

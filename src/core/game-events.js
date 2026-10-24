@@ -296,6 +296,15 @@ export class GameEventDetector {
     const added = kills - this.previousKills;
     this.previousKills = kills;
     if (!added) return finish([]);
+    if (this.game === 'dota2' && this.sequence?.closed && this.highestTier === 5) {
+      // Rampage already finalized its highest-tier clip. Further real kills
+      // belong to a new group, even when a demo keeps spawning enemies without
+      // an 18-second pause. Keep the counter baseline: unchanged heartbeats and
+      // the five kills already captured must never be replayed into this group.
+      this.sequence = null;
+      this.chainKills = 0;
+      this.highestTier = 0;
+    }
     let highlightKills;
     if (this.game === 'cs2') {
       // Round kills are more reliable than a time window for Counter-Strike.
@@ -322,8 +331,8 @@ export class GameEventDetector {
     const type = eventType(this.game, tier);
     if (!type || tier <= this.highestTier || sequence.closed) {
       // Activity and clip triggers have different jobs. A first kill, or more
-      // kills after a closed Rampage/Ace, should remain visible without creating
-      // another clip or reopening the existing sequence. Emit once per delta.
+      // kills after a closed CS2 Ace, remain visible without triggering a clip.
+      // Dota's first kill after Rampage starts a new group above. Emit per delta.
       this.onPlayerActivity?.({
         id: randomUUID(),
         game: this.game,

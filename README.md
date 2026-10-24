@@ -64,15 +64,17 @@ Os ajustes de câmera ficam bloqueados durante a captura. Para alterar posição
 
 A câmera fica desligada por padrão em configurações novas. Nenhuma imagem é enviada para serviços externos pelo app.
 
-## Captura e desempenho na versão 0.4
+## Captura e desempenho
 
-A gravação roda em um processo de captura separado da interface. A prévia principal recebe JPEGs pequenos de até **2 FPS**, e pausa quando a janela perde o foco, fica minimizada ou é ocultada. Essa taxa é somente da prévia: o arquivo continua solicitando os **30/60 FPS** escolhidos. Câmera, jogo e saída têm contadores próprios; a taxa recebida pela webcam pode ser diferente da taxa do vídeo final.
+A gravação roda em um processo de captura separado da interface. A prévia principal recebe JPEGs em **720p, até 12 FPS**, e pausa quando a janela perde o foco, fica minimizada ou é ocultada. Essa taxa é somente da prévia: o arquivo continua solicitando os **30/60 FPS** escolhidos. Câmera, jogo e saída têm contadores próprios; a taxa recebida pela webcam pode ser diferente da taxa do vídeo final.
+
+Em **QUALIDADE DO VÍDEO**, escolha **720p · menor carga** e **30 FPS** para priorizar o FPS do jogo. A resolução e os FPS só mudam quando você os escolhe; as preferências existentes de 1080p60 são preservadas. O limite de 720p também é aplicado pelo compositor se a fonte do Windows enviar uma imagem maior. Isso reduz o trabalho de composição e codificação, mas não garante uma quantidade específica de FPS recuperados no Dota.
 
 No modo **Automático**, o app prefere MediaRecorder H.264/AAC em MP4 fragmentado quando disponível. O FFmpeg copia essas trilhas para o buffer, evitando uma segunda codificação contínua. Na exportação do highlight, faz o recorte preciso com NVENC se um pequeno teste real do driver funcionar; usa x264 por software se o teste falhar ou se a exportação NVENC precisar de fallback.
 
 O suporte a um MIME H.264, sozinho, não comprova aceleração por hardware. Nesta máquina com RTX 5060 Ti, um diagnóstico adicional do Chromium confirmou o caminho `H264Hw`; outras máquinas podem escolher outro caminho. O modo explícito **Compatibilidade por CPU** força VP8 no MediaRecorder e x264 no FFmpeg. O mesmo caminho VP8 permanece como alternativa quando MP4/H.264 não está disponível.
 
-O compositor padrão usa **WebGL**, com duas texturas reutilizadas para jogo e câmera. Lê diretamente os frames com `MediaStreamTrackProcessor` quando disponível, mantém somente o último de cada fonte e fecha o anterior. Atualiza as texturas quando chega um frame novo, sem depender dos callbacks de exibição de um vídeo oculto. Ao parar, libera dispositivos, frames, compositor e prévia antes de finalizar os clipes; depois destrói o processo de captura. Isso libera os recursos daquela sessão, mas não implica que os caches do Chromium ou do driver voltem imediatamente ao valor inicial.
+O compositor padrão usa **WebGL**, com duas texturas reutilizadas para jogo e câmera. Lê diretamente os frames com `MediaStreamTrackProcessor` quando disponível, mantém somente o último de cada fonte e fecha o anterior. Atualiza as texturas e redesenha somente quando chega um frame novo, sem depender dos callbacks de exibição de um vídeo oculto. O shader limita os cálculos da câmera à região onde ela aparece. Ao parar, libera dispositivos, frames, compositor e prévia antes de finalizar os clipes; depois destrói o processo de captura. Isso libera os recursos daquela sessão, mas não implica que os caches do Chromium ou do driver voltem imediatamente ao valor inicial.
 
 Uma comparação local pelo pipeline completo reproduziu o crescimento de memória da composição anterior e manteve o WebGL estável. A rodada final durou dois minutos, alternou a prévia e exportou um highlight com NVENC. Usou uma **janela sintética capturada por WGC**, câmera C270 e áudio reais. Isso valida esse cenário controlado; a medição de FPS com Dota em primeiro plano continua pendente.
 
@@ -88,7 +90,7 @@ A nova captura do PC foi verificada com HyperX conectado e áudio presente no ar
 
 ## Um vídeo por sequência
 
-Double → triple → ultra → rampage produz **um único Rampage**, com 20 segundos antes e 10 depois do último tier, nas preferências iniciais. Dota aguarda até 18 segundos sem novo kill para confirmar um resultado inferior; Rampage já encerra a evolução da sequência. No CS2, o maior resultado é consolidado no fim da rodada ou ao alcançar Ace. Encerrar a captura ou perder a integração também finaliza o que estiver pendente com o contexto disponível.
+Double → triple → ultra → rampage produz **um único Rampage**, com 20 segundos antes e 10 depois do último tier, nas preferências iniciais. Dota aguarda até 18 segundos sem novo kill para confirmar um resultado inferior; Rampage já encerra a evolução da sequência. O próximo abate após Rampage inicia um novo grupo, mesmo na demonstração de herói sem pausas: os cinco abates anteriores não entram novamente na contagem. No CS2, o maior resultado é consolidado no fim da rodada ou ao alcançar Ace. Encerrar a captura ou perder a integração também finaliza o que estiver pendente com o contexto disponível.
 
 Marcações manuais são independentes. Os eventos intermediários continuam aparecendo na atividade do jogo, mas não geram arquivos separados dentro da mesma sequência. Uma única exportação roda por vez.
 
@@ -98,7 +100,7 @@ Use **Excluir** no card, na visão geral ou em **Meus highlights**. O app pede c
 
 ## Estado desta versão
 
-Versão 0.5.0: saída de áudio do PC selecionável por WASAPI, prévia 1280 × 720 com até 12 FPS e atividade por eliminação, inclusive depois de um Rampage contínuo na demonstração de herói. Os gatilhos de vídeo seguem consolidados pelo maior tier da mesma sequência; atividade adicional não cria clipes extras. O status distingue dados válidos de falhas na integração. Mantém fila limitada na GPU, captura em processo separado, composição WebGL, buffer H.264/AAC, exportação NVENC, webcam e overlay. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da carga do PC.
+Versão 0.5.1: novas sequências após Rampage sem exigir uma pausa na demonstração, composição sem redesenhos repetidos e escolha explícita entre 1080p e 720p. Mantém saída de áudio do PC selecionável por WASAPI, prévia 1280 × 720 com até 12 FPS, captura em processo separado, buffer H.264/AAC, exportação NVENC, webcam e overlay. Os níveis da mesma sequência continuam gerando somente o maior resultado. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da carga do PC.
 
 - Dota: inferência de double/triple/ultra/rampage pelo aumento de eliminações em uma janela de 18 segundos. É uma heurística e pode diferir do anúncio oficial.
 - CS2: double/triple/4K/ace a partir das eliminações do jogador local na rodada.

@@ -6,10 +6,11 @@ export function getWebGLGeometry({
   gameHeight,
   cameraWidth,
   cameraHeight,
+  videoResolution = '1080p',
   position,
   size,
 }) {
-  const dimensions = getCaptureDimensions(gameWidth, gameHeight);
+  const dimensions = getCaptureDimensions(gameWidth, gameHeight, videoResolution);
   const box = getWebcamLayout(dimensions.width, dimensions.height, { position, size });
   const cover =
     cameraWidth > 0 && cameraHeight > 0
@@ -53,17 +54,24 @@ void main() {
   vec2 pixel = vec2(gl_FragCoord.x, u_resolution.y - gl_FragCoord.y);
   vec2 gameUV = vec2(pixel.x / u_resolution.x, 1.0 - pixel.y / u_resolution.y);
   vec4 color = ${webgl2 ? 'texture' : 'texture2D'}(u_game, gameUV);
-  if (u_hasCamera > 0.5) {
+  // The webcam occupies a small corner. Keep its crop, rounded border and
+  // texture lookup out of the rest of the 1080p game image.
+  float padding = u_border * 1.5 + 0.8;
+  if (u_hasCamera > 0.5 &&
+      all(greaterThanEqual(pixel, u_box.xy - vec2(padding))) &&
+      all(lessThanEqual(pixel, u_box.xy + u_box.zw + vec2(padding)))) {
     float distance = roundedDistance(pixel);
     float shadow = 1.0 - smoothstep(u_border * 1.5 - 0.8, u_border * 1.5 + 0.8, abs(distance));
     color.rgb = mix(color.rgb, vec3(0.0), shadow * 0.6);
-    vec2 local = clamp((pixel - u_box.xy) / u_box.zw, 0.0, 1.0);
-    if (u_mirror > 0.5) local.x = 1.0 - local.x;
-    vec2 cameraUV = u_crop.xy + local * u_crop.zw;
-    cameraUV.y = 1.0 - cameraUV.y;
-    vec4 camera = ${webgl2 ? 'texture' : 'texture2D'}(u_camera, cameraUV);
-    float mask = 1.0 - smoothstep(-0.8, 0.8, distance);
-    color = mix(color, camera, mask);
+    if (distance < 0.8) {
+      vec2 local = clamp((pixel - u_box.xy) / u_box.zw, 0.0, 1.0);
+      if (u_mirror > 0.5) local.x = 1.0 - local.x;
+      vec2 cameraUV = u_crop.xy + local * u_crop.zw;
+      cameraUV.y = 1.0 - cameraUV.y;
+      vec4 camera = ${webgl2 ? 'texture' : 'texture2D'}(u_camera, cameraUV);
+      float mask = 1.0 - smoothstep(-0.8, 0.8, distance);
+      color = mix(color, camera, mask);
+    }
     float border = 1.0 - smoothstep(u_border * 0.5 - 0.8, u_border * 0.5 + 0.8, abs(distance));
     color.rgb = mix(color.rgb, vec3(1.0), border * 0.7);
   }
@@ -78,6 +86,7 @@ export async function createWebGLCompositor(
     gameStream,
     cameraStream,
     fps = 60,
+    videoResolution = '1080p',
     position = 'bottom-right',
     size = 22,
     mirror = true,
@@ -109,6 +118,7 @@ export async function createWebGLCompositor(
   let gl, program, vertices, gameSource, cameraSource, outputStream, outputTrack, timer;
   const gpuFences = [];
   let gpuBusyFrames = 0;
+  let unchangedFrames = 0;
   let stopped = false,
     stoppedAt,
     errorMessage = '';
@@ -143,6 +153,7 @@ export async function createWebGLCompositor(
       compositor: 'webgl',
       textureUploads: { game: uploads[0], camera: uploads[1] },
       gpuBusyFrames,
+      unchangedFrames,
       gpuFencePending: gpuFences.length > 0,
       gpuPendingFrames: gpuFences.length,
     };
@@ -216,9 +227,10 @@ export async function createWebGLCompositor(
       source(gameStream, 'jogo', (value) => {
         gameSource = value;
       }),
-      source(cameraStream, 'câmera', (value) => {
-        cameraSource = value;
-      }),
+      cameraStream &&
+        source(cameraStream, 'câmera', (value) => {
+          cameraSource = value;
+        }),
     ]);
     if (stopped) throw new Error(errorMessage || 'A composição foi cancelada.');
     const contextOptions = {
@@ -281,11 +293,35 @@ export async function createWebGLCompositor(
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      if (index === 1 && !cameraSource) {
+        // Keep the unused sampler complete when this compositor only resizes
+        // the game. No camera device or frame source is opened.
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA,
+          1,
+          1,
+          0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          new Uint8Array([0, 0, 0, 255]),
+        );
+      }
     }
+    const changed = (frame, index, width, height) => {
+      const time = Number.isFinite(frame?.timestamp) ? frame.timestamp : frame?.currentTime;
+      const allocated = textureSizes[index];
+      return (
+        frame !== uploaded[index] ||
+        time !== uploadedTime[index] ||
+        allocated?.width !== width ||
+        allocated?.height !== height
+      );
+    };
     const upload = (frame, index, width, height) => {
       if (!frame) return false;
-      const time = Number.isFinite(frame.timestamp) ? frame.timestamp : frame.currentTime;
-      if (frame !== uploaded[index] || time !== uploadedTime[index]) {
+      if (changed(frame, index, width, height)) {
         gl.activeTexture(gl.TEXTURE0 + index);
         gl.bindTexture(gl.TEXTURE_2D, textures[index]);
         const allocated = textureSizes[index];
@@ -300,7 +336,9 @@ export async function createWebGLCompositor(
           textureSizes[index] = { width, height };
         }
         uploaded[index] = frame;
-        uploadedTime[index] = time;
+        uploadedTime[index] = Number.isFinite(frame.timestamp)
+          ? frame.timestamp
+          : frame.currentTime;
         uploads[index]++;
       }
       return true;
@@ -313,19 +351,20 @@ export async function createWebGLCompositor(
       if (
         gameWidth === gameSource.width &&
         gameHeight === gameSource.height &&
-        cameraWidth === cameraSource.width &&
-        cameraHeight === cameraSource.height
+        cameraWidth === (cameraSource?.width || 0) &&
+        cameraHeight === (cameraSource?.height || 0)
       )
         return;
       gameWidth = gameSource.width;
       gameHeight = gameSource.height;
-      cameraWidth = cameraSource.width;
-      cameraHeight = cameraSource.height;
+      cameraWidth = cameraSource?.width || 0;
+      cameraHeight = cameraSource?.height || 0;
       const value = getWebGLGeometry({
         gameWidth,
         gameHeight,
         cameraWidth,
         cameraHeight,
+        videoResolution,
         position,
         size,
       });
@@ -358,14 +397,23 @@ export async function createWebGLCompositor(
         return;
       }
       const game = gameSource.getFrame();
-      const camera = cameraSource.getFrame();
+      const camera = cameraSource?.getFrame();
       if (!game || !gameSource.width || !gameSource.height) return;
+      // A slower/paused source should hold its last image. Re-submitting the
+      // same game and camera needlessly competes with the game on the GPU.
+      if (
+        !changed(game, 0, gameSource.width, gameSource.height) &&
+        (!cameraSource || !changed(camera, 1, cameraSource.width, cameraSource.height))
+      ) {
+        unchangedFrames++;
+        return;
+      }
       const before = now();
       geometry();
       upload(game, 0, gameSource.width, gameSource.height);
       gl.uniform1f(
         uniforms.hasCamera,
-        upload(camera, 1, cameraSource.width, cameraSource.height) ? 1 : 0,
+        camera && upload(camera, 1, cameraSource.width, cameraSource.height) ? 1 : 0,
       );
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       if (!draws && gl.getError() !== gl.NO_ERROR)

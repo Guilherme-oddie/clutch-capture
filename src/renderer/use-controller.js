@@ -356,6 +356,7 @@ export function useController() {
       start,
       stop,
       setFps: (fps) => saveSettings({ fps }),
+      setVideoResolution: (videoResolution) => saveSettings({ videoResolution }),
       setVideoEncoder: (videoEncoder) => saveSettings({ videoEncoder }),
       setPreviewEnabled: (enabled) => bridge?.setCapturePreviewEnabled(Boolean(enabled)),
       setWebcamEnabled: async (webcamEnabled) => {
