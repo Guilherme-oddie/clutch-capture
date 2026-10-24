@@ -136,6 +136,10 @@ function AudioSettings({ state, actions }) {
     micNoiseSuppression = true,
     micVolume = 80,
     systemAudioVolume = 80,
+    systemAudioDeviceKey = '',
+    systemAudioDeviceName = '',
+    systemAudioDevices = [],
+    systemAudioDevicesBusy = false,
     captureDiagnostics,
   } = state;
   const locked = recording || busy || settingsBusy;
@@ -189,6 +193,59 @@ function AudioSettings({ state, actions }) {
           disabled={locked}
         />
       </div>
+      {systemAudioEnabled && (
+        <div className="microphone-controls">
+          <div className="field-label-row">
+            <label className="field-label" htmlFor="system-audio-device">
+              SAÍDA DE ÁUDIO DO PC
+            </label>
+            <button
+              className="text-button"
+              disabled={locked || systemAudioDevicesBusy}
+              onClick={actions.refreshSystemAudioDevices}
+              aria-label="Atualizar saídas de áudio"
+            >
+              <RefreshCw size={13} className={systemAudioDevicesBusy ? 'spin' : ''} />
+              Atualizar
+            </button>
+          </div>
+          <div className="select-wrap">
+            <Volume2 size={16} />
+            <select
+              id="system-audio-device"
+              value={systemAudioDeviceKey}
+              disabled={locked || systemAudioDevicesBusy}
+              onChange={(event) => actions.setSystemAudioDeviceKey?.(event.target.value)}
+            >
+              <option value="">Saída padrão do Windows · automático</option>
+              {systemAudioDeviceKey &&
+                !systemAudioDevices.some((device) => device.key === systemAudioDeviceKey) && (
+                  <option value={systemAudioDeviceKey}>
+                    {systemAudioDeviceName || 'Saída escolhida'} · indisponível
+                  </option>
+                )}
+              {systemAudioDevices.map((device, index) => (
+                <option
+                  key={`${device.key}:${index}`}
+                  value={device.key}
+                  disabled={device.available === false}
+                >
+                  {device.name}
+                  {device.available === false ? ' · nome duplicado' : ''}
+                  {device.isDefault ? ' · padrão' : ''}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} />
+          </div>
+          <p className="field-help">
+            Grava os sons enviados à saída escolhida. Seu microfone continua separado.
+          </p>
+          {captureDiagnostics?.systemAudioDeviceName && (
+            <p className="field-help">Em uso: {captureDiagnostics.systemAudioDeviceName}</p>
+          )}
+        </div>
+      )}
       {systemAudioEnabled &&
         volumeControl(
           'system-volume',
@@ -1037,8 +1094,8 @@ export default function App({ controller }) {
                           <span className="event-wait-dot" />
                           <p>
                             {gsi.connected
-                              ? 'Conectado. Aguardando sua próxima jogada.'
-                              : 'Aguardando eventos da partida.'}
+                              ? 'Aguardando novos abates. A atividade começa na próxima eliminação.'
+                              : describeGameDetection(gsi).detail}
                           </p>
                           <button onClick={openSetup}>
                             Conectar jogo <ArrowUpRight size={13} />

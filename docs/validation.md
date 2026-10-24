@@ -135,3 +135,36 @@ A variante final com duas fences também terminou os 60 segundos sem acionar a g
 Assim, 1080p60 continua sendo o alvo solicitado; a taxa efetiva pode cair para limitar a fila e o consumo quando a GPU está ocupada. A interface informa esse limite. Dois ensaios de um minuto não certificam uma partida prolongada. As medições representam memória privada comprometida do processo GPU, não VRAM isolada.
 
 Um A/B adicional, apenas no processo de desenvolvimento e antes da proteção, desabilitou `MediaFoundationD3D11VideoCapture`: a câmera manteve cerca de 15 FPS em HD, mas a memória ainda atingiu a guarda. A opção não foi aplicada ao aplicativo entregue e nenhuma preferência persistente foi alterada. Os ensaios reais usaram o bootstrap de diagnóstico.
+
+## Prévia 720p, atividade e saída de áudio — versão 0.5.0
+
+Validação em 24 de outubro de 2026. O usuário confirmou que o microfone estava bom, mas relatou áudio do computador ruim, ausência de atividade na demonstração e perda de nitidez da prévia.
+
+### Atividade no Dota real
+
+A instância aberta mostrava **Aguardando jogo** apesar de capturar a imagem. Um receptor temporário de diagnóstico recebeu 52 pacotes reais da demonstração: POST JSON, provider 570, autenticação correspondente à configuração atual, jogador local válido, `matchid: "0"` e contador de abates. Reabrir o app restaurou **Detecção pronta**. Não foi possível confirmar retrospectivamente a causa interna da instância anterior; o token instalado não foi alterado.
+
+Foi reproduzido outro problema independente: depois de Rampage, abates contínuos deixavam o painel sem novos eventos até haver 18 segundos sem kill. A versão 0.5 publica essas eliminações como atividade sem captura. Os gatilhos de vídeo continuam consolidados pelo maior tier; não há um novo clipe para cada abate.
+
+No app empacotado, uma observação de 60 segundos com Dota em demonstração, C270, HyperX e áudio nativo registrou o contador de 15 para 44: quatro tiers, 25 atividades de eliminação e um único Rampage automático. O MP4 novo tem 30 segundos, H.264/AAC estéreo a 48 kHz, 1920 × 1080 e aproximadamente 29,70 FPS efetivos; decodificou inteiro sem erros. A captura solicitava 60 FPS, mantendo o limite de fila GPU. Os dois clipes manuais anteriores foram preservados. O clipe de teste foi identificado na biblioteca como **Rampage · teste HyperX**.
+
+O processo GPU teve pico de aproximadamente 689,9 MiB privados nessa observação. Não houve erro de captura; a sessão e o helper de áudio terminaram ao parar. Isso não certifica uma partida de várias horas nem compara o FPS interno do Dota antes/depois.
+
+### Áudio por saída
+
+- A aplicação enumera somente saídas de reprodução. A saída HyperX foi selecionada por chave derivada do nome/canais, sem persistir o ID numérico transitório e sem mudar o dispositivo padrão do Windows. O microfone, seus filtros e ganho foram preservados; o volume do PC ficou em 60%, conforme a configuração observada do usuário.
+- O serviço nativo foi verificado em Electron e no executável empacotado: importação dentro do ASAR, fork da própria EXE em modo Node, addon/DLLs desempacotados, 250 blocos e 240.000 frames em cinco segundos, sem erros ou saltos de sequência e com saída normal do helper. O PCM estava zerado nesse probe silencioso; ele comprova abertura, relógio e encerramento, não qualidade audível.
+- A repetição no pacote final manteve os mesmos 250 blocos/240.000 frames, sequência contínua, zero erros, saída 0 e sinal presente com pico aproximado de 0,0358. A sessão nativa foi encerrada normalmente.
+- Na observação com Dota, todos os 60 registros ativos tinham a saída HyperX e sinal de PC acima de 0,001 no medidor. A captura não usou o loopback Chromium simultaneamente. O arquivo contém a mistura final AAC; as fontes permanecem independentes até o mixer.
+- Um probe separado, inteiramente sintético, passou nove verificações do frontend: CSP/AudioWorklet por arquivo, 261 blocos/ACKs, MediaRecorder de aproximadamente 5,21 segundos, estéreo a 48 kHz, tons 440 Hz à esquerda e 660 Hz à direita, interferência abaixo de 0,0003, limpeza de tracks/contextos/assinaturas e propagação de falha. Instrumentação bloqueava conexões à saída audível do contexto: nenhuma tentativa foi registrada.
+- A propriedade do helper é mantida até `exit` confirmado, inclusive depois de pedir kill. Testes cobrem saída atrasada e processo que não confirma encerramento; o segundo caso rejeita a parada e continua bloqueando reinício.
+
+O julgamento de eco/qualidade do novo áudio ainda depende de ouvir e comparar o clipe no ambiente do usuário. O teste técnico não foi tratado como confirmação subjetiva dessa correção.
+
+### Nitidez e transporte
+
+A prévia agora usa JPEG 1280 × 720 em qualidade 0,85, com até 12 FPS e 384 KiB por quadro. Mantém uma operação em voo e pausa quando a interface perde foco. O smoke do executável passou 23 verificações: aproximadamente 10,17 FPS, 246 kB/s, 167 JPEGs decodificados em 720p e 32 de 32 barras de três pixels distinguíveis. O heartbeat teve intervalo máximo de 64,7 ms, pausa sem quadros e retomada confirmada. O MP4 sintético preservou 1080p, H.264/AAC, câmera móvel/espelhada e ambos os tons de áudio.
+
+O servidor GSI informa apenas horários e motivos fixos de rejeição, sem guardar corpo, credenciais ou nomes em logs. Testes cobrem autenticação, JSON, provider, recuperação, limite de frequência e privacidade. A interface diferencia ausência de jogo, configuração desatualizada e dados inválidos.
+
+Na versão final: sintaxe, formatação, 160 testes Node, build e empacotamento Windows aprovados. A ponte de captura sintética passou 23 verificações no executável; o serviço WASAPI empacotado também passou seu probe físico. O atalho existente do menu Iniciar continua apontando ao mesmo executável atualizado.

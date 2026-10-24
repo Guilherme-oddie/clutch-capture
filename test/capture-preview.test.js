@@ -34,7 +34,7 @@ function fixture({ send, waitForBlob = false, waitForSource = false, size = 1024
     toBlob(callback, format, quality) {
       encodes++;
       assert.equal(format, 'image/jpeg');
-      assert.equal(quality, 0.6);
+      assert.equal(quality, 0.85);
       if (waitForBlob) blobCallback = callback;
       else callback(new Blob([new Uint8Array(size)]));
     },
@@ -95,13 +95,13 @@ function fixture({ send, waitForBlob = false, waitForSource = false, size = 1024
   };
 }
 
-test('preview samples the composed stream at 12 FPS with a small aspect-fitted JPEG', async () => {
+test('preview fits a 4:3 source into a sharp 720p JPEG while retaining its 12 FPS budget', async () => {
   const state = fixture();
   assert.equal(await state.preview.ready, true);
   await flush();
-  assert.equal(state.canvas.width, 384);
-  assert.equal(state.canvas.height, 216);
-  assert.deepEqual(state.draws[0].slice(1), [48, 0, 288, 216]);
+  assert.equal(state.canvas.width, 1280);
+  assert.equal(state.canvas.height, 720);
+  assert.deepEqual(state.draws[0].slice(1), [160, 0, 960, 720]);
   assert.equal(state.sent.length, 1);
   assert.ok(state.schedules[0].delay >= 83 && state.schedules[0].delay < 84);
   state.nextFrame();

@@ -1,10 +1,11 @@
-# Arquitetura — versão 0.4.1
+# Arquitetura — versão 0.5.0
 
 ## Processos e responsabilidades
 
 - A interface React controla preferências, biblioteca e comandos. Durante a gravação, não é dona das fontes de mídia nem do compositor; recebe diagnósticos em JSON e uma prévia JPEG limitada a 12 FPS.
 - Um renderer de captura separado, criado sob demanda por `capture-host.js`, é dono de `capture-session.js`, dispositivos, Web Audio, compositor e MediaRecorder. Sua janela fica oculta, com sandbox e isolamento de contexto. É destruída depois de parar a sessão, para liberar os recursos do renderer.
 - O processo principal Electron autoriza a janela do jogo, valida remetentes IPC, coordena início/parada, FFmpeg, arquivos, atalhos, overlay e dois endpoints GSI.
+- Quando há uma saída de áudio explícita, um processo Node descartável abre somente esse endpoint de reprodução como loopback WASAPI. O addon `audify` fica nesse processo, separado do principal e do renderer. O serviço aguarda a saída confirmada do helper antes de liberar a sessão; falha de encerramento mantém a propriedade e bloqueia reinício.
 - `src/core` contém configurações, seleção do formato e detector de eventos independentes da interface. O código da aplicação permanece em JavaScript/JSX.
 
 ## Fontes e composição
@@ -13,6 +14,10 @@
 2. Com webcam habilitada, `video-frame-source.js` usa `MediaStreamTrackProcessor` sobre uma track clonada de cada fonte. A aplicação conserva no máximo o último `VideoFrame` de cada fonte, fecha o anterior ao substituí-lo e fecha os frames e clones ao parar. A fila solicitada ao processor tem tamanho 1. Estatísticas usam contadores de tamanho fixo, sem histórico de imagens.
 3. `webgl-compositor.js` é o compositor padrão. Usa um canvas e contexto WebGL por sessão, duas texturas e um shader para combinar jogo, recorte 16:9, espelho, cantos e borda da câmera. Só envia uma imagem quando muda o frame da fonte: `texImage2D` aloca a textura inicialmente ou quando a resolução muda; `texSubImage2D` atualiza o armazenamento existente nas demais trocas. Desenha no ritmo solicitado de 30/60 FPS, sem leitura de pixels pela CPU. A contagem de entrada é independente dos callbacks de exibição de vídeos ocultos. Se TrackProcessor estiver indisponível, existe uma alternativa por elemento de vídeo. Sem webcam, o pipeline pode usar diretamente o vídeo da janela.
 4. O pipeline mistura loopback do computador e microfone. Só a entrada de microfone recebe as preferências de cancelamento de eco e redução de ruído. Ganhos e medidores por fonte antecedem um limitador; a saída termina em `MediaStreamDestination`, sem reprodução audível do mix pelo app.
+
+Com `systemAudioDeviceKey` vazio, o PC continua usando o loopback do Electron. Uma saída explícita desliga esse loopback e usa o PCM WASAPI correspondente, sem capturar a mesma trilha duas vezes. A chave persistida deriva do nome normalizado e do número de canais da saída; IDs numéricos de enumeração não são persistidos. Nomes duplicados são rejeitados. Ausência ou desconexão da saída encerra a captura sem escolher outro dispositivo.
+
+O helper envia PCM Float32 estéreo a 48 kHz em blocos de até 960 frames. Conserva no máximo 200 ms e um pacote IPC sem confirmação. O renderer de captura alimenta um AudioWorklet com ring fixo de 200 ms e preroll de 40 ms; só confirma o pacote depois da entrada no ring. Remetente IPC, geração de captura, chave e sessão são validados. O caminho gera uma trilha MediaStream silenciosa para o mixer existente, sem conectar à saída audível do contexto. O microfone conserva seu caminho independente.
 
 A webcam começa em modo Fluidez, até 640 × 480/30 FPS, com HD opcional. O compositor aplica recorte, posição e espelhamento definidos por `webcam-layout.js`. A captura continua solicitando até 1080p60, mas os FPS de entrada, de submissão ao canvas e efetivamente codificados são medidas diferentes. A C270 variou entre aproximadamente 15 e 30 FPS nos testes; a taxa nominal solicitada não elimina efeitos de iluminação, autoexposição e condições do dispositivo.
 
@@ -46,7 +51,7 @@ O buffer rotativo apaga segmentos antigos que não estão sendo usados. Segmento
 
 ## Prévia e interface
 
-A prévia principal amostra o stream composto por `VideoFrameSource` e usa JPEGs de 384 × 216, até 12 vezes por segundo. Conserva um frame e uma operação JPEG/IPC em voo, sem fila de conversões; cada mensagem tem no máximo 64 KiB. A transmissão pausa e libera suas fontes com a interface sem foco, minimizada ou oculta. O componente de imagem atualiza isoladamente e revoga URLs substituídas, sem renderizar o dashboard a cada frame. Esses JPEGs transitam apenas no IPC local e não são arquivos de clipe.
+A prévia principal amostra o stream composto por `VideoFrameSource` e usa JPEGs de 1280 × 720, qualidade 0,85, até 12 vezes por segundo. Conserva um frame e uma operação JPEG/IPC em voo, sem fila de conversões; cada mensagem tem no máximo 384 KiB. A transmissão pausa e libera suas fontes com a interface sem foco, minimizada ou oculta. O componente de imagem atualiza isoladamente e revoga URLs substituídas, sem renderizar o dashboard a cada frame. Esses JPEGs transitam apenas no IPC local e não são arquivos de clipe. Esse tamanho corrige a ampliação excessiva da antiga prévia 384 × 216.
 
 O limite da prévia não reduz a solicitação de 30/60 FPS do gravador. A prévia continua mostrando menos detalhes temporais que o arquivo final. Separar os processos também impede que a composição pesada ocupe o mesmo event loop da interface; isso não elimina o compartilhamento de CPU, GPU e memória do computador. O processo principal coordena a parada e o fechamento diretamente com o worker, sem depender de uma confirmação do renderer da interface. Se esse renderer falhar, o principal também encerra a captura.
 
@@ -59,6 +64,10 @@ O primeiro snapshot estabelece baseline. O detector rejeita outra identidade, tr
 Cada sequência recebe um UUID opaco. Dota renova sua janela após cada kill: uma luta inteira pode durar mais de 18 segundos. Encerra após 18 segundos sem kill ou ao atingir Rampage. Iniciar a gravação cria uma cadeia Dota nova preservando o contador já lido, para não herdar um Rampage fechado enquanto o app estava ocioso. CS2 encerra no fim da rodada ou Ace, sem prazo artificial enquanto o jogo continua conectado. O timer de um segundo também verifica desconexão GSI após 30 segundos sem pacote. Fechamentos por contexto, desconexão e parada liberam os pedidos pendentes. O buffer de vídeo fica em disco; rodadas longas podem prolongar sua retenção até a consolidação.
 
 O status distingue conexão HTTP de detecção pronta. A interface informa quando há dados do jogador e quantos abates foram lidos. Não há gravação de payloads GSI ou credenciais em logs do aplicativo.
+
+O servidor também publica horários de último pedido/aceite e um motivo fixo de rejeição, sem valores de credenciais ou corpo HTTP. Resultados iguais têm notificações limitadas a 500 ms; mudanças e recuperação são imediatas. O painel distingue configuração desatualizada, pacote inválido e ausência de dados.
+
+Atividade e gatilho de clipe são separados: `onPlayerActivity` publica abates que não elevaram um tier, incluindo a primeira eliminação e as posteriores ao Rampage. Esses eventos têm `capture: false`. O retorno de `ingest()` continua reservado aos tiers capturáveis, preservando um clipe por sequência e evitando que um Rampage contínuo deixe o painel silencioso.
 
 GSI não exige leitura de memória do jogo nem injeção no processo. O overlay é uma janela visual separada, transparente e sem foco. Tela cheia exclusiva continua sendo uma limitação de validação, não uma garantia.
 

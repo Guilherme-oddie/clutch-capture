@@ -42,6 +42,7 @@ export class GameEventDetector {
     steamId: localSteamId = '',
     onSequenceClosed,
     onSequenceActivity,
+    onPlayerActivity,
   }) {
     if (!GAMES.has(game)) throw new TypeError('Unsupported game.');
     if (typeof now !== 'function') throw new TypeError('now must be a function.');
@@ -53,6 +54,7 @@ export class GameEventDetector {
     this.localSteamId = localSteamId;
     this.onSequenceClosed = onSequenceClosed;
     this.onSequenceActivity = onSequenceActivity;
+    this.onPlayerActivity = onPlayerActivity;
     this.reset();
   }
 
@@ -318,7 +320,21 @@ export class GameEventDetector {
     }
     const tier = Math.min(highlightKills, 5);
     const type = eventType(this.game, tier);
-    if (!type || tier <= this.highestTier || sequence.closed) return finish([]);
+    if (!type || tier <= this.highestTier || sequence.closed) {
+      // Activity and clip triggers have different jobs. A first kill, or more
+      // kills after a closed Rampage/Ace, should remain visible without creating
+      // another clip or reopening the existing sequence. Emit once per delta.
+      this.onPlayerActivity?.({
+        id: randomUUID(),
+        game: this.game,
+        type: 'kill',
+        label: added === 1 ? 'Eliminação' : `${added} eliminações`,
+        kills: added,
+        timestamp,
+        capture: false,
+      });
+      return finish([]);
+    }
     this.highestTier = tier;
     sequence.hadEvent = true;
     const detected = [

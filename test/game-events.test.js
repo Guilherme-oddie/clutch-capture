@@ -377,6 +377,86 @@ test('extra kills after Rampage keep the same chain quiet until the latest kill 
   assert.notEqual(double.sequenceId, rampage.sequenceId);
 });
 
+test('game activity continues through a long demo while clip triggers keep one highest tier', () => {
+  let time = 0;
+  const activity = [];
+  const detector = new GameEventDetector({
+    game: 'dota2',
+    now: () => time,
+    onPlayerActivity: (event) => activity.push(event),
+  });
+  detector.ingest(dota(100, { map: { matchid: '0' } }));
+  const highlights = [];
+  for (let kills = 101; kills <= 130; kills += 1) {
+    time += 1000;
+    const snapshot = dota(kills, { map: { matchid: '0' } });
+    highlights.push(...detector.ingest(snapshot));
+    assert.deepEqual(detector.ingest(snapshot), [], 'an unchanged heartbeat cannot replay kills');
+  }
+  assert.deepEqual(
+    highlights.map((event) => event.type),
+    ['double-kill', 'triple-kill', 'ultra-kill', 'rampage'],
+  );
+  assert.equal(new Set(highlights.map((event) => event.sequenceId)).size, 1);
+  assert.equal(activity.length, 26, 'first kill and 25 kills after Rampage remain visible');
+  assert.equal(activity[0].timestamp, 1000);
+  assert.equal(activity.at(-1).timestamp, 30_000);
+  assert.ok(activity.every((event) => event.type === 'kill' && event.capture === false));
+  assert.ok(activity.every((event) => event.kills === 1 && event.label === 'Eliminação'));
+  assert.ok(
+    activity.every(
+      (event) =>
+        !['steamid', 'steamId', 'playerName', 'sequenceId', 'provider'].some((key) => key in event),
+    ),
+    'display-only activities contain no player identity or clip grouping key',
+  );
+});
+
+test('display-only activity deduplicates batched kills and never replays baselines or stale data', () => {
+  let time = 0;
+  const activity = [];
+  const detector = new GameEventDetector({
+    game: 'dota2',
+    now: () => time,
+    onPlayerActivity: (event) => activity.push(event),
+  });
+  detector.ingest(dota(10));
+  detector.ingest(dota(15));
+  time = 1000;
+  assert.deepEqual(detector.ingest(dota(18)), []);
+  assert.equal(activity.length, 1);
+  assert.equal(activity[0].kills, 3);
+  assert.equal(activity[0].label, '3 eliminações');
+  assert.deepEqual(detector.ingest(dota(18)), []);
+  assert.deepEqual(detector.ingest(dota(20, { provider: { appid: 570, timestamp: 9 } })), []);
+  assert.equal(activity.length, 1);
+  detector.ingest(dota(0));
+  assert.equal(activity.length, 1, 'a reset counter is a fresh baseline, not a kill');
+  time = 2000;
+  detector.ingest(dota(1));
+  assert.equal(activity.length, 2);
+  assert.equal(activity.at(-1).kills, 1);
+});
+
+test('CS2 first kills are display activity while multikills remain capture triggers', () => {
+  const activity = [];
+  const detector = new GameEventDetector({
+    game: 'cs2',
+    onPlayerActivity: (event) => activity.push(event),
+  });
+  detector.ingest(cs(0));
+  assert.deepEqual(detector.ingest(cs(1)), []);
+  assert.equal(activity.length, 1);
+  assert.equal(activity[0].game, 'cs2');
+  assert.equal(activity[0].capture, false);
+  assert.equal(detector.ingest(cs(2))[0].type, 'double-kill');
+  assert.equal(
+    activity.length,
+    1,
+    'the returned tier supplies the only activity row for this kill',
+  );
+});
+
 test('CS2 groups a connected long round until round-over without an artificial deadline', () => {
   let time = 0;
   const closed = [];

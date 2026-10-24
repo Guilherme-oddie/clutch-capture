@@ -65,6 +65,12 @@ export async function installSyntheticCapture() {
           60,
           155,
         );
+        // A decoded preview must retain this fine HUD-like detail. At 720p,
+        // each three-pixel source bar is two pixels wide; a 216p thumbnail loses it.
+        for (let index = 0; index < 32; index++) {
+          context.fillStyle = index % 2 ? '#ffffff' : '#000000';
+          context.fillRect(90 + index * 3, 270, 3, 36);
+        }
         context.fillStyle = '#f8d84c';
         context.fillRect((elapsed / 5) % 1800, 450, 100, 100);
       }

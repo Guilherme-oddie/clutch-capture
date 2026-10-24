@@ -23,6 +23,8 @@ test('bounds buffer durations and ignores arbitrary settings', () => {
     micVolume: 80,
     systemAudioEnabled: true,
     systemAudioVolume: 80,
+    systemAudioDeviceKey: '',
+    systemAudioDeviceName: '',
     overlayEnabled: true,
     webcamEnabled: false,
     webcamDeviceId: '',

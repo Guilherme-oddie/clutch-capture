@@ -11,6 +11,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   micVolume: 80,
   systemAudioEnabled: true,
   systemAudioVolume: 80,
+  systemAudioDeviceKey: '',
+  systemAudioDeviceName: '',
   overlayEnabled: true,
   webcamEnabled: false,
   webcamDeviceId: '',
@@ -50,6 +52,18 @@ export function normalizeSettings(value = {}) {
     systemAudioEnabled:
       typeof value.systemAudioEnabled === 'boolean' ? value.systemAudioEnabled : true,
     systemAudioVolume: integer('systemAudioVolume', 0, 100),
+    systemAudioDeviceKey:
+      typeof value.systemAudioDeviceKey === 'string' &&
+      /^wasapi:[a-f0-9]{64}$/.test(value.systemAudioDeviceKey)
+        ? value.systemAudioDeviceKey
+        : '',
+    systemAudioDeviceName:
+      typeof value.systemAudioDeviceKey === 'string' &&
+      /^wasapi:[a-f0-9]{64}$/.test(value.systemAudioDeviceKey) &&
+      typeof value.systemAudioDeviceName === 'string' &&
+      value.systemAudioDeviceName.length <= 512
+        ? value.systemAudioDeviceName
+        : '',
     overlayEnabled: typeof value.overlayEnabled === 'boolean' ? value.overlayEnabled : true,
     webcamEnabled: typeof value.webcamEnabled === 'boolean' ? value.webcamEnabled : false,
     webcamDeviceId:

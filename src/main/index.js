@@ -29,6 +29,7 @@ import { CaptureEngine } from './capture-engine.js';
 import { listGameSources } from './game-sources.js';
 import { trashHighlight } from './highlight-files.js';
 import { createCaptureHost } from './capture-host.js';
+import { createSystemAudioCapture } from './system-audio-capture.js';
 import {
   CAPTURE_PREVIEW_MAX_BYTES,
   CAPTURE_PREVIEW_MIN_INTERVAL_MS,
@@ -69,6 +70,7 @@ const detectors = new Map();
 const gsiServers = [];
 const serverStatuses = new Map();
 const events = [];
+const systemAudioCapture = createSystemAudioCapture();
 
 function send(channel, value) {
   for (const win of [mainWindow, overlayWindow]) {
@@ -136,7 +138,11 @@ async function endCapture() {
       await captureHost?.stop();
     } finally {
       try {
-        await engine.stop();
+        try {
+          await systemAudioCapture.stop();
+        } finally {
+          await engine.stop();
+        }
       } finally {
         selectedSource = null;
         stopBlocker();
@@ -304,6 +310,7 @@ function installHandlers() {
       name: source.name,
     })),
   );
+  handle('audio:devices', () => systemAudioCapture.listOutputDevices());
   handle('clips:delete', async (id) => {
     if (typeof id !== 'string' || deletingClips.has(id)) return { deleted: false };
     const clip = clips.find((item) => item.id === id);
@@ -369,6 +376,10 @@ function installHandlers() {
       recordingFormat: value.recordingFormat === 'mp4-h264' ? 'mp4-h264' : 'webm-vp8',
       microphoneName:
         typeof value.microphoneName === 'string' ? value.microphoneName.slice(0, 256) : '',
+      systemAudioDeviceName:
+        typeof value.systemAudioDeviceName === 'string'
+          ? value.systemAudioDeviceName.slice(0, 512)
+          : '',
       mainThreadLagMs: number(value.mainThreadLagMs),
       pendingBytes: number(value.pendingBytes, 24 * 1024 * 1024),
       audio: {
@@ -424,6 +435,49 @@ function installHandlers() {
     mainWindow.webContents.send('capture:preview', bytes);
     return true;
   });
+  handleCapture('audio:start', async (deviceKey) => {
+    if (
+      !selectedSource ||
+      !settings.systemAudioEnabled ||
+      !settings.systemAudioDeviceKey ||
+      deviceKey !== settings.systemAudioDeviceKey
+    )
+      throw new Error('A saída de áudio não foi autorizada para esta captura.');
+    const generation = captureGeneration;
+    const contents = captureHost.getWindow()?.webContents;
+    if (!contents || contents.isDestroyed()) throw new Error('A captura não está disponível.');
+    const current = () =>
+      generation === captureGeneration &&
+      contents === captureHost.getWindow()?.webContents &&
+      !contents.isDestroyed();
+    const metadata = await systemAudioCapture.start({
+      deviceKey,
+      onPCM: (packet) => {
+        if (current()) contents.send('audio:pcm', packet);
+        else void systemAudioCapture.stop().catch(reportError);
+      },
+      onError: (error) => {
+        if (current()) {
+          const status = systemAudioCapture.getStatus();
+          contents.send('audio:error', {
+            sessionId: status.sessionId,
+            message: String(error?.message || error).slice(0, 1000),
+          });
+        }
+      },
+    });
+    if (!current()) {
+      await systemAudioCapture.stop();
+      throw new Error('O início da captura de áudio foi cancelado.');
+    }
+    return metadata;
+  });
+  handleCapture('audio:stop', (metadata = {}) => {
+    const current = systemAudioCapture.getStatus();
+    if (metadata.sessionId && metadata.sessionId !== current.sessionId) return false;
+    return systemAudioCapture.stop();
+  });
+  handleCapture('audio:ack', (metadata) => systemAudioCapture.ack(metadata));
   handleCapture('capture:prepare', async (id) => {
     if (engine.getStatus().recording) throw new Error('Uma captura já está ativa.');
     if (workerSmoke && id === 'synthetic-dota') {
@@ -475,7 +529,11 @@ function installHandlers() {
   });
   handleCapture('capture:stop', async () => {
     try {
-      await engine.stop();
+      try {
+        await systemAudioCapture.stop();
+      } finally {
+        await engine.stop();
+      }
     } finally {
       selectedSource = null;
       stopBlocker();
@@ -637,7 +695,9 @@ async function createWindows() {
       if (!source || generation !== captureGeneration) return callback({});
       callback({
         video: source,
-        ...(settings.systemAudioEnabled && request.audioRequested ? { audio: 'loopback' } : {}),
+        ...(settings.systemAudioEnabled && !settings.systemAudioDeviceKey && request.audioRequested
+          ? { audio: 'loopback' }
+          : {}),
       });
     } catch {
       callback({});
@@ -653,6 +713,11 @@ async function startGsi() {
         game,
         onSequenceClosed: (value) => engine?.closeSequence(value),
         onSequenceActivity: (value) => engine?.extendSequence(value),
+        onPlayerActivity: (event) => {
+          events.unshift(event);
+          events.splice(50);
+          send('game:event', event);
+        },
       }),
     );
     const server = createGsiServer({
@@ -812,4 +877,5 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   stopBlocker();
   for (const server of gsiServers) void server.stop();
+  void systemAudioCapture.stop().catch(() => {});
 });

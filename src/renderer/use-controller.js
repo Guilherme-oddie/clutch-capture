@@ -21,6 +21,8 @@ const initialState = {
   gsi: { connected: false },
   cameras: [],
   microphones: [],
+  systemAudioDevices: [],
+  systemAudioDevicesBusy: false,
   captureDiagnostics: null,
   cameraInfo: null,
   cameraPreviewStream: null,
@@ -136,6 +138,26 @@ export function useController() {
     if (!bridge) return;
     void refreshCameras();
     const changed = () => void refreshCameras();
+    navigator.mediaDevices.addEventListener('devicechange', changed);
+    return () => navigator.mediaDevices.removeEventListener('devicechange', changed);
+  }, []);
+
+  async function refreshSystemAudioDevices() {
+    if (!bridge || current.current.recording || current.current.busy) return;
+    patch({ systemAudioDevicesBusy: true });
+    try {
+      const devices = await bridge.getSystemAudioDevices();
+      patch({ systemAudioDevices: devices });
+    } catch (error) {
+      fail(error);
+    } finally {
+      patch({ systemAudioDevicesBusy: false });
+    }
+  }
+  useEffect(() => {
+    if (!bridge) return;
+    void refreshSystemAudioDevices();
+    const changed = () => void refreshSystemAudioDevices();
     navigator.mediaDevices.addEventListener('devicechange', changed);
     return () => navigator.mediaDevices.removeEventListener('devicechange', changed);
   }, []);
@@ -352,6 +374,16 @@ export function useController() {
       setWebcamSize: (webcamSize) => saveSettings({ webcamSize }),
       setWebcamMirror: (webcamMirror) => saveSettings({ webcamMirror }),
       refreshCameras,
+      refreshSystemAudioDevices,
+      setSystemAudioDeviceKey: (systemAudioDeviceKey) => {
+        const device = current.current.systemAudioDevices.find(
+          (item) => item.key === systemAudioDeviceKey,
+        );
+        return saveSettings({
+          systemAudioDeviceKey,
+          systemAudioDeviceName: device?.name || '',
+        });
+      },
       startCameraPreview,
       stopCameraPreview,
       saveHighlight: async () => {

@@ -3,6 +3,7 @@ import { getCameraConstraints } from './camera-source.js';
 import { getMicrophoneConstraints } from '../core/microphone-constraints.js';
 import { selectRecordingFormat, splitRecordingChunk } from '../core/recording-format.js';
 import { createCapturePreview } from './capture-preview.js';
+import { createSystemAudioSource } from './system-audio-source.js';
 
 const MAX_PENDING_BYTES = 24 * 1024 * 1024;
 
@@ -23,6 +24,7 @@ export function createCaptureSession(api) {
     pendingBytes: active?.pendingBytes || 0,
     cameraInfo: active?.cameraInfo || null,
     microphoneName: active?.microphoneName || '',
+    systemAudioDeviceName: active?.systemAudioSource?.deviceName || '',
   });
 
   const report = (value) => {
@@ -63,6 +65,7 @@ export function createCaptureSession(api) {
     releasePreview(session);
     for (const stream of [session.display, session.microphone, session.camera])
       stream?.getTracks().forEach((track) => track.stop());
+    await session.systemAudioSource?.stop().catch(() => {});
     await session.pipeline?.stop().catch(() => {});
   }
 
@@ -71,6 +74,7 @@ export function createCaptureSession(api) {
     if (!session) return getStatus();
     if (session.stopping) return session.stopPromise;
     session.stopping = true;
+    session.preparing.abort();
     session.stopPromise = (async () => {
       try {
         if (session.recorder && session.recorder.state !== 'inactive')
@@ -154,6 +158,7 @@ export function createCaptureSession(api) {
       stopping: false,
       recording: false,
       sawEngineRecording: false,
+      preparing: new AbortController(),
     };
     active = session;
     const assertActive = () => {
@@ -187,10 +192,23 @@ export function createCaptureSession(api) {
             height: { max: 1080 },
             frameRate: { ideal: config.fps, max: config.fps },
           },
-          audio: Boolean(config.systemAudioEnabled),
+          audio: Boolean(config.systemAudioEnabled && !config.systemAudioDeviceKey),
         }),
         'display',
       );
+      if (config.systemAudioEnabled && config.systemAudioDeviceKey) {
+        const source = await createSystemAudioSource({
+          api,
+          deviceKey: config.systemAudioDeviceKey,
+          signal: session.preparing.signal,
+          onError: (error) => fail(session, error),
+        });
+        if (active !== session || session.stopping) {
+          await source.stop();
+          assertActive();
+        }
+        session.systemAudioSource = source;
+      }
       if (config.micEnabled) {
         try {
           await acquire(
@@ -226,6 +244,7 @@ export function createCaptureSession(api) {
         displayStream: session.display,
         microphoneStream: session.microphone,
         cameraStream: session.camera,
+        systemAudioStream: session.systemAudioSource?.stream,
         settings: config,
       });
       if (active !== session || session.stopping) {

@@ -1,5 +1,18 @@
 export function describeGameDetection(gsi = {}, recording = false) {
   if (!gsi.connected) {
+    if (gsi.rejectionReason === 'authentication') {
+      return {
+        label: 'Configuração desatualizada',
+        detail: `Exporte novamente a configuração, substitua o arquivo instalado e reinicie ${gsi.game === 'cs2' ? 'o CS2' : 'o Dota 2'}.`,
+      };
+    }
+    if (gsi.rejectionReason) {
+      return {
+        label: 'Aguardando dados válidos',
+        detail:
+          'Os dados recebidos não puderam ser usados. Confira a configuração e reinicie o jogo.',
+      };
+    }
     return {
       label: 'Aguardando jogo',
       detail: 'Abra uma partida com a integração configurada para reconhecer suas eliminações.',

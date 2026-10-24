@@ -39,7 +39,7 @@ Se a lista estiver vazia, confira o jogo selecionado e deixe sua janela aberta, 
 | Opção                   | Padrão                                                          |
 | ----------------------- | --------------------------------------------------------------- |
 | Vídeo                   | Somente a janela do jogo, até 1920 × 1080, 60 FPS solicitados   |
-| Áudio                   | Todo o áudio do PC + microfone selecionável, volumes separados  |
+| Áudio                   | Saída do PC selecionável + microfone, com volumes separados     |
 | Microfone               | Redução de eco/ruído ligada; ganho automático desligado         |
 | Webcam                  | Modo Fluidez até 640 × 480/30 FPS, quatro cantos e espelhamento |
 | Highlight               | 20 segundos antes + 10 depois do evento                         |
@@ -82,7 +82,9 @@ Uma comparação local pelo pipeline completo reproduziu o crescimento de memór
 
 Escolha o microfone do headset em **MICROFONE**; uma seleção explícita não troca silenciosamente para outro dispositivo. Os volumes do PC e microfone são independentes, com medidores durante a captura. Redução de eco e ruído atuam somente no microfone. O mix não é reproduzido pelo aplicativo.
 
-Após a versão 0.4, o usuário confirmou áudio e câmera bons nos arquivos gravados no seu PC. O cancelamento de eco do microfone não atua na trilha do computador. Se o eco aparecer em outra configuração, um clipe com **Seu microfone** desligado ajuda a separar a entrada de microfone do loopback e de outros aplicativos que estejam monitorando áudio.
+O microfone foi confirmado pelo usuário como bom. Na versão 0.5, **SAÍDA DE ÁUDIO DO PC** permite escolher o headset ou outra saída conectada. A captura WASAPI grava os sons enviados a essa saída; o microfone continua separado, com os mesmos filtros e ganho. O modo **Saída padrão do Windows · automático** mantém o caminho anterior do Electron. Se a saída escolhida desaparecer, o app informa o erro e encerra a captura, sem trocar silenciosamente para outro dispositivo.
+
+A nova captura do PC foi verificada com HyperX conectado e áudio presente no arquivo. A avaliação subjetiva de eco/qualidade ainda depende de ouvir o clipe no ambiente do usuário. Nenhuma reprodução de monitoramento foi acrescentada ao app.
 
 ## Um vídeo por sequência
 
@@ -96,7 +98,7 @@ Use **Excluir** no card, na visão geral ou em **Meus highlights**. O app pede c
 
 ## Estado desta versão
 
-Versão 0.4.1: prévia de até 12 FPS isolada do dashboard, fila limitada de quadros na GPU, janela de multikill Dota renovada a cada kill e cadeia nova ao iniciar a captura. O status **Detecção pronta** confirma dados válidos do jogador e mostra o contador de abates. Mantém captura em processo separado, composição WebGL, buffer H.264/AAC, exportação NVENC, webcam, áudio, biblioteca e overlay. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da carga do PC.
+Versão 0.5.0: saída de áudio do PC selecionável por WASAPI, prévia 1280 × 720 com até 12 FPS e atividade por eliminação, inclusive depois de um Rampage contínuo na demonstração de herói. Os gatilhos de vídeo seguem consolidados pelo maior tier da mesma sequência; atividade adicional não cria clipes extras. O status distingue dados válidos de falhas na integração. Mantém fila limitada na GPU, captura em processo separado, composição WebGL, buffer H.264/AAC, exportação NVENC, webcam e overlay. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da carga do PC.
 
 - Dota: inferência de double/triple/ultra/rampage pelo aumento de eliminações em uma janela de 18 segundos. É uma heurística e pode diferir do anúncio oficial.
 - CS2: double/triple/4K/ace a partir das eliminações do jogador local na rodada.

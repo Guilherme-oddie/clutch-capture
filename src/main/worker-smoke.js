@@ -339,12 +339,31 @@ export async function runWorkerSmoke({
   try {
     await mainWindow.webContents.executeJavaScript(`(() => {
       window.__clutchWorkerSmokeUi?.stop();
-      const state = {ticks:0,maxGapMs:0,previewFrames:0,previewBytes:0,previewDecoded:0,diagnostics:0,firstPreviewAt:null,lastPreviewAt:null};
+      const state = {ticks:0,maxGapMs:0,previewFrames:0,previewBytes:0,previewDecoded:0,diagnostics:0,firstPreviewAt:null,lastPreviewAt:null,previewQuality:null,previewQualityError:''};
       const start = performance.now(); let last = start;
       const timer = setInterval(() => { const now=performance.now(); state.ticks++; state.maxGapMs=Math.max(state.maxGapMs,now-last); last=now; },50);
       const offPreview = window.clutch.onCapturePreview(bytes => { const at=performance.now(); state.firstPreviewAt??=at; state.lastPreviewAt=at; state.previewFrames++; state.previewBytes+=bytes.byteLength; });
       const offState = window.clutch.onState(value => { if(value.captureDiagnostics?.recordingFormat) state.diagnostics++; });
-      const imageLoaded = event => { if(event.target.matches?.('img.capture-preview') && event.target.naturalWidth > 0) state.previewDecoded++; };
+      const imageLoaded = event => {
+        const image = event.target;
+        if(!image.matches?.('img.capture-preview') || !image.naturalWidth) return;
+        state.previewDecoded++;
+        if(state.previewQuality || state.previewQualityError) return;
+        try {
+          const width=image.naturalWidth,height=image.naturalHeight;
+          const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+          const context=canvas.getContext('2d',{willReadFrequently:true});context.drawImage(image,0,0);
+          // The source fixture has alternating 3 px bars at (90,270). Sample
+          // their centers after the actual composed stream, JPEG and UI decode.
+          const left=Math.floor(90*width/1920),right=Math.ceil(186*width/1920),y=Math.floor(282*height/1080);
+          const line=context.getImageData(left,y,right-left,1).data;
+          const samples=Array.from({length:32},(_,index)=>{
+            const offset=(Math.floor((90+index*3+1.5)*width/1920)-left)*4;
+            return Math.round(line[offset]*0.2126+line[offset+1]*0.7152+line[offset+2]*0.0722);
+          });
+          state.previewQuality={width,height,samples};canvas.width=canvas.height=0;
+        } catch(error) { state.previewQualityError=String(error.message).slice(0,300); }
+      };
       document.addEventListener('load',imageLoaded,true);
       window.__clutchWorkerSmokeUi = {read:()=>({...state,elapsedMs:performance.now()-start}),stop(){clearInterval(timer);offPreview();offState();document.removeEventListener('load',imageLoaded,true);}};
     })()`);
@@ -402,6 +421,18 @@ export async function runWorkerSmoke({
       previewBytesPerSecond <= CAPTURE_PREVIEW_MAX_BYTES * CAPTURE_PREVIEW_FPS * 1.25,
       `O tráfego da prévia excedeu seu limite: ${previewBytesPerSecond} bytes/s.`,
     );
+    const previewQuality = activePreview.previewQuality;
+    assert(
+      previewQuality?.width === 1280 && previewQuality.height === 720,
+      `A prévia exibida não manteve resolução 720p: ${JSON.stringify(previewQuality)} ${activePreview.previewQualityError}`,
+    );
+    const legibleBars = previewQuality.samples.filter((luma, index) =>
+      index % 2 ? luma >= 180 : luma <= 75,
+    ).length;
+    assert(
+      legibleBars >= 30,
+      `O JPEG exibido perdeu os detalhes finos do HUD: ${JSON.stringify(previewQuality.samples)}.`,
+    );
     await mainWindow.webContents.executeJavaScript('window.clutch.setCapturePreviewEnabled(false)');
     await wait(200);
     const pausedPreview = await mainWindow.webContents.executeJavaScript(
@@ -429,8 +460,15 @@ export async function runWorkerSmoke({
       bytesPerSecond: previewBytesPerSecond,
       pausedFrames: stillPaused.previewFrames - pausedPreview.previewFrames,
       resumedFrames: resumedPreview.previewFrames - stillPaused.previewFrames,
+      quality: { ...previewQuality, legibleBars },
     };
-    checks.push('foreground-preview-rate', 'preview-bandwidth-bounded', 'preview-pause-resume');
+    checks.push(
+      'foreground-preview-rate',
+      'preview-bandwidth-bounded',
+      'preview-pause-resume',
+      'preview-720p-decoded',
+      'preview-fine-detail-contrast',
+    );
     const event = {
       id: randomUUID(),
       type: 'manual',

@@ -1,6 +1,7 @@
 import {
   CAPTURE_PREVIEW_FPS,
   CAPTURE_PREVIEW_HEIGHT,
+  CAPTURE_PREVIEW_JPEG_QUALITY,
   CAPTURE_PREVIEW_MAX_BYTES,
   CAPTURE_PREVIEW_WIDTH,
 } from '../core/capture-preview.js';
@@ -21,6 +22,10 @@ export function createCapturePreview({
   canvas.width = CAPTURE_PREVIEW_WIDTH;
   canvas.height = CAPTURE_PREVIEW_HEIGHT;
   const context = canvas.getContext('2d', { alpha: false });
+  if (context) {
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+  }
   const intervalMs = 1000 / CAPTURE_PREVIEW_FPS;
   let source;
   let closed = false;
@@ -60,7 +65,9 @@ export function createCapturePreview({
       );
       previousFrame = frame;
       previousTime = mediaTime;
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.6));
+      const blob = await new Promise((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', CAPTURE_PREVIEW_JPEG_QUALITY),
+      );
       if (closed || !blob || blob.size > CAPTURE_PREVIEW_MAX_BYTES) return;
       const bytes = new Uint8Array(await blob.arrayBuffer());
       if (!closed) await onFrame(bytes);

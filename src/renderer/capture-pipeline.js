@@ -6,6 +6,7 @@ export async function createRecordingStream({
   displayStream,
   microphoneStream,
   cameraStream,
+  systemAudioStream,
   settings,
 }) {
   let compositor;
@@ -48,12 +49,15 @@ export async function createRecordingStream({
     const stream = new MediaStream((compositor?.stream || displayStream).getVideoTracks());
     const inputs = [];
     if (settings.systemAudioEnabled) {
-      if (!displayStream.getAudioTracks().some((track) => track.readyState === 'live')) {
+      if (settings.systemAudioDeviceKey && !systemAudioStream)
+        throw new Error('A saída de áudio escolhida não foi aberta. Selecione-a novamente.');
+      const computerStream = systemAudioStream || displayStream;
+      if (!computerStream.getAudioTracks().some((track) => track.readyState === 'live')) {
         throw new Error(
           'O áudio do PC não está disponível. Confira a saída de áudio do Windows ou desative essa opção.',
         );
       }
-      inputs.push({ stream: displayStream, key: 'system', volume: settings.systemAudioVolume });
+      inputs.push({ stream: computerStream, key: 'system', volume: settings.systemAudioVolume });
     }
     if (settings.micEnabled) {
       if (!microphoneStream?.getAudioTracks().some((track) => track.readyState === 'live')) {
