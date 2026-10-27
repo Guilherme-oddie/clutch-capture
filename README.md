@@ -34,6 +34,8 @@ A instalação pelo painel escreve o arquivo na instalação verificada; a opç�
 
 Se a lista estiver vazia, confira o jogo selecionado e deixe sua janela aberta, sem minimizar. Nesta versão, a tela cheia exclusiva pode retirar o jogo da lista ao alternar para o app. A busca lista janelas sem capturar miniaturas e informa quando está carregando ou quando não encontrou uma janela.
 
+No CS2, use **Configurações → Vídeo → Modo de exibição → Tela cheia em janela**. Em **Tela cheia**, o jogo pode se minimizar ao voltar ao Clutch e ficar fora da lista. A lista atualiza ao retornar ao app; eventos simultâneos de foco/visibilidade compartilham a mesma busca. Durante captura, preparação ou teste de câmera, a enumeração fica suspensa. Se há dados do CS2 chegando e nenhuma janela encontrada, o app destaca esse ajuste de vídeo.
+
 O executável instalado e a janela aberta são verificações diferentes. Encontrar `cs2.exe` confirma a instalação; a janela precisa estar aberta para entrar na lista de captura. O painel separa configuração instalada, dados autenticados, abates locais, buffer e salvamento. Mostra os horários do último sinal, evento e clipe automático; clipes manuais ou de outra sessão não comprovam o automático da captura atual. Falhas de autenticação, fila cheia e falhas de exportação ficam visíveis. A confirmação depende dos dados reais enviados pelo jogo, sem leitura de memória ou injeção.
 
 ## Preferências iniciais
@@ -102,7 +104,7 @@ Use **Excluir** no card, na visão geral ou em **Meus highlights**. O app pede c
 
 ## Estado desta versão
 
-Versão 0.6.0: confirmação visível da integração e do salvamento, localização das instalações Steam e escolha manual de executável, instalação/reparo do CFG pelo painel e correção do indicador que permanecia pronto após rejeição de autenticação. A versão aparece no rodapé. Mantém as sequências contínuas de Rampage, opções 1080p/720p e 30/60 FPS, saída de áudio WASAPI, prévia 720p, captura em processo separado, buffer H.264/AAC, exportação NVENC, webcam e overlay. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da carga do PC.
+Versão 0.6.1: atualização automática de janelas ao voltar ao app, aviso específico para o modo de exibição do CS2 e correção da confirmação de clipes históricos após reabrir o programa. Mantém a confirmação de integração/salvamento, localização das instalações Steam e escolha de executável, instalação/reparo do CFG pelo painel, sequências contínuas de Rampage, opções 1080p/720p e 30/60 FPS, áudio WASAPI, prévia 720p, captura em processo separado, buffer H.264/AAC, exportação NVENC, webcam e overlay. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da carga do PC.
 
 - Dota: inferência de double/triple/ultra/rampage pelo aumento de eliminações em uma janela de 18 segundos. É uma heurística e pode diferir do anúncio oficial.
 - CS2: double/triple/4K/ace a partir das eliminações do jogador local na rodada.

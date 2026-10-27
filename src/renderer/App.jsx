@@ -37,6 +37,7 @@ import { CapturePreview } from './CapturePreview.jsx';
 import { CAPTURE_PREVIEW_FPS } from '../core/capture-preview.js';
 import { describeGameDetection } from './gsi-status.js';
 import { IntegrationStatus } from './IntegrationStatus.jsx';
+import { INTEGRATION_TIMEOUT_MS } from '../core/integration-status.js';
 
 const gameNames = { dota2: 'Dota 2', cs2: 'Counter-Strike 2' };
 const gameFolders = {
@@ -624,6 +625,16 @@ export default function App({ controller }) {
   const gameDetection = describeGameDetection(gsi, recording);
   const detectionReady =
     gsi.connected && !gsi.rejectionReason && ['ready', 'baseline'].includes(gsi.detectionStatus);
+  const signalAge = Number.isFinite(gsi.lastAcceptedAt) ? Date.now() - gsi.lastAcceptedAt : null;
+  const connectedWithoutWindow =
+    game === 'cs2' &&
+    sourceStatus === 'empty' &&
+    state.gameInstallation?.found &&
+    gsi.listening &&
+    !gsi.rejectionReason &&
+    signalAge !== null &&
+    signalAge >= 0 &&
+    signalAge <= INTEGRATION_TIMEOUT_MS;
   const bufferPercent = Math.min(100, (bufferSeconds / Math.max(1, preSeconds)) * 100);
 
   useEffect(() => {
@@ -1214,6 +1225,17 @@ export default function App({ controller }) {
                         ? `${state.gameInstallation?.found ? 'Executável localizado. ' : ''}Abra o jogo em janela sem bordas e clique em Atualizar. Esta lista mostra janelas abertas; janelas minimizadas podem ficar fora dela.`
                         : 'Somente a janela escolhida entra no vídeo.'}
                     </p>
+                    {connectedWithoutWindow && (
+                      <div className="message error-message" role="status">
+                        <span>
+                          <strong>CS2 conectado, mas sem janela capturável.</strong>
+                          <br />
+                          No CS2: Configurações → Vídeo → Modo de exibição → Tela cheia em janela.
+                          Volte ao Clutch sem minimizar o jogo. A lista se atualiza ao retornar;
+                          você também pode clicar em Atualizar.
+                        </span>
+                      </div>
+                    )}
                   </div>
                   <AudioSettings state={state} actions={actions} />
                   <CameraSettings state={state} actions={actions} />

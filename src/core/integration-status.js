@@ -96,14 +96,9 @@ export function describeIntegrationStatus(state = {}, now = Date.now()) {
   const queueFull = automatic.lastTriggerStatus === 'queue-full';
   const saveErrorAt = timestamp(automatic.lastSaveErrorAt, now);
   const saveFailed = saveErrorAt !== null && (savedAt === null || saveErrorAt >= savedAt);
-  const hasCaptureStart =
-    automatic.captureStartedAt !== undefined || state.captureStartedAt !== undefined;
   const captureStartedAt = timestamp(automatic.captureStartedAt ?? state.captureStartedAt, now);
   const belongsToCapture = (entry) =>
-    Boolean(
-      entry &&
-      (!hasCaptureStart || (captureStartedAt !== null && entry.timestamp >= captureStartedAt)),
-    );
+    Boolean(entry && captureStartedAt !== null && entry.timestamp >= captureStartedAt);
   const savedForCapture = belongsToCapture(lastClip);
   const eventForCapture = belongsToCapture(lastEvent);
 

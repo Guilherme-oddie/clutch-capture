@@ -1,4 +1,4 @@
-# Arquitetura — versão 0.6.0
+# Arquitetura — versão 0.6.1
 
 ## Processos e responsabilidades
 
@@ -9,6 +9,8 @@
 - `src/core` contém configurações, seleção do formato e detector de eventos independentes da interface. O código da aplicação permanece em JavaScript/JSX.
 
 ## Fontes e composição
+
+`source-refresh.js` compartilha uma enumeração entre eventos simultâneos de foco/visibilidade e refaz a busca para o jogo atual se a seleção mudar durante uma solicitação. O controlador bloqueia a busca durante captura, preparação, teste de câmera, ajustes ou integração, e descarta resultados que cheguem depois de uma mudança de estado. Não existe polling de janelas em segundo plano. Um CS2 autenticado, mas sem janela capturável, recebe orientação explícita para Tela cheia em janela; o filtro de título e a proibição de fallback para monitor permanecem.
 
 1. O usuário escolhe uma janela de Dota/CS2. `getDisplayMedia` recebe somente a janela aprovada; não existe fallback silencioso para monitor. Microfone e webcam são abertos separadamente por `getUserMedia` conforme as preferências.
 2. Com webcam habilitada, `video-frame-source.js` usa `MediaStreamTrackProcessor` sobre uma track clonada de cada fonte. A aplicação conserva no máximo o último `VideoFrame` de cada fonte, fecha o anterior ao substituí-lo e fecha os frames e clones ao parar. A fila solicitada ao processor tem tamanho 1. Estatísticas usam contadores de tamanho fixo, sem histórico de imagens.

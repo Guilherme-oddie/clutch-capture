@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_SETTINGS, GAME_INFO } from '../core/settings.js';
 import { getCameraConstraints } from './camera-source.js';
+import { createSourceRefresh, observeSourceActivation } from './source-refresh.js';
 
 const initialState = {
   ...DEFAULT_SETTINGS,
@@ -46,6 +47,7 @@ export function useController() {
   const pendingSettings = useRef(0);
   const integrationPending = useRef(false);
   const sourceRequest = useRef(0);
+  const sourceRefresh = useRef(null);
   const stopRef = useRef(null);
   const bridge = window.clutch;
   const patch = (value) => setState((previous) => ({ ...previous, ...value }));
@@ -82,15 +84,32 @@ export function useController() {
     };
   }, []);
 
-  async function refreshSources() {
-    if (!bridge) return needDesktop();
-    if (capture.current || current.current.recording || current.current.busy) return;
+  const canRefreshSources = () =>
+    Boolean(
+      bridge &&
+      !capture.current &&
+      !current.current.recording &&
+      !current.current.busy &&
+      !cameraPreview.current &&
+      !current.current.cameraPreviewBusy &&
+      !current.current.cameraPreviewActive &&
+      !pendingSettings.current &&
+      !current.current.settingsBusy &&
+      !integrationPending.current &&
+      !current.current.integrationBusy,
+    );
+
+  async function performSourceRefresh(game) {
     const request = ++sourceRequest.current;
-    const game = current.current.game;
     patch({ sourcesBusy: true, sourceStatus: 'loading' });
     try {
       const sources = await bridge.getSources();
-      if (request !== sourceRequest.current || game !== current.current.game) return;
+      if (
+        request !== sourceRequest.current ||
+        game !== current.current.game ||
+        !canRefreshSources()
+      )
+        return;
       const previous = current.current.sourceId;
       patch({
         sources,
@@ -100,17 +119,47 @@ export function useController() {
           : sources[0]?.id || '',
       });
     } catch (error) {
-      if (request !== sourceRequest.current || game !== current.current.game) return;
+      if (
+        request !== sourceRequest.current ||
+        game !== current.current.game ||
+        !canRefreshSources()
+      )
+        return;
       patch({ sourceStatus: 'error' });
       fail(error);
     } finally {
-      if (request === sourceRequest.current && game === current.current.game)
-        patch({ sourcesBusy: false });
+      if (request === sourceRequest.current) patch({ sourcesBusy: false });
     }
+  }
+  function refreshSources() {
+    if (!bridge) return needDesktop();
+    if (!sourceRefresh.current) {
+      sourceRefresh.current = createSourceRefresh({
+        getGame: () => current.current.game,
+        canRefresh: canRefreshSources,
+        refresh: performSourceRefresh,
+      });
+    }
+    return sourceRefresh.current.request();
   }
   useEffect(() => {
     void refreshSources();
-  }, [state.game]);
+  }, [state.game, state.settingsBusy, state.integrationBusy]);
+
+  useEffect(() => {
+    if (!bridge) return;
+    const unobserve = observeSourceActivation({
+      windowTarget: window,
+      documentTarget: document,
+      refresh: refreshSources,
+    });
+    return () => {
+      unobserve();
+      sourceRefresh.current?.dispose();
+      sourceRefresh.current = null;
+      sourceRequest.current++;
+    };
+  }, []);
 
   async function integrationTask(method) {
     if (!needDesktop() || integrationPending.current) return;

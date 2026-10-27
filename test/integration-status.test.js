@@ -149,6 +149,7 @@ test('bounded automatic telemetry is used without replaying free-form fields', (
   const result = describeIntegrationStatus(
     ready({
       automaticHighlights: {
+        captureStartedAt: NOW - 1000,
         lastEventAt: NOW - 50,
         label: 'private-auth',
         lastSavedAt: NOW - 25,
@@ -201,7 +202,11 @@ test('missing game or configuration waits for installation rather than claiming 
 
 test('an export failure blocks green readiness until a later successful automatic save', () => {
   const state = ready({
-    automaticHighlights: { lastSaveErrorAt: NOW - 100, lastSavedAt: NOW - 1000 },
+    automaticHighlights: {
+      captureStartedAt: NOW - 2000,
+      lastSaveErrorAt: NOW - 100,
+      lastSavedAt: NOW - 1000,
+    },
   });
   const failed = describeIntegrationStatus(state, NOW);
   assert.equal(failed.code, 'highlight-save-error');
@@ -233,6 +238,29 @@ test('an old automatic clip stays in history but cannot confirm saving in a new 
   const current = describeIntegrationStatus(state, NOW);
   assert.equal(current.steps[4].state, 'ok');
   assert.equal(current.lastClip.timestamp, NOW - 100);
+});
+
+test('reopening the app keeps automatic clip history without confirming an unknown capture', () => {
+  for (const captureStartedAt of [undefined, null, -1, Infinity, NOW + 3000]) {
+    const result = describeIntegrationStatus(
+      ready({
+        recording: false,
+        automaticHighlights: { captureStartedAt },
+        clips: [
+          {
+            game: 'dota2',
+            kills: 5,
+            sequenceKind: 'dota-multikill',
+            createdAt: new Date(NOW - 1000).toISOString(),
+          },
+        ],
+      }),
+      NOW,
+    );
+    assert.equal(result.lastClip.timestamp, NOW - 1000, 'history remains visible');
+    assert.equal(result.steps[4].state, 'waiting');
+    assert.match(result.steps[4].detail, /outra captura/);
+  }
 });
 
 test('the initial browser preview waits neutrally but a confirmed listener failure is an error', () => {

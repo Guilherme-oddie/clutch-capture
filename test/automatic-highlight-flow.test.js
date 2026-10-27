@@ -166,6 +166,7 @@ test(
       systemAudioEnabled: false,
       micEnabled: false,
     });
+    automatic.captureStartedAt = now;
     detector.resetCaptureSequence();
     for (let kill = 1; kill <= 5; kill++) {
       now = start + 2500 + kill * 500;
