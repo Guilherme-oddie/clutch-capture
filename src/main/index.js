@@ -771,7 +771,9 @@ async function createWindows() {
     minHeight: 760,
     backgroundColor: '#101211',
     show: false,
-    webPreferences,
+    // The capture has its own unthrottled window. Let the dashboard sleep
+    // while minimized/hidden instead of competing with the game for frames.
+    webPreferences: { ...webPreferences, backgroundThrottling: true },
   });
   secureWindow(mainWindow);
   mainWindow.on('close', (event) => {

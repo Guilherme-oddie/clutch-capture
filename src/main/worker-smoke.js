@@ -267,6 +267,7 @@ export async function runWorkerSmoke({
   let monitorError;
   let heartbeat;
   let previewPerformance;
+  let dashboardMinimization;
   const gameExecutablePaths = {};
   for (const game of ['dota2', 'cs2']) {
     const executable = path.join(
@@ -357,8 +358,8 @@ export async function runWorkerSmoke({
     await mainWindow.webContents.executeJavaScript(`(() => {
       window.__clutchWorkerSmokeUi?.stop();
       const state = {ticks:0,maxGapMs:0,previewFrames:0,previewBytes:0,previewDecoded:0,diagnostics:0,firstPreviewAt:null,lastPreviewAt:null,previewQuality:null,previewQualityError:''};
-      const start = performance.now(); let last = start;
-      const timer = setInterval(() => { const now=performance.now(); state.ticks++; state.maxGapMs=Math.max(state.maxGapMs,now-last); last=now; },50);
+      const start = performance.now(); let last = start, pausedAt = null, pausedMs = 0;
+      const timer = setInterval(() => { if(pausedAt!==null) return; const now=performance.now(); state.ticks++; state.maxGapMs=Math.max(state.maxGapMs,now-last); last=now; },50);
       const offPreview = window.clutch.onCapturePreview(bytes => { const at=performance.now(); state.firstPreviewAt??=at; state.lastPreviewAt=at; state.previewFrames++; state.previewBytes+=bytes.byteLength; });
       const offState = window.clutch.onState(value => { if(value.captureDiagnostics?.recordingFormat) state.diagnostics++; });
       const imageLoaded = event => {
@@ -382,7 +383,12 @@ export async function runWorkerSmoke({
         } catch(error) { state.previewQualityError=String(error.message).slice(0,300); }
       };
       document.addEventListener('load',imageLoaded,true);
-      window.__clutchWorkerSmokeUi = {read:()=>({...state,elapsedMs:performance.now()-start}),stop(){clearInterval(timer);offPreview();offState();document.removeEventListener('load',imageLoaded,true);}};
+      window.__clutchWorkerSmokeUi = {
+        read(){const now=performance.now(),excluded=pausedMs+(pausedAt===null?0:now-pausedAt);return {...state,elapsedMs:now-start-excluded,pausedMs:excluded};},
+        pauseHeartbeat(){if(pausedAt===null) pausedAt=performance.now();},
+        resumeHeartbeat(){const now=performance.now();if(pausedAt!==null) pausedMs+=now-pausedAt;pausedAt=null;last=now;},
+        stop(){clearInterval(timer);offPreview();offState();document.removeEventListener('load',imageLoaded,true);}
+      };
     })()`);
     const { sourceId: _source, ...savedSettings } = config;
     await mainWindow.webContents.executeJavaScript(
@@ -560,6 +566,103 @@ export async function runWorkerSmoke({
       'preview-720p-decoded',
       'preview-fine-detail-contrast',
     );
+
+    // A never-shown Electron window starts logically visible. Exercise native
+    // minimization so throttling the dashboard cannot hide a dependency in the
+    // separate capture renderer or the main-process buffer pipeline.
+    stage = 'dashboard-minimized';
+    await mainWindow.webContents.executeJavaScript('window.clutch.setCapturePreviewEnabled(false)');
+    await wait(200);
+    const readState = () =>
+      mainWindow.webContents.executeJavaScript('window.clutch.getInitialState()');
+    const segmentEnd = () =>
+      Math.max(0, ...[...(engine.session?.segments.values() || [])].map((entry) => entry.end));
+    const beforeMinimize = await readState();
+    const beforeSegmentEnd = segmentEnd();
+    const beforeMinimizeUi = await mainWindow.webContents.executeJavaScript(
+      'window.__clutchWorkerSmokeUi.read()',
+    );
+    await mainWindow.webContents.executeJavaScript('window.__clutchWorkerSmokeUi.pauseHeartbeat()');
+    try {
+      mainWindow.showInactive();
+      mainWindow.minimize();
+      for (let attempt = 0; attempt < 20 && !mainWindow.isMinimized(); attempt++) await wait(50);
+      assert(mainWindow.isMinimized(), 'O dashboard não entrou no estado nativo minimizado.');
+      const minimizedAt = Date.now();
+      await wait(2800);
+      const duringMinimize = await readState();
+      const workerDuringMinimize = await worker.webContents.executeJavaScript(
+        'window.clutchCaptureHost.getStatus()',
+      );
+      const minimizedUi = await mainWindow.webContents.executeJavaScript(
+        'window.__clutchWorkerSmokeUi.read()',
+      );
+      const duringSegmentEnd = segmentEnd();
+      assert(
+        mainWindow.isMinimized() &&
+          engine.getStatus().recording &&
+          workerDuringMinimize.recording &&
+          captureHost.getPhase() === 'running' &&
+          captureHost.getWindow() === worker &&
+          worker.webContents.getOSProcessId() === workerPid,
+        'Minimizar o dashboard interrompeu ou substituiu o worker da captura.',
+      );
+      const beforeVideo = beforeMinimize.captureDiagnostics?.video;
+      const duringVideo = duringMinimize.captureDiagnostics?.video;
+      assert(
+        duringVideo?.gameFrames > beforeVideo?.gameFrames &&
+          duringVideo?.cameraFrames > beforeVideo?.cameraFrames,
+        'Os quadros do jogo/câmera não avançaram pelo IPC enquanto o dashboard estava minimizado.',
+      );
+      assert(
+        duringSegmentEnd > beforeSegmentEnd,
+        'O FFmpeg não acrescentou um segmento ao buffer enquanto o dashboard estava minimizado.',
+      );
+      assert(
+        minimizedUi.previewFrames === beforeMinimizeUi.previewFrames,
+        'A prévia continuou enviando JPEGs durante a pausa do dashboard.',
+      );
+      dashboardMinimization = {
+        minimizedMs: Date.now() - minimizedAt,
+        gameFramesAdvanced: duringVideo.gameFrames - beforeVideo.gameFrames,
+        cameraFramesAdvanced: duringVideo.cameraFrames - beforeVideo.cameraFrames,
+        segmentEndBefore: beforeSegmentEnd,
+        segmentEndAfter: duringSegmentEnd,
+        pausedPreviewFrames: minimizedUi.previewFrames - beforeMinimizeUi.previewFrames,
+      };
+      checks.push(
+        'dashboard-minimized-capture-continues',
+        'dashboard-minimized-frames-progress',
+        'dashboard-minimized-segments-progress',
+      );
+    } finally {
+      if (!mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.showInactive();
+        await mainWindow.webContents
+          .executeJavaScript('window.__clutchWorkerSmokeUi.resumeHeartbeat()')
+          .catch(() => {});
+        await mainWindow.webContents
+          .executeJavaScript('window.clutch.setCapturePreviewEnabled(true)')
+          .catch(() => {});
+      }
+    }
+    stage = 'dashboard-restored';
+    await wait(500);
+    const restoredUi = await mainWindow.webContents.executeJavaScript(
+      'window.__clutchWorkerSmokeUi.read()',
+    );
+    assert(
+      !mainWindow.isMinimized() &&
+        restoredUi.previewFrames > beforeMinimizeUi.previewFrames &&
+        restoredUi.previewDecoded > beforeMinimizeUi.previewDecoded &&
+        restoredUi.diagnostics > beforeMinimizeUi.diagnostics,
+      'A prévia, o JPEG decodificado ou o IPC não retomaram após restaurar o dashboard.',
+    );
+    dashboardMinimization.resumedPreviewFrames =
+      restoredUi.previewFrames - beforeMinimizeUi.previewFrames;
+    dashboardMinimization.excludedHeartbeatMs = restoredUi.pausedMs;
+    checks.push('dashboard-restore-preview-resumes');
     for (let kills = 1; kills <= 5; kills++) {
       assert(
         (await sendGamePayload(payload(kills))) === 200,
@@ -721,6 +824,7 @@ export async function runWorkerSmoke({
       releases,
       heartbeat,
       previewPerformance,
+      dashboardMinimization,
       lighterCapture: { videoInfo: restarted.videoInfo, constraints: lighterDisplay.constraints },
       resizedOnlyCapture: { videoInfo: resizedOnly.videoInfo, requests: resizedSources.requests },
       metrics,
@@ -740,6 +844,7 @@ export async function runWorkerSmoke({
         clipPath: clip.path,
         heartbeat,
         previewPerformance,
+        dashboardMinimization,
         media,
         workerPids: report.workerPids,
       }),

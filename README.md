@@ -104,7 +104,7 @@ Use **Excluir** no card, na visão geral ou em **Meus highlights**. O app pede c
 
 ## Estado desta versão
 
-Versão 0.6.1: atualização automática de janelas ao voltar ao app, aviso específico para o modo de exibição do CS2 e correção da confirmação de clipes históricos após reabrir o programa. Mantém a confirmação de integração/salvamento, localização das instalações Steam e escolha de executável, instalação/reparo do CFG pelo painel, sequências contínuas de Rampage, opções 1080p/720p e 30/60 FPS, áudio WASAPI, prévia 720p, captura em processo separado, buffer H.264/AAC, exportação NVENC, webcam e overlay. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da carga do PC.
+Versão 0.6.2: preservação dos tempos originais dos quadros na exportação e redução de trabalho da interface quando minimizada ou oculta. A captura continua em seu processo separado, sem throttling e com o mesmo limite de duas imagens em processamento. Conserva a resolução escolhida, áudio, câmera e as melhorias de integração da 0.6.1. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da fonte e da carga do PC.
 
 - Dota: inferência de double/triple/ultra/rampage pelo aumento de eliminações em uma janela de 18 segundos. É uma heurística e pode diferir do anúncio oficial.
 - CS2: double/triple/4K/ace a partir das eliminações do jogador local na rodada.

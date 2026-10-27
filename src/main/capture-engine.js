@@ -624,6 +624,11 @@ export class CaptureEngine {
           // frames. Preserve its cadence rather than duplicating frames to 120.
           '-fps_mode',
           'vfr',
+          // VFR alone still defaults to an encoder clock of 1/frame_rate.
+          // Keep the demuxer's finer timestamps instead of rounding real
+          // capture intervals to a nominal 30/60 Hz grid.
+          '-enc_time_base:v',
+          '-1',
           '-c:a',
           'aac',
           '-b:a',

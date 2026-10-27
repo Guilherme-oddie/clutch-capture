@@ -1,8 +1,8 @@
-# Arquitetura — versão 0.6.1
+# Arquitetura — versão 0.6.2
 
 ## Processos e responsabilidades
 
-- A interface React controla preferências, biblioteca e comandos. Durante a gravação, não é dona das fontes de mídia nem do compositor; recebe diagnósticos em JSON e uma prévia JPEG limitada a 12 FPS.
+- A interface React controla preferências, biblioteca e comandos. Durante a gravação, não é dona das fontes de mídia nem do compositor; recebe diagnósticos em JSON e uma prévia JPEG limitada a 12 FPS. Seu renderer permite o throttling normal do Chromium ao ficar minimizado ou oculto, enquanto a janela separada de captura conserva `backgroundThrottling: false`.
 - Um renderer de captura separado, criado sob demanda por `capture-host.js`, é dono de `capture-session.js`, dispositivos, Web Audio, compositor e MediaRecorder. Sua janela fica oculta, com sandbox e isolamento de contexto. É destruída depois de parar a sessão, para liberar os recursos do renderer.
 - O processo principal Electron autoriza a janela do jogo, valida remetentes IPC, coordena início/parada, FFmpeg, arquivos, atalhos, overlay e dois endpoints GSI.
 - Quando há uma saída de áudio explícita, um processo Node descartável abre somente esse endpoint de reprodução como loopback WASAPI. O addon `audify` fica nesse processo, separado do principal e do renderer. O serviço aguarda a saída confirmada do helper antes de liberar a sessão; falha de encerramento mantém a propriedade e bloqueia reinício.
@@ -47,7 +47,7 @@ A fila aceita no máximo 12 pedidos pendentes. `HIGHLIGHT_QUEUE_FULL` rejeita um
 
 Um evento define uma janela anterior/posterior. Um tier maior da mesma sequência atualiza esse pedido, inclusive seu instante de referência. O exportador aguarda o fechamento da sequência e os segmentos posteriores necessários; concatena os arquivos completos e recodifica o recorte exato em um único MP4. Marcações manuais não se agrupam. Há apenas uma exportação simultânea.
 
-`video-encoder.js` testa NVENC com uma pequena codificação sintética real, com timeout, e guarda o resultado por caminho do executável FFmpeg. Exportações usam NVENC quando esse teste passa e tentam x264 se NVENC falhar. A preferência por software dispensa o probe. A exportação preserva a cadência variável da origem, evitando preencher artificialmente um MP4 VFR com quadros duplicados na taxa nominal do contêiner. O áudio final continua AAC.
+`video-encoder.js` testa NVENC com uma pequena codificação sintética real, com timeout, e guarda o resultado por caminho do executável FFmpeg. Exportações usam NVENC quando esse teste passa e tentam x264 se NVENC falhar. A preferência por software dispensa o probe. A exportação preserva a cadência variável da origem, evitando preencher artificialmente um MP4 VFR com quadros duplicados na taxa nominal do contêiner. `-enc_time_base:v -1` conserva a precisão do relógio de entrada; somente `-fps_mode vfr` ainda arredondava timestamps finos para a taxa nominal do encoder. O áudio final continua AAC.
 
 O status ativo e os metadados do clipe registram `captureCodec`, `captureMode` e `exportEncoder` em `encoding`. Um buffer por cópia não significa que o recorte final também seja por cópia; o recorte continua preciso.
 
