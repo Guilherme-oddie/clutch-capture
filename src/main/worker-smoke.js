@@ -1,7 +1,6 @@
 import { app } from 'electron';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { stat, writeFile } from 'node:fs/promises';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getWebcamLayout } from '../core/webcam-layout.js';
 import { CAPTURE_PREVIEW_FPS, CAPTURE_PREVIEW_MAX_BYTES } from '../core/capture-preview.js';
@@ -253,6 +252,7 @@ export async function runWorkerSmoke({
   engine,
   ffmpegPath,
   settings = {},
+  sendGamePayload,
 }) {
   const checks = [];
   const clips = [];
@@ -267,9 +267,25 @@ export async function runWorkerSmoke({
   let monitorError;
   let heartbeat;
   let previewPerformance;
+  const gameExecutablePaths = {};
+  for (const game of ['dota2', 'cs2']) {
+    const executable = path.join(
+      app.getPath('userData'),
+      'synthetic-installations',
+      game,
+      'game',
+      'bin',
+      'win64',
+      `${game}.exe`,
+    );
+    await mkdir(path.dirname(executable), { recursive: true });
+    await writeFile(executable, 'Synthetic file fixture. Never execute.');
+    gameExecutablePaths[game] = executable;
+  }
   const config = {
     ...settings,
     game: 'dota2',
+    gameExecutablePaths,
     sourceId: 'synthetic-dota',
     preSeconds: 5,
     postSeconds: 5,
@@ -372,6 +388,35 @@ export async function runWorkerSmoke({
     await mainWindow.webContents.executeJavaScript(
       `window.clutch.saveSettings(${JSON.stringify(savedSettings)})`,
     );
+    await mainWindow.webContents.executeJavaScript("window.clutch.saveSettings({game:'cs2'})");
+    const csInstalled = await mainWindow.webContents.executeJavaScript(
+      'window.clutch.refreshIntegration()',
+    );
+    assert(
+      csInstalled.gameInstallation?.found &&
+        csInstalled.gameInstallation.executablePath.endsWith('cs2.exe'),
+      'A seleção manual de cs2.exe não foi localizada pela ponte real.',
+    );
+    await mainWindow.webContents.executeJavaScript('window.clutch.installIntegration()');
+    const csConfigured = await mainWindow.webContents.executeJavaScript(
+      'window.clutch.refreshIntegration()',
+    );
+    assert(
+      csConfigured.gameInstallation?.configured && !csConfigured.integrationBusy,
+      'A configuração CS2 de teste não foi instalada ou deixou a interface ocupada.',
+    );
+    await mainWindow.webContents.executeJavaScript("window.clutch.saveSettings({game:'dota2'})");
+    const dotaConfigured = await mainWindow.webContents.executeJavaScript(
+      'window.clutch.installIntegration()',
+    );
+    assert(
+      dotaConfigured.gameInstallation?.configured && !dotaConfigured.integrationBusy,
+      'A configuração Dota de teste não foi instalada ou deixou a interface ocupada.',
+    );
+    checks.push(
+      'cs2-executable-found-via-ipc',
+      'both-game-configs-installed-only-in-test-fixtures',
+    );
     await mainWindow.webContents.executeJavaScript('window.clutch.setCapturePreviewEnabled(true)');
     await sample();
     monitoring = setInterval(() => void sample(), 500);
@@ -407,6 +452,51 @@ export async function runWorkerSmoke({
       'h264-aac-capture',
     );
     stage = 'recording';
+    assert(
+      typeof sendGamePayload === 'function',
+      'O smoke automático exige o receptor GSI real de teste.',
+    );
+    const payload = (kills) => ({
+      provider: { appid: 570 },
+      map: { matchid: '0', game_state: 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS' },
+      player: {
+        steamid: '76561198000000001',
+        name: 'Jogador sintético',
+        activity: 'playing',
+        kills,
+      },
+    });
+    const integrationCode = () =>
+      mainWindow.webContents.executeJavaScript(
+        `document.querySelector('[data-integration-status]')?.dataset.integrationStatus`,
+      );
+    const waitIntegration = async (expected) => {
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const code = await integrationCode();
+        if (expected.includes(code)) return code;
+        await wait(100);
+      }
+      throw new Error(
+        `O painel não mostrou o estado de integração esperado: ${await integrationCode()}.`,
+      );
+    };
+    assert((await sendGamePayload(payload(0))) === 200, 'O GSI de teste não autenticou o jogo.');
+    await waitIntegration(['buffering', 'automatic-ready']);
+    assert(
+      (await sendGamePayload(payload(99), false)) === 401,
+      'O receptor aceitou uma credencial inválida.',
+    );
+    await waitIntegration(['request-rejected']);
+    assert(
+      (await sendGamePayload(payload(0))) === 200,
+      'O receptor não recuperou após uma rejeição.',
+    );
+    await waitIntegration(['buffering', 'automatic-ready']);
+    checks.push(
+      'authenticated-gsi-handshake-in-ui',
+      'authentication-failure-clears-ready-ui',
+      'authenticated-recovery-in-ui',
+    );
     await wait(6000);
     const activePreview = await mainWindow.webContents.executeJavaScript(
       'window.__clutchWorkerSmokeUi.read()',
@@ -470,16 +560,50 @@ export async function runWorkerSmoke({
       'preview-720p-decoded',
       'preview-fine-detail-contrast',
     );
-    const event = {
-      id: randomUUID(),
-      type: 'manual',
-      game: 'dota2',
-      label: 'Smoke worker sintético',
-      timestamp: Date.now(),
-    };
-    engine.trigger(event);
+    for (let kills = 1; kills <= 5; kills++) {
+      assert(
+        (await sendGamePayload(payload(kills))) === 200,
+        'Um abate sintético não foi aceito pelo GSI.',
+      );
+      await wait(50);
+    }
+    const detected = await mainWindow.webContents.executeJavaScript(
+      'window.clutch.getInitialState()',
+    );
+    const event = detected.events.find(
+      (entry) => entry.game === 'dota2' && entry.type === 'rampage',
+    );
+    assert(
+      event && detected.pendingCount === 1,
+      'Os cinco abates não formaram um único pedido de Rampage.',
+    );
+    await waitIntegration(['highlight-pending']);
+    await writeFile(
+      path.join(app.getPath('userData'), 'integration-pending.png'),
+      (await mainWindow.webContents.capturePage()).toPNG(),
+    );
+    checks.push('gsi-multikill-to-single-pending-clip', 'automatic-pending-in-ui');
     stage = 'post-highlight';
     await wait(7000);
+    for (let attempt = 0; attempt < 100 && !clips.some((entry) => entry.id === event.id); attempt++)
+      await wait(100);
+    assert(
+      engine.getStatus().recording && clips.some((entry) => entry.id === event.id),
+      'O Rampage automático não foi salvo enquanto a captura continuava ativa.',
+    );
+    assert(
+      clips.filter((entry) => entry.sequenceKind === 'dota-multikill').length === 1,
+      'Foram criados clipes intermediários para a mesma sequência.',
+    );
+    const savedState = await mainWindow.webContents.executeJavaScript(
+      'window.clutch.getInitialState()',
+    );
+    assert(
+      savedState.automaticHighlights?.lastSavedAt &&
+        savedState.automaticHighlights?.lastEventType === 'rampage',
+      'O salvamento automático não chegou aos diagnósticos da interface.',
+    );
+    checks.push('automatic-rampage-saved-while-recording', 'automatic-save-receipt-in-ui');
     stage = 'stop-export';
     const stopped = await captureHost.stop();
     assert(
@@ -497,7 +621,7 @@ export async function runWorkerSmoke({
       'worker-process-exited',
     );
     const clip = clips.find((entry) => entry.id === event.id);
-    assert(clip, 'O worker não produziu o highlight solicitado por engine.trigger.');
+    assert(clip, 'O worker não produziu o highlight solicitado pelos eventos do GSI.');
     stage = 'validate-clip';
     const media = await validateClip(ffmpegPath, clip);
     checks.push(

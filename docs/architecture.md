@@ -1,4 +1,4 @@
-# Arquitetura — versão 0.5.1
+# Arquitetura — versão 0.6.0
 
 ## Processos e responsabilidades
 
@@ -60,6 +60,10 @@ A prévia principal amostra o stream composto por `VideoFrameSource` e usa JPEGs
 O limite da prévia não reduz a solicitação de 30/60 FPS do gravador. A prévia continua mostrando menos detalhes temporais que o arquivo final. Separar os processos também impede que a composição pesada ocupe o mesmo event loop da interface; isso não elimina o compartilhamento de CPU, GPU e memória do computador. O processo principal coordena a parada e o fechamento diretamente com o worker, sem depender de uma confirmação do renderer da interface. Se esse renderer falhar, o principal também encerra a captura.
 
 ## Eventos e GSI
+
+`game-installation.js` descobre Steam pelo registro e pelos arquivos `libraryfolders.vdf`/`appmanifest`, verifica o executável em `game/bin/win64` e aceita uma seleção manual independente por jogo. A inspeção compara URI, campos e credencial do CFG sem expor a credencial. A instalação escreve atomicamente apenas o CFG do Clutch em uma raiz validada; caminhos que escapam por junctions são rejeitados. A flag Dota é inspecionada somente em um perfil Steam identificável, sem alterar opções de inicialização.
+
+O painel usa `integration-status.js` para separar arquivo instalado, receptor, último pacote autenticado recente, dados do jogador, captura/buffer e entrega do clipe. Configuração em disco ou listener aberto não significam conexão confirmada. Uma rejeição de autenticação remove a prontidão imediatamente, mesmo se um snapshot anterior ainda estiver dentro dos 30 segundos. O principal mantém telemetria limitada por jogo dos últimos eventos, marcações, falhas de salvamento e clipe automático; não grava payloads nem histórico ilimitado. Clipes manuais e de capturas anteriores não confirmam salvamento da sessão atual. A atividade mostrada é filtrada pelo jogo selecionado.
 
 Jogo → HTTP POST autenticado no loopback → validação de tamanho/formato/provider → detector → evento → engine.
 

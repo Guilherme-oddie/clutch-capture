@@ -36,6 +36,7 @@ import './styles.css';
 import { CapturePreview } from './CapturePreview.jsx';
 import { CAPTURE_PREVIEW_FPS } from '../core/capture-preview.js';
 import { describeGameDetection } from './gsi-status.js';
+import { IntegrationStatus } from './IntegrationStatus.jsx';
 
 const gameNames = { dota2: 'Dota 2', cs2: 'Counter-Strike 2' };
 const gameFolders = {
@@ -619,6 +620,10 @@ export default function App({ controller }) {
   const [showSetup, setShowSetup] = useState(false);
   const selectedSource = sources.find((source) => source.id === sourceId);
   const currentClips = clips.filter((clip) => clip.game === game);
+  const currentEvents = events.filter((event) => event.game === game);
+  const gameDetection = describeGameDetection(gsi, recording);
+  const detectionReady =
+    gsi.connected && !gsi.rejectionReason && ['ready', 'baseline'].includes(gsi.detectionStatus);
   const bufferPercent = Math.min(100, (bufferSeconds / Math.max(1, preSeconds)) * 100);
 
   useEffect(() => {
@@ -648,10 +653,11 @@ export default function App({ controller }) {
         <li>
           <span>1</span>
           <div>
-            <strong>Exporte a configuração do jogo</strong>
+            <strong>Instale a integração pelo aplicativo</strong>
             <p>
-              O arquivo é salvo no seu PC. Depois, copie-o para a pasta abaixo na sua instalação do
-              Steam.
+              No painel Integração, clique em Conectar jogo ou Reparar configuração. O app procura
+              as bibliotecas do Steam e instala o arquivo na pasta correta. Se o jogo não aparecer,
+              use Localizar executável. Você também pode exportar e copiar o arquivo manualmente.
             </p>
             <code>{gameFolders[game]}</code>
           </div>
@@ -673,8 +679,8 @@ export default function App({ controller }) {
           <div>
             <strong>Abra o jogo e entre em uma partida</strong>
             <p>
-              A conexão aparece aqui quando o jogo começar a enviar eventos. A exportação não
-              instala o arquivo automaticamente.
+              Depois de instalar, reabra o jogo. O painel só confirma a integração quando recebe
+              dados autenticados e os abates do jogador. Inicie a captura para salvar os multikills.
             </p>
           </div>
         </li>
@@ -809,6 +815,10 @@ export default function App({ controller }) {
               <ArrowUpRight size={14} />
             </button>
           </div>
+
+          {page !== 'library' && (
+            <IntegrationStatus state={state} actions={actions} onOpenSetup={openSetup} />
+          )}
 
           {error && (
             <div role="alert" className="message error-message">
@@ -959,7 +969,10 @@ export default function App({ controller }) {
                           </button>
                           <button
                             className={`button ${recording ? 'stop-button' : 'primary'}`}
-                            disabled={busy || (!recording && (!sourceId || sourcesBusy))}
+                            disabled={
+                              busy ||
+                              (!recording && (!sourceId || sourcesBusy || state.integrationBusy))
+                            }
                             onClick={recording ? actions.stop : actions.start}
                           >
                             {busy ? (
@@ -1023,8 +1036,8 @@ export default function App({ controller }) {
                         <div>
                           <span>Eventos do jogo</span>
                           <strong className="connection-value">
-                            {describeGameDetection(gsi).label}
-                            <span className={`tiny-dot ${gsi.connected ? 'connected' : ''}`} />
+                            {gameDetection.label}
+                            <span className={`tiny-dot ${detectionReady ? 'connected' : ''}`} />
                           </strong>
                         </div>
                       </div>
@@ -1077,9 +1090,9 @@ export default function App({ controller }) {
                         </div>
                         <span className="section-meta">Em tempo real</span>
                       </div>
-                      {events.length ? (
+                      {currentEvents.length ? (
                         <div className="events-list">
-                          {events.slice(0, 5).map((event) => (
+                          {currentEvents.slice(0, 5).map((event) => (
                             <div className="event-row" key={event.id}>
                               <span className="event-icon">
                                 <Sparkles size={14} />
@@ -1094,9 +1107,9 @@ export default function App({ controller }) {
                         <div className="empty-events">
                           <span className="event-wait-dot" />
                           <p>
-                            {gsi.connected
+                            {detectionReady
                               ? 'Aguardando novos abates. A atividade começa na próxima eliminação.'
-                              : describeGameDetection(gsi).detail}
+                              : gameDetection.detail}
                           </p>
                           <button onClick={openSetup}>
                             Conectar jogo <ArrowUpRight size={13} />
@@ -1142,7 +1155,7 @@ export default function App({ controller }) {
                       {['dota2', 'cs2'].map((item) => (
                         <button
                           key={item}
-                          disabled={recording || busy}
+                          disabled={recording || busy || state.integrationBusy}
                           onClick={() => actions.setGame(item)}
                           className={`game-option ${game === item ? 'selected' : ''}`}
                         >
@@ -1198,7 +1211,7 @@ export default function App({ controller }) {
                     </div>
                     <p className="field-help">
                       {sourceStatus === 'empty'
-                        ? 'Abra o jogo em janela sem bordas e clique em Atualizar. Janelas minimizadas podem ficar fora da lista.'
+                        ? `${state.gameInstallation?.found ? 'Executável localizado. ' : ''}Abra o jogo em janela sem bordas e clique em Atualizar. Esta lista mostra janelas abertas; janelas minimizadas podem ficar fora dela.`
                         : 'Somente a janela escolhida entra no vídeo.'}
                     </p>
                   </div>
@@ -1354,24 +1367,24 @@ export default function App({ controller }) {
                     </p>
                   </div>
                 </section>
-                <section className={`integration-card ${gsi.connected ? 'is-connected' : ''}`}>
+                <section className={`integration-card ${detectionReady ? 'is-connected' : ''}`}>
                   <div className="integration-top">
                     <span className="integration-icon">
                       <Radio size={18} />
                     </span>
-                    <span className={`integration-status ${gsi.connected ? 'connected' : ''}`}>
+                    <span className={`integration-status ${detectionReady ? 'connected' : ''}`}>
                       <span className="status-dot" />
-                      {describeGameDetection(gsi).label}
+                      {gameDetection.label}
                     </span>
                   </div>
                   <h3>
-                    {gsi.connected
+                    {detectionReady
                       ? `${gsi.playerName || 'Jogo'} conectado`
                       : 'A jogada acontece. O clipe vem.'}
                   </h3>
-                  <p>{describeGameDetection(gsi, recording).detail}</p>
+                  <p>{gameDetection.detail}</p>
                   <button onClick={openSetup}>
-                    {gsi.connected ? 'Ver configuração' : 'Conectar meu jogo'}
+                    {detectionReady ? 'Ver configuração' : 'Conectar meu jogo'}
                     <ArrowUpRight size={15} />
                   </button>
                 </section>
@@ -1383,7 +1396,8 @@ export default function App({ controller }) {
               <ShieldCheck size={12} /> Seus momentos. No seu computador.
             </span>
             <span>
-              CLUTCH CAPTURE <span className="footer-dot">•</span> DESKTOP BETA
+              CLUTCH CAPTURE <span className="footer-dot">•</span> DESKTOP BETA{' '}
+              {state.appVersion ? `v${state.appVersion}` : ''}
             </span>
           </footer>
         </div>

@@ -22,17 +22,19 @@ npm start
 
 ## Primeira configuração
 
-1. Escolha Dota 2 ou CS2. Em **Conectar meu jogo**, exporte `gamestate_integration_clutch_capture.cfg`.
-2. Coloque o arquivo na pasta do jogo:
+1. Escolha Dota 2 ou CS2. No painel **Integração**, clique **Verificar integração**. O app encontra as bibliotecas Steam e o executável, inclusive em outros discos; se necessário, use **Localizar executável**.
+2. Clique **Conectar jogo** ou **Reparar configuração** para instalar somente `gamestate_integration_clutch_capture.cfg`. A exportação manual continua disponível em **Ver configuração**, com os destinos:
    - Dota 2: `game/dota/cfg/gamestate_integration/`.
    - CS2: `game/csgo/cfg/`.
 3. Para Dota 2, adicione `-gamestateintegration` nas opções de inicialização do jogo no Steam.
 4. Reinicie o jogo e use **janela sem bordas**. Em **JANELA DO JOGO**, clique **Atualizar**, escolha a janela e clique **Iniciar captura**.
-5. Espere o buffer acumular contexto. Multikills recebidas do jogo geram clipes automaticamente; `Ctrl+Shift+F8` marca uma jogada manualmente.
+5. Confira o painel: **Automático ativo** exige dados autenticados recentes, abates do jogador e captura ativa. Espere o buffer acumular contexto. Multikills recebidas do jogo geram clipes automaticamente; `Ctrl+Shift+F8` marca uma jogada manualmente.
 
-A exportação abre uma caixa de diálogo e não instala a configuração automaticamente. Os endpoints usam `127.0.0.1:27654` para Dota e `127.0.0.1:27655` para CS2. O arquivo inclui um token local: não o publique nem envie ao GitHub.
+A instalação pelo painel escreve o arquivo na instalação verificada; a opção de exportar apenas salva uma cópia onde você escolher. Reabra o jogo depois de instalar ou reparar. Os endpoints usam `127.0.0.1:27654` para Dota e `127.0.0.1:27655` para CS2. O arquivo inclui um token local: não o publique nem envie ao GitHub.
 
 Se a lista estiver vazia, confira o jogo selecionado e deixe sua janela aberta, sem minimizar. Nesta versão, a tela cheia exclusiva pode retirar o jogo da lista ao alternar para o app. A busca lista janelas sem capturar miniaturas e informa quando está carregando ou quando não encontrou uma janela.
+
+O executável instalado e a janela aberta são verificações diferentes. Encontrar `cs2.exe` confirma a instalação; a janela precisa estar aberta para entrar na lista de captura. O painel separa configuração instalada, dados autenticados, abates locais, buffer e salvamento. Mostra os horários do último sinal, evento e clipe automático; clipes manuais ou de outra sessão não comprovam o automático da captura atual. Falhas de autenticação, fila cheia e falhas de exportação ficam visíveis. A confirmação depende dos dados reais enviados pelo jogo, sem leitura de memória ou injeção.
 
 ## Preferências iniciais
 
@@ -100,7 +102,7 @@ Use **Excluir** no card, na visão geral ou em **Meus highlights**. O app pede c
 
 ## Estado desta versão
 
-Versão 0.5.1: novas sequências após Rampage sem exigir uma pausa na demonstração, composição sem redesenhos repetidos e escolha explícita entre 1080p e 720p. Mantém saída de áudio do PC selecionável por WASAPI, prévia 1280 × 720 com até 12 FPS, captura em processo separado, buffer H.264/AAC, exportação NVENC, webcam e overlay. Os níveis da mesma sequência continuam gerando somente o maior resultado. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da carga do PC.
+Versão 0.6.0: confirmação visível da integração e do salvamento, localização das instalações Steam e escolha manual de executável, instalação/reparo do CFG pelo painel e correção do indicador que permanecia pronto após rejeição de autenticação. A versão aparece no rodapé. Mantém as sequências contínuas de Rampage, opções 1080p/720p e 30/60 FPS, saída de áudio WASAPI, prévia 720p, captura em processo separado, buffer H.264/AAC, exportação NVENC, webcam e overlay. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da carga do PC.
 
 - Dota: inferência de double/triple/ultra/rampage pelo aumento de eliminações em uma janela de 18 segundos. É uma heurística e pode diferir do anúncio oficial.
 - CS2: double/triple/4K/ace a partir das eliminações do jogador local na rodada.

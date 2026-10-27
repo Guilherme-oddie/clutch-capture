@@ -53,3 +53,15 @@ test('accepted player data still shows ready detection and its local kill counte
   assert.match(status.detail, /12/);
   assert.match(status.detail, /automaticamente/);
 });
+
+test('a rejection overrides the previous connected state until a valid packet recovers it', () => {
+  const state = {
+    connected: true,
+    detectionStatus: 'ready',
+    killsCounter: 12,
+    rejectionReason: 'authentication',
+  };
+  assert.equal(describeGameDetection(state, true).label, 'Configuração desatualizada');
+  state.rejectionReason = null;
+  assert.equal(describeGameDetection(state, true).label, 'Detecção pronta');
+});

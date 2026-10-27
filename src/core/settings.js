@@ -4,6 +4,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   postSeconds: 10,
   fps: 60,
   videoResolution: '1080p',
+  gameExecutablePaths: Object.freeze({ dota2: '', cs2: '' }),
   videoEncoder: 'auto',
   micEnabled: true,
   micDeviceId: '',
@@ -40,6 +41,22 @@ export function normalizeSettings(value = {}) {
     game: value.game === 'cs2' ? 'cs2' : 'dota2',
     fps: value.fps === 30 ? 30 : 60,
     videoResolution: value.videoResolution === '720p' ? '720p' : '1080p',
+    gameExecutablePaths: Object.fromEntries(
+      ['dota2', 'cs2'].map((game) => {
+        const selected = value.gameExecutablePaths?.[game];
+        const executable = game === 'dota2' ? /[\\/]dota2\.exe$/i : /[\\/]cs2\.exe$/i;
+        return [
+          game,
+          typeof selected === 'string' &&
+          selected.length <= 2048 &&
+          !selected.includes('\0') &&
+          /^(?:[a-z]:[\\/]|\\\\)/i.test(selected) &&
+          executable.test(selected)
+            ? selected
+            : '',
+        ];
+      }),
+    ),
     videoEncoder: value.videoEncoder === 'software' ? 'software' : 'auto',
     preSeconds: integer('preSeconds', 5, 60),
     postSeconds: integer('postSeconds', 5, 30),

@@ -19,6 +19,10 @@ const initialState = {
   error: '',
   notice: '',
   gsi: { connected: false },
+  gameInstallation: null,
+  integrationConfiguration: null,
+  integrationBusy: false,
+  automaticHighlights: {},
   cameras: [],
   microphones: [],
   systemAudioDevices: [],
@@ -40,6 +44,7 @@ export function useController() {
   const cameraPreview = useRef(null);
   const stopCameraPreviewRef = useRef(null);
   const pendingSettings = useRef(0);
+  const integrationPending = useRef(false);
   const sourceRequest = useRef(0);
   const stopRef = useRef(null);
   const bridge = window.clutch;
@@ -105,6 +110,26 @@ export function useController() {
   }
   useEffect(() => {
     void refreshSources();
+  }, [state.game]);
+
+  async function integrationTask(method) {
+    if (!needDesktop() || integrationPending.current) return;
+    integrationPending.current = true;
+    patch({ integrationBusy: true, error: '' });
+    try {
+      const result = await bridge[method]();
+      current.current = { ...current.current, ...result };
+      patch(result);
+    } catch (error) {
+      fail(error);
+    } finally {
+      integrationPending.current = false;
+      patch({ integrationBusy: false });
+    }
+  }
+
+  useEffect(() => {
+    if (bridge?.refreshIntegration) void integrationTask('refreshIntegration');
   }, [state.game]);
 
   async function refreshCameras() {
@@ -198,6 +223,7 @@ export function useController() {
       capture.current ||
       current.current.recording ||
       current.current.busy ||
+      current.current.integrationBusy ||
       pendingSettings.current ||
       cameraPreview.current
     )
@@ -311,6 +337,7 @@ export function useController() {
       current.current.recording ||
       current.current.busy ||
       current.current.sourcesBusy ||
+      integrationPending.current ||
       current.current.cameraPreviewBusy ||
       pendingSettings.current
     )
@@ -339,6 +366,9 @@ export function useController() {
     state,
     actions: {
       setGame: (game) => saveSettings({ game }),
+      refreshIntegration: () => integrationTask('refreshIntegration'),
+      installIntegration: () => integrationTask('installIntegration'),
+      selectGameExecutable: () => integrationTask('selectGameExecutable'),
       refreshSources,
       selectSource: (sourceId) => {
         if (!current.current.recording) patch({ sourceId });
