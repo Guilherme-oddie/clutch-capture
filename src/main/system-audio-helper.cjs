@@ -61,7 +61,7 @@ function flush() {
 function receive(pcm) {
   if (closed) return;
   if (!(pcm instanceof Uint8Array) || pcm.byteLength % (nativeChannels * 4) !== 0)
-    return fail(new Error('O dispositivo enviou um bloco de áudio inválido.'));
+    return fail(new Error('The device sent an invalid audio packet.'));
   lastPacketAt = Date.now();
   const frames = pcm.byteLength / (nativeChannels * 4);
   for (let first = 0; first < frames; first += PACKET_FRAMES) {
@@ -107,7 +107,7 @@ void (async () => {
     return send({ type: 'devices', devices: outputDevices(devices) }, () => finish());
   }
   if (mode !== '--capture' || !/^wasapi:[a-f0-9]{64}$/.test(deviceKey || '') || !sessionId)
-    throw new Error('Pedido de captura de áudio inválido.');
+    throw new Error('Invalid audio capture request.');
   const selected = resolveOutputDevice(devices, deviceKey);
   nativeChannels = Math.min(2, selected.outputChannels);
   rt.openStream(
@@ -136,8 +136,8 @@ void (async () => {
   healthTimer = setInterval(() => {
     const now = Date.now();
     if (inFlight && now - inFlight.at > 1000)
-      return fail(new Error('A captura de áudio parou de responder. Inicie a captura novamente.'));
+      return fail(new Error('Audio capture stopped responding. Start capture again.'));
     if (now - lastPacketAt > 2000)
-      fail(new Error('A saída de áudio foi interrompida ou desconectada.'));
+      fail(new Error('The audio output was interrupted or disconnected.'));
   }, 250);
 })().catch(fail);

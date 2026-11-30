@@ -8,7 +8,7 @@ export async function trashHighlight(clip, { clipsDir, trashItem }) {
   const root = path.resolve(clipsDir);
   const video = path.resolve(clip?.path || '');
   if (path.dirname(video) !== root || !VIDEO_NAME.test(path.basename(video))) {
-    throw new Error('O arquivo não pertence à biblioteca de highlights.');
+    throw new Error('The file does not belong to the highlight library.');
   }
   const metadata = video.replace(/\.mp4$/i, '.json');
   const canonicalRoot = await realpath(root);
@@ -20,7 +20,7 @@ export async function trashHighlight(clip, { clipsDir, trashItem }) {
         info.isSymbolicLink() ||
         path.dirname(await realpath(file)) !== canonicalRoot
       ) {
-        throw new Error('Arquivo de highlight inválido.');
+        throw new Error('Invalid highlight file.');
       }
       return true;
     } catch (error) {
@@ -33,7 +33,7 @@ export async function trashHighlight(clip, { clipsDir, trashItem }) {
   if (metadataExists) {
     const stored = JSON.parse(await readFile(metadata, 'utf8'));
     if (stored.id !== clip.id || path.resolve(stored.path || '') !== video) {
-      throw new Error('Os dados do highlight não correspondem ao arquivo escolhido.');
+      throw new Error('The highlight metadata does not match the selected file.');
     }
   }
   if (videoExists) await trashItem(video);
@@ -43,7 +43,7 @@ export async function trashHighlight(clip, { clipsDir, trashItem }) {
       await trashItem(metadata);
     } catch {
       // The video has already been trashed. Do not offer to delete it again.
-      warning = 'O vídeo foi para a Lixeira, mas não foi possível mover seus metadados.';
+      warning = 'The video was moved to the Recycle Bin, but its metadata could not be moved.';
     }
   }
   return { deleted: true, warning };

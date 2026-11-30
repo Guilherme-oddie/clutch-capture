@@ -356,7 +356,9 @@ export class CaptureEngine {
       return this.pendingResult(existing);
     }
     if (!existing && session.pending.size >= MAX_PENDING) {
-      const error = new Error('A fila já está processando 12 highlights. Aguarde abrir espaço.');
+      const error = new Error(
+        'The queue is already processing 12 highlights. Wait for space to become available.',
+      );
       error.code = HIGHLIGHT_QUEUE_FULL;
       throw error;
     }

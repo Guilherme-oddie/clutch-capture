@@ -337,7 +337,7 @@ export class GameEventDetector {
         id: randomUUID(),
         game: this.game,
         type: 'kill',
-        label: added === 1 ? 'Eliminação' : `${added} eliminações`,
+        label: added === 1 ? 'Kill' : `${added} kills`,
         kills: added,
         timestamp,
         capture: false,

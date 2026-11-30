@@ -114,9 +114,9 @@ function invalidateInstallation(game) {
 }
 
 async function mutateIntegration(callback) {
-  if (gameConfigurationMutation) throw new Error('Aguarde a configuração do jogo terminar.');
+  if (gameConfigurationMutation) throw new Error('Wait for game configuration to finish.');
   if (engine.isBusy() || captureStarting || captureStopping)
-    throw new Error('Pare a captura antes de alterar a integração do jogo.');
+    throw new Error('Stop capture before changing the game integration.');
   const game = settings.game;
   gameConfigurationMutation = true;
   invalidateInstallation(game);
@@ -294,7 +294,7 @@ async function loadSettings() {
   try {
     stored = JSON.parse(await readFile(settingsFile, 'utf8'));
   } catch (error) {
-    if (error.code !== 'ENOENT') console.warn('Configuração inválida; usando padrões.');
+    if (error.code !== 'ENOENT') console.warn('Invalid configuration; using defaults.');
   }
   settings = normalizeSettings(stored);
   authToken = /^[a-f0-9]{64}$/.test(stored.authToken)
@@ -315,13 +315,13 @@ async function loadSettings() {
       const count = selected.length;
       const confirmation = await dialog.showMessageBox(mainWindow, {
         type: 'warning',
-        title: multiple ? 'Excluir highlights' : 'Excluir highlight',
+        title: multiple ? 'Delete highlights' : 'Delete highlight',
         message: multiple
-          ? `Mover ${count} ${count === 1 ? 'highlight selecionado' : 'highlights selecionados'} para a Lixeira?`
-          : `Mover “${selected[0].label || 'Highlight'}” para a Lixeira?`,
+          ? `Move ${count} selected ${count === 1 ? 'highlight' : 'highlights'} to the Recycle Bin?`
+          : `Move “${selected[0].label || 'Highlight'}” to the Recycle Bin?`,
         detail:
-          'Os vídeos e seus metadados serão removidos da biblioteca. Você pode restaurá-los pela Lixeira do Windows.',
-        buttons: ['Cancelar', 'Mover para a Lixeira'],
+          'The videos and their metadata will be removed from the library. You can restore them from the Windows Recycle Bin.',
+        buttons: ['Cancel', 'Move to Recycle Bin'],
         defaultId: 0,
         cancelId: 0,
         noLink: true,
@@ -337,7 +337,7 @@ function assertMain(event) {
     event.sender !== mainWindow.webContents ||
     event.senderFrame !== mainWindow.webContents.mainFrame
   ) {
-    throw new Error('Origem não autorizada.');
+    throw new Error('Unauthorized origin.');
   }
 }
 function handle(channel, callback, overlayCallback) {
@@ -356,7 +356,7 @@ function handle(channel, callback, overlayCallback) {
 function handleCapture(channel, callback) {
   ipcMain.handle(channel, (event, ...args) => {
     if (!captureHost?.isSender(event)) {
-      if (!smoke) throw new Error('Origem de captura não autorizada.');
+      if (!smoke) throw new Error('Unauthorized capture origin.');
       assertMain(event);
     }
     return callback(...args);
@@ -372,7 +372,7 @@ function stopBlocker() {
 function manualHighlight() {
   const event = {
     id: randomUUID(),
-    label: 'Jogada marcada',
+    label: 'Manual highlight',
     game: settings.game,
     timestamp: Date.now(),
     type: 'manual',
@@ -390,16 +390,16 @@ function installHandlers() {
     () => overlayState(publicState()),
   );
   handle('app:settings', async (patch) => {
-    if (!patch || typeof patch !== 'object') throw new Error('Configuração inválida.');
+    if (!patch || typeof patch !== 'object') throw new Error('Invalid configuration.');
     if (gameConfigurationMutation && ('game' in patch || 'gameExecutablePaths' in patch))
       throw new Error(
-        'Aguarde a configuração do jogo terminar antes de trocar o jogo ou executável.',
+        'Wait for game configuration to finish before changing the game or executable.',
       );
     if (
       (engine.isBusy() || captureStarting || captureStopping) &&
       Object.keys(patch).some((key) => key !== 'overlayEnabled')
     ) {
-      throw new Error('Pare a captura antes de alterar jogo, áudio ou duração.');
+      throw new Error('Stop capture before changing the game, audio or duration.');
     }
     const oldGame = settings.game;
     const oldExecutables = settings.gameExecutablePaths;
@@ -419,7 +419,7 @@ function installHandlers() {
   handle('game:install', () =>
     mutateIntegration(async () => {
       if (engine.isBusy() || captureStarting || captureStopping)
-        throw new Error('Pare a captura antes de instalar a integração do jogo.');
+        throw new Error('Stop capture before installing the game integration.');
       const game = settings.game;
       const installation = await installGameIntegration(game, authToken, {
         selectedPath: settings.gameExecutablePaths[game],
@@ -427,18 +427,18 @@ function installHandlers() {
       gameInstallations.set(game, { ...installation, installedAt: Date.now() });
       mainWindow.webContents.send(
         'app:notice',
-        `Configuração do ${GAME_INFO[game].name} instalada. Abra novamente o jogo para ele carregar a integração.`,
+        `Configuration installed for ${GAME_INFO[game].name}. Restart the game to load the integration.`,
       );
     }),
   );
   handle('game:select-executable', () =>
     mutateIntegration(async () => {
       if (engine.isBusy() || captureStarting || captureStopping)
-        throw new Error('Pare a captura antes de escolher o executável do jogo.');
+        throw new Error('Stop capture before choosing the game executable.');
       const game = settings.game;
       const executable = game === 'cs2' ? 'cs2.exe' : 'dota2.exe';
       const selection = await dialog.showOpenDialog(mainWindow, {
-        title: `Localizar ${executable}`,
+        title: `Locate ${executable}`,
         defaultPath: gameInstallations.get(game)?.executablePath || app.getPath('documents'),
         filters: [{ name: executable, extensions: ['exe'] }],
         properties: ['openFile'],
@@ -449,7 +449,7 @@ function installHandlers() {
         selectedPath: selection.filePaths[0],
       });
       if (!installation.found)
-        throw new Error(`Escolha o ${executable} dentro da instalação do ${GAME_INFO[game].name}.`);
+        throw new Error(`Choose ${executable} from the ${GAME_INFO[game].name} installation.`);
       settings = normalizeSettings({
         ...settings,
         gameExecutablePaths: {
@@ -473,10 +473,10 @@ function installHandlers() {
   handle('clips:refresh', () => clipLibrary.refresh());
   handle('capture:begin', async ({ sourceId } = {}) => {
     if (gameConfigurationMutation)
-      throw new Error('Aguarde a configuração do jogo terminar antes de iniciar a captura.');
+      throw new Error('Wait for game configuration to finish before starting capture.');
     if (captureStarting || captureStopping || engine.isBusy() || captureHost.getPhase() !== 'idle')
-      throw new Error('Uma captura já está ativa ou sendo finalizada.');
-    if (typeof sourceId !== 'string') throw new Error('Selecione a janela do jogo.');
+      throw new Error('A capture is already active or shutting down.');
+    if (typeof sourceId !== 'string') throw new Error('Select the game window.');
     captureStarting = true;
     captureDiagnostics = null;
     updateState();
@@ -575,10 +575,10 @@ function installHandlers() {
       !settings.systemAudioDeviceKey ||
       deviceKey !== settings.systemAudioDeviceKey
     )
-      throw new Error('A saída de áudio não foi autorizada para esta captura.');
+      throw new Error('The audio output was not authorized for this capture.');
     const generation = captureGeneration;
     const contents = captureHost.getWindow()?.webContents;
-    if (!contents || contents.isDestroyed()) throw new Error('A captura não está disponível.');
+    if (!contents || contents.isDestroyed()) throw new Error('Capture is unavailable.');
     const current = () =>
       generation === captureGeneration &&
       contents === captureHost.getWindow()?.webContents &&
@@ -601,7 +601,7 @@ function installHandlers() {
     });
     if (!current()) {
       await systemAudioCapture.stop();
-      throw new Error('O início da captura de áudio foi cancelado.');
+      throw new Error('Audio capture startup was cancelled.');
     }
     return metadata;
   });
@@ -612,31 +612,30 @@ function installHandlers() {
   });
   handleCapture('audio:ack', (metadata) => systemAudioCapture.ack(metadata));
   handleCapture('capture:prepare', async (id) => {
-    if (engine.getStatus().recording) throw new Error('Uma captura já está ativa.');
+    if (engine.getStatus().recording) throw new Error('A capture is already active.');
     if (workerSmoke && id === 'synthetic-dota') {
       selectedSource = { id };
       return true;
     }
     const generation = captureGeneration;
     const sources = await gameSources();
-    if (generation !== captureGeneration) throw new Error('A preparação da captura foi cancelada.');
+    if (generation !== captureGeneration) throw new Error('Capture preparation was cancelled.');
     selectedSource = sources.find((source) => source.id === id) || null;
-    if (!selectedSource) throw new Error('Abra o jogo e selecione novamente sua janela.');
+    if (!selectedSource) throw new Error('Open the game and select its window again.');
     return true;
   });
   handleCapture('capture:start', async (options = {}) => {
-    if (process.platform !== 'win32')
-      throw new Error('Esta primeira versão suporta captura no Windows.');
-    if (!selectedSource) throw new Error('Selecione a janela do jogo.');
+    if (process.platform !== 'win32') throw new Error('This version supports capture on Windows.');
+    if (!selectedSource) throw new Error('Select the game window.');
     const generation = captureGeneration;
     const source = selectedSource;
     const sources = workerSmoke ? [source] : await gameSources();
-    if (generation !== captureGeneration) throw new Error('A preparação da captura foi cancelada.');
+    if (generation !== captureGeneration) throw new Error('Capture preparation was cancelled.');
     if (!sources.some((item) => item.id === source.id))
-      throw new Error('A janela do jogo foi fechada.');
+      throw new Error('The game window was closed.');
     const recordingFormat = options.recordingFormat || 'webm-vp8';
     if (!['webm-vp8', 'mp4-h264'].includes(recordingFormat))
-      throw new Error('Formato de captura inválido.');
+      throw new Error('Invalid capture format.');
     const recordingStartedAt = options.recordingStartedAt;
     if (
       recordingStartedAt !== undefined &&
@@ -644,11 +643,11 @@ function installHandlers() {
         recordingStartedAt < Date.now() - 30000 ||
         recordingStartedAt > Date.now() + 1000)
     )
-      throw new Error('Relógio de captura inválido.');
+      throw new Error('Invalid capture clock.');
     await engine.start({ ...settings, recordingFormat, recordingStartedAt });
     if (generation !== captureGeneration) {
       await engine.stop();
-      throw new Error('A preparação da captura foi cancelada.');
+      throw new Error('Capture preparation was cancelled.');
     }
     detectors.get(settings.game)?.resetCaptureSequence();
     automaticState(settings.game, {
@@ -662,7 +661,7 @@ function installHandlers() {
   });
   handleCapture('capture:chunk', async (data) => {
     if (!(data instanceof Uint8Array) || data.byteLength > 8 * 1024 * 1024)
-      throw new Error('Bloco de captura inválido.');
+      throw new Error('Invalid capture chunk.');
     await engine.writeChunk(data);
   });
   handleCapture('capture:stop', async () => {
@@ -686,15 +685,15 @@ function installHandlers() {
   });
   handle('clips:open', async (id) => {
     const clip = clips.find((item) => item.id === id);
-    if (!clip) throw new Error('Clipe não encontrado.');
+    if (!clip) throw new Error('Highlight not found.');
     const error = await shell.openPath(clip.path);
     if (error) throw new Error(error);
   });
   handle('gsi:export', async () => {
     const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
-      title: `Configuração ${GAME_INFO[settings.game].name}`,
+      title: `${GAME_INFO[settings.game].name} configuration`,
       defaultPath: path.join(app.getPath('documents'), 'gamestate_integration_clutch_capture.cfg'),
-      filters: [{ name: 'Configuração do jogo', extensions: ['cfg'] }],
+      filters: [{ name: 'Game configuration', extensions: ['cfg'] }],
     });
     if (canceled || !filePath) return { canceled: true };
     await writeFile(filePath, buildGsiConfig(settings.game, authToken), 'utf8');
@@ -732,7 +731,7 @@ async function createWindows() {
     createWindow: () => {
       captureGeneration++;
       const win = new BrowserWindow({
-        title: 'Clutch Capture · captura',
+        title: 'Clutch Capture · capture',
         width: 640,
         height: 360,
         show: false,
@@ -961,7 +960,7 @@ app
         ],
       ])
         if (!globalShortcut.register(key, callback))
-          reportError(new Error(`Atalho indisponível: ${key}`));
+          reportError(new Error(`Shortcut unavailable: ${key}`));
       statusTimer = setInterval(() => {
         for (const detector of detectors.values()) detector.tick();
         updateState();

@@ -4,8 +4,8 @@ import { describeGameDetection } from '../src/renderer/gsi-status.js';
 
 test('a silent game waits for integration without assuming an authentication failure', () => {
   const status = describeGameDetection({ connected: false, rejectionReason: null });
-  assert.equal(status.label, 'Aguardando jogo');
-  assert.equal(status.detail.includes('desatualizada'), false);
+  assert.equal(status.label, 'Waiting for game');
+  assert.equal(status.detail.includes('outdated'), false);
 });
 
 test('an authenticated endpoint rejecting the credential explains the configuration recovery', () => {
@@ -14,14 +14,14 @@ test('an authenticated endpoint rejecting the credential explains the configurat
     game: 'dota2',
     rejectionReason: 'authentication',
   });
-  assert.equal(dota.label, 'Configuração desatualizada');
-  assert.match(dota.detail, /Exporte novamente.*substitua.*reinicie o Dota 2/);
+  assert.equal(dota.label, 'Outdated configuration');
+  assert.match(dota.detail, /Export.*replace.*restart Dota 2/);
   const cs = describeGameDetection({
     connected: false,
     game: 'cs2',
     rejectionReason: 'authentication',
   });
-  assert.match(cs.detail, /reinicie o CS2/);
+  assert.match(cs.detail, /restart CS2/);
   assert.equal(cs.detail.includes('Dota'), false);
 });
 
@@ -38,9 +38,9 @@ test('other rejected requests wait for valid data without showing private values
     'private-untrusted-value',
   ]) {
     const status = describeGameDetection({ connected: false, rejectionReason });
-    assert.equal(status.label, 'Aguardando dados válidos');
+    assert.equal(status.label, 'Waiting for valid data');
     assert.equal(status.detail.includes(rejectionReason), false);
-    assert.equal(status.detail.includes('demonstração'), false);
+    assert.equal(status.detail.includes('demo'), false);
   }
 });
 
@@ -49,9 +49,9 @@ test('accepted player data still shows ready detection and its local kill counte
     { connected: true, detectionStatus: 'ready', killsCounter: 12, rejectionReason: null },
     true,
   );
-  assert.equal(status.label, 'Detecção pronta');
+  assert.equal(status.label, 'Detection ready');
   assert.match(status.detail, /12/);
-  assert.match(status.detail, /automaticamente/);
+  assert.match(status.detail, /automatically/);
 });
 
 test('a rejection overrides the previous connected state until a valid packet recovers it', () => {
@@ -61,7 +61,7 @@ test('a rejection overrides the previous connected state until a valid packet re
     killsCounter: 12,
     rejectionReason: 'authentication',
   };
-  assert.equal(describeGameDetection(state, true).label, 'Configuração desatualizada');
+  assert.equal(describeGameDetection(state, true).label, 'Outdated configuration');
   state.rejectionReason = null;
-  assert.equal(describeGameDetection(state, true).label, 'Detecção pronta');
+  assert.equal(describeGameDetection(state, true).label, 'Detection ready');
 });

@@ -84,8 +84,8 @@ function formatTime(value = 0) {
 
 function dateLabel(value) {
   const date = new Date(value);
-  if (!value || Number.isNaN(date.getTime())) return 'Agora';
-  return date.toLocaleString('pt-BR', {
+  if (!value || Number.isNaN(date.getTime())) return 'Now';
+  return date.toLocaleString('en-US', {
     day: '2-digit',
     month: 'short',
     hour: '2-digit',
@@ -115,9 +115,9 @@ function ClipCard({
             checked={selected}
             disabled={disabled}
             onChange={() => onSelect(clip.id)}
-            aria-label={`Selecionar highlight ${clip.label || 'Highlight'} de ${dateLabel(clip.createdAt)}`}
+            aria-label={`Select highlight ${clip.label || 'Highlight'} from ${dateLabel(clip.createdAt)}`}
           />
-          <span>{selected ? 'Selecionado' : 'Selecionar'}</span>
+          <span>{selected ? 'Selected' : 'Select'}</span>
         </label>
       )}
       <button className="clip-open" disabled={disabled || deleting} onClick={() => onOpen(clip.id)}>
@@ -132,7 +132,7 @@ function ClipCard({
           <strong>{clip.label || 'Highlight'}</strong>
           <ArrowUpRight size={16} />
           <span>
-            {gameNames[clip.game] || 'Jogo'} · {dateLabel(clip.createdAt)}
+            {gameNames[clip.game] || 'Game'} · {dateLabel(clip.createdAt)}
           </span>
         </div>
       </button>
@@ -140,10 +140,10 @@ function ClipCard({
         className="clip-delete"
         disabled={disabled || deleting || !onDelete}
         onClick={() => onDelete?.(clip.id)}
-        aria-label={`Excluir highlight ${clip.label || 'Highlight'}`}
+        aria-label={`Delete highlight ${clip.label || 'Highlight'}`}
       >
         {deleting ? <LoaderCircle size={13} className="spin" /> : <Trash2 size={13} />}
-        {deleting ? 'Excluindo…' : 'Excluir'}
+        {deleting ? 'Deleting…' : 'Delete'}
       </button>
     </article>
   );
@@ -196,26 +196,26 @@ function AudioSettings({ state, actions }) {
           high="0.9"
           optimum="0.5"
           value={captureDiagnostics?.audio?.[source] || 0}
-          aria-label={`Nível de ${label.toLowerCase()}`}
+          aria-label={`Level of ${label.toLowerCase()}`}
         />
       )}
     </div>
   );
   return (
     <div className="settings-group audio-group">
-      <label className="field-label">ÁUDIO DO CLIPE</label>
+      <label className="field-label">CLIP AUDIO</label>
       <div className="setting-row">
         <span className="setting-row-icon">
           <Volume2 size={17} />
         </span>
         <div>
-          <strong>Áudio do computador</strong>
-          <span>Jogo, Discord e outros sons</span>
+          <strong>Computer audio</strong>
+          <span>Game, Discord, and other sounds</span>
         </div>
         <Switch
           checked={systemAudioEnabled}
           onChange={actions.setSystemAudioEnabled}
-          label="Capturar todo o áudio do computador"
+          label="Capture all computer audio"
           disabled={locked}
         />
       </div>
@@ -223,16 +223,16 @@ function AudioSettings({ state, actions }) {
         <div className="microphone-controls">
           <div className="field-label-row">
             <label className="field-label" htmlFor="system-audio-device">
-              SAÍDA DE ÁUDIO DO PC
+              PC AUDIO OUTPUT
             </label>
             <button
               className="text-button"
               disabled={locked || systemAudioDevicesBusy}
               onClick={actions.refreshSystemAudioDevices}
-              aria-label="Atualizar saídas de áudio"
+              aria-label="Refresh audio outputs"
             >
               <RefreshCw size={13} className={systemAudioDevicesBusy ? 'spin' : ''} />
-              Atualizar
+              Refresh
             </button>
           </div>
           <div className="select-wrap">
@@ -243,11 +243,11 @@ function AudioSettings({ state, actions }) {
               disabled={locked || systemAudioDevicesBusy}
               onChange={(event) => actions.setSystemAudioDeviceKey?.(event.target.value)}
             >
-              <option value="">Saída padrão do Windows · automático</option>
+              <option value="">Default Windows output · automatic</option>
               {systemAudioDeviceKey &&
                 !systemAudioDevices.some((device) => device.key === systemAudioDeviceKey) && (
                   <option value={systemAudioDeviceKey}>
-                    {systemAudioDeviceName || 'Saída escolhida'} · indisponível
+                    {systemAudioDeviceName || 'Selected output'} · unavailable
                   </option>
                 )}
               {systemAudioDevices.map((device, index) => (
@@ -257,25 +257,25 @@ function AudioSettings({ state, actions }) {
                   disabled={device.available === false}
                 >
                   {device.name}
-                  {device.available === false ? ' · nome duplicado' : ''}
-                  {device.isDefault ? ' · padrão' : ''}
+                  {device.available === false ? ' · duplicate name' : ''}
+                  {device.isDefault ? ' · default' : ''}
                 </option>
               ))}
             </select>
             <ChevronDown size={14} />
           </div>
           <p className="field-help">
-            Grava os sons enviados à saída escolhida. Seu microfone continua separado.
+            Records sounds sent to the selected output. Your microphone remains separate.
           </p>
           {captureDiagnostics?.systemAudioDeviceName && (
-            <p className="field-help">Em uso: {captureDiagnostics.systemAudioDeviceName}</p>
+            <p className="field-help">In use: {captureDiagnostics.systemAudioDeviceName}</p>
           )}
         </div>
       )}
       {systemAudioEnabled &&
         volumeControl(
           'system-volume',
-          'VOLUME DO PC',
+          'PC VOLUME',
           systemAudioVolume,
           actions.setSystemAudioVolume,
           systemAudioEnabled,
@@ -286,13 +286,13 @@ function AudioSettings({ state, actions }) {
           <Mic size={17} />
         </span>
         <div>
-          <strong>Seu microfone</strong>
-          <span>Sua reação também conta</span>
+          <strong>Your microphone</strong>
+          <span>Your reaction matters too</span>
         </div>
         <Switch
           checked={micEnabled}
           onChange={actions.setMicEnabled}
-          label="Capturar microfone"
+          label="Capture microphone"
           disabled={locked}
         />
       </div>
@@ -300,16 +300,16 @@ function AudioSettings({ state, actions }) {
         <div className="microphone-controls">
           <div className="field-label-row">
             <label className="field-label" htmlFor="microphone-device">
-              MICROFONE
+              MICROPHONE
             </label>
             <button
               className="text-button"
               disabled={locked}
               onClick={actions.refreshMicrophones}
-              aria-label="Atualizar microfones"
+              aria-label="Refresh microphones"
             >
               <RefreshCw size={13} />
-              Atualizar
+              Refresh
             </button>
           </div>
           <div className="select-wrap">
@@ -320,9 +320,9 @@ function AudioSettings({ state, actions }) {
               disabled={locked}
               onChange={(event) => actions.setMicDeviceId?.(event.target.value)}
             >
-              <option value="">Microfone padrão do Windows</option>
+              <option value="">Default Windows microphone</option>
               {micDeviceId && !microphones.some((mic) => mic.deviceId === micDeviceId) && (
-                <option value={micDeviceId}>Microfone escolhido indisponível</option>
+                <option value={micDeviceId}>Selected microphone unavailable</option>
               )}
               {microphones.map((mic) => (
                 <option key={mic.deviceId} value={mic.deviceId}>
@@ -333,11 +333,11 @@ function AudioSettings({ state, actions }) {
             <ChevronDown size={14} />
           </div>
           {captureDiagnostics?.microphoneName && (
-            <p className="field-help">Em uso: {captureDiagnostics.microphoneName}</p>
+            <p className="field-help">In use: {captureDiagnostics.microphoneName}</p>
           )}
           {volumeControl(
             'microphone-volume',
-            'VOLUME DO MICROFONE',
+            'MICROPHONE VOLUME',
             micVolume,
             actions.setMicVolume,
             micEnabled,
@@ -345,31 +345,31 @@ function AudioSettings({ state, actions }) {
           )}
           <div className="setting-row">
             <div>
-              <strong>Reduzir eco</strong>
-              <span>Processa apenas o microfone</span>
+              <strong>Reduce echo</strong>
+              <span>Processes the microphone only</span>
             </div>
             <Switch
               checked={micEchoCancellation}
               onChange={actions.setMicEchoCancellation}
-              label="Reduzir eco do microfone"
+              label="Reduce microphone echo"
               disabled={locked}
             />
           </div>
           <div className="setting-row">
             <div>
-              <strong>Reduzir ruído</strong>
-              <span>Teclado e sons do ambiente</span>
+              <strong>Reduce noise</strong>
+              <span>Keyboard and background sounds</span>
             </div>
             <Switch
               checked={micNoiseSuppression}
               onChange={actions.setMicNoiseSuppression}
-              label="Reduzir ruído do microfone"
+              label="Reduce microphone noise"
               disabled={locked}
             />
           </div>
           <p className="field-help">
-            Use fones e escolha o microfone do headset. Se o jogo tiver eco, teste um clipe com o
-            microfone desligado para isolar a origem.
+            Use headphones and select your headset microphone. If the game audio echoes, test a clip
+            with the microphone off to identify the source.
           </p>
         </div>
       )}
@@ -399,10 +399,10 @@ function CameraSettings({ state, actions }) {
   const locked = recording || busy || cameraPreviewBusy || settingsBusy;
   const previewOpen = Boolean(cameraPreviewActive || cameraPreviewStream);
   const positions = [
-    { value: 'top-left', label: 'Superior esquerdo' },
-    { value: 'top-right', label: 'Superior direito' },
-    { value: 'bottom-left', label: 'Inferior esquerdo' },
-    { value: 'bottom-right', label: 'Inferior direito' },
+    { value: 'top-left', label: 'Top left' },
+    { value: 'top-right', label: 'Top right' },
+    { value: 'bottom-left', label: 'Bottom left' },
+    { value: 'bottom-right', label: 'Bottom right' },
   ];
 
   useEffect(() => () => actions.stopCameraPreview?.(), []);
@@ -419,37 +419,37 @@ function CameraSettings({ state, actions }) {
 
   return (
     <div className="settings-group camera-group">
-      <label className="field-label">SUA REAÇÃO NO HIGHLIGHT</label>
+      <label className="field-label">YOUR REACTION IN THE HIGHLIGHT</label>
       <div className="setting-row">
         <span className="setting-row-icon">
           <Camera size={17} />
         </span>
         <div>
-          <strong>Câmera no vídeo</strong>
-          <span>Opcional, do seu jeito</span>
+          <strong>Camera in video</strong>
+          <span>Optional, your way</span>
         </div>
         <Switch
           checked={webcamEnabled}
           onChange={(enabled) => actions.setWebcamEnabled?.(enabled)}
-          label="Incluir câmera no vídeo"
+          label="Include camera in video"
           disabled={locked || !actions.setWebcamEnabled}
         />
       </div>
       <p className="field-help camera-privacy">
-        Sua câmera entra no arquivo MP4. Ela só liga ao testar ou iniciar a captura.
+        Your camera appears in the MP4 file. It only turns on when you test it or start capture.
       </p>
       {(webcamEnabled || previewOpen) && (
         <div className="camera-controls">
           <div className="field-label-row">
             <label className="field-label" htmlFor="camera-device">
-              CÂMERA
+              CAMERA
             </label>
             <button
               className="icon-button"
               disabled={locked || !webcamEnabled || !actions.refreshCameras}
               onClick={() => actions.refreshCameras?.()}
-              aria-label="Atualizar câmeras"
-              title="Atualizar câmeras"
+              aria-label="Refresh cameras"
+              title="Refresh cameras"
             >
               <RefreshCw size={13} />
             </button>
@@ -462,13 +462,13 @@ function CameraSettings({ state, actions }) {
               disabled={locked || !webcamEnabled || !actions.setWebcamDeviceId}
               onChange={(event) => actions.setWebcamDeviceId?.(event.target.value)}
             >
-              <option value="">Câmera padrão do Windows</option>
+              <option value="">Default Windows camera</option>
               {webcamDeviceId && !cameras.some((camera) => camera.deviceId === webcamDeviceId) && (
-                <option value={webcamDeviceId}>Câmera selecionada indisponível</option>
+                <option value={webcamDeviceId}>Selected camera unavailable</option>
               )}
               {cameras.map((camera, index) => (
                 <option key={camera.deviceId} value={camera.deviceId}>
-                  {camera.label || `Câmera ${index + 1}`}
+                  {camera.label || `Camera ${index + 1}`}
                 </option>
               ))}
             </select>
@@ -476,7 +476,7 @@ function CameraSettings({ state, actions }) {
           </div>
           <div className="camera-size-control">
             <label className="field-label" htmlFor="camera-quality">
-              MODO DA CÂMERA
+              CAMERA MODE
             </label>
             <div className="select-wrap">
               <Camera size={16} />
@@ -486,24 +486,24 @@ function CameraSettings({ state, actions }) {
                 disabled={locked}
                 onChange={(event) => actions.setWebcamQuality?.(event.target.value)}
               >
-                <option value="smooth">Fluidez · até 640 × 480 / 30 FPS</option>
-                <option value="hd">HD · até 1280 × 720 / 30 FPS</option>
+                <option value="smooth">Smooth · up to 640 × 480 / 30 FPS</option>
+                <option value="hd">HD · up to 1280 × 720 / 30 FPS</option>
               </select>
               <ChevronDown size={14} />
             </div>
             <p className="field-help">
-              Fluidez reduz o trabalho da câmera e mantém o enquadramento no vídeo.
+              Smooth mode reduces camera processing while keeping the same framing in your video.
             </p>
             {cameraInfo && (
               <p className="field-help">
-                Câmera: {cameraInfo.width} × {cameraInfo.height} ·{' '}
-                {Math.round(cameraInfo.frameRate || 0)} FPS informados
+                Camera: {cameraInfo.width} × {cameraInfo.height} ·{' '}
+                {Math.round(cameraInfo.frameRate || 0)} reported FPS
               </p>
             )}
             {captureDiagnostics?.video && (
               <p className="field-help">
-                Capturados: câmera {Math.round(captureDiagnostics.video.cameraFPS || 0)} FPS ·
-                janela {Math.round(captureDiagnostics.video.gameFPS || 0)} FPS
+                Captured: camera {Math.round(captureDiagnostics.video.cameraFPS || 0)} FPS · window{' '}
+                {Math.round(captureDiagnostics.video.gameFPS || 0)} FPS
               </p>
             )}
           </div>
@@ -525,11 +525,7 @@ function CameraSettings({ state, actions }) {
             ) : (
               <Camera size={14} />
             )}
-            {previewOpen
-              ? 'Fechar prévia'
-              : cameraPreviewBusy
-                ? 'Abrindo câmera…'
-                : 'Testar câmera'}
+            {previewOpen ? 'Close preview' : cameraPreviewBusy ? 'Opening camera…' : 'Test camera'}
           </button>
           {cameraPreviewStream && !recording && (
             <div className="camera-preview-frame">
@@ -539,20 +535,20 @@ function CameraSettings({ state, actions }) {
                 muted
                 playsInline
                 className={webcamMirror ? 'mirrored' : ''}
-                aria-label="Prévia de teste da câmera"
+                aria-label="Camera test preview"
               />
               <span className="camera-preview-label">
-                <span className="status-dot" /> Prévia da câmera
+                <span className="status-dot" /> Camera preview
               </span>
             </div>
           )}
           {recording && (
             <p className="field-help camera-recording-note">
-              Durante a captura, confira o enquadramento na prévia principal.
+              During capture, check your framing in the main preview.
             </p>
           )}
           <fieldset className="camera-position-field">
-            <legend className="field-label">POSIÇÃO NO VÍDEO</legend>
+            <legend className="field-label">POSITION IN VIDEO</legend>
             <div className="camera-position-grid">
               {positions.map((position) => (
                 <button
@@ -561,7 +557,7 @@ function CameraSettings({ state, actions }) {
                   disabled={locked || !webcamEnabled || !actions.setWebcamPosition}
                   onClick={() => actions.setWebcamPosition?.(position.value)}
                   aria-pressed={webcamPosition === position.value}
-                  aria-label={`Posição da câmera: ${position.label.toLowerCase()}`}
+                  aria-label={`Camera position: ${position.label.toLowerCase()}`}
                 >
                   <span className={`camera-position-map ${position.value}`} aria-hidden="true">
                     <span />
@@ -574,7 +570,7 @@ function CameraSettings({ state, actions }) {
           <div className="camera-size-control">
             <div className="field-label-row">
               <label className="field-label" htmlFor="camera-size">
-                TAMANHO DA CÂMERA
+                CAMERA SIZE
               </label>
               <output htmlFor="camera-size">{webcamSize}%</output>
             </div>
@@ -587,24 +583,24 @@ function CameraSettings({ state, actions }) {
               value={webcamSize}
               disabled={locked || !webcamEnabled || !actions.setWebcamSize}
               onChange={(event) => actions.setWebcamSize?.(Number(event.target.value))}
-              aria-valuetext={`${webcamSize}% da largura do vídeo`}
+              aria-valuetext={`${webcamSize}% of the video width`}
               style={{ '--range-progress': `${((webcamSize - 10) / 25) * 100}%` }}
             />
             <div className="camera-size-labels">
               <span>10%</span>
-              <span>da largura do vídeo</span>
+              <span>of the video width</span>
               <span>35%</span>
             </div>
           </div>
           <div className="setting-row camera-mirror-row">
             <div>
-              <strong>Espelhar a câmera</strong>
-              <span>Igual à sua prévia</span>
+              <strong>Mirror camera</strong>
+              <span>Match your preview</span>
             </div>
             <Switch
               checked={webcamMirror}
               onChange={(enabled) => actions.setWebcamMirror?.(enabled)}
-              label="Espelhar câmera no vídeo"
+              label="Mirror camera in video"
               disabled={locked || !webcamEnabled || !actions.setWebcamMirror}
             />
           </div>
@@ -705,19 +701,19 @@ export default function App({ controller }) {
           <Gamepad2 size={20} />
         </span>
         <div>
-          <h3>Conecte os eventos do {gameNames[game]}</h3>
-          <p>Uma configuração rápida para reconhecer suas jogadas.</p>
+          <h3>Connect game events for {gameNames[game]}</h3>
+          <p>A quick setup to recognize your plays.</p>
         </div>
       </div>
       <ol className="setup-steps">
         <li>
           <span>1</span>
           <div>
-            <strong>Instale a integração pelo aplicativo</strong>
+            <strong>Install the integration from the app</strong>
             <p>
-              No painel Integração, clique em Conectar jogo ou Reparar configuração. O app procura
-              as bibliotecas do Steam e instala o arquivo na pasta correta. Se o jogo não aparecer,
-              use Localizar executável. Você também pode exportar e copiar o arquivo manualmente.
+              In the Integration panel, click Connect game or Repair configuration. The app searches
+              your Steam libraries and installs the file in the correct folder. If your game is not
+              found, locate its executable. You can also export and copy the file manually.
             </p>
             <code>{gameFolders[game]}</code>
           </div>
@@ -726,10 +722,9 @@ export default function App({ controller }) {
           <li>
             <span>2</span>
             <div>
-              <strong>Ative a integração no Steam</strong>
+              <strong>Enable the integration in Steam</strong>
               <p>
-                Em Dota 2 → Propriedades → Opções de inicialização, adicione{' '}
-                <code>-gamestateintegration</code>.
+                In Dota 2 → Properties → Launch Options, add <code>-gamestateintegration</code>.
               </p>
             </div>
           </li>
@@ -737,20 +732,20 @@ export default function App({ controller }) {
         <li>
           <span>{game === 'dota2' ? '3' : '2'}</span>
           <div>
-            <strong>Abra o jogo e entre em uma partida</strong>
+            <strong>Open the game and join a match</strong>
             <p>
-              Depois de instalar, reabra o jogo. O painel só confirma a integração quando recebe
-              dados autenticados e os abates do jogador. Inicie a captura para salvar os multikills.
+              After installation, restart the game. The panel confirms the integration when it
+              receives authenticated data and the player's kills. Start capture to save multikills.
             </p>
           </div>
         </li>
       </ol>
       <div className="setup-footer">
         <span>
-          <ShieldCheck size={14} /> Integração local com o jogo
+          <ShieldCheck size={14} /> Local game integration
         </span>
         <button className="button secondary small-button" onClick={actions.exportGsiConfig}>
-          <Download size={15} /> Exportar configuração
+          <Download size={15} /> Export configuration
         </button>
       </div>
       {gsi.error && <p className="setup-result">{gsi.error}</p>}
@@ -767,7 +762,7 @@ export default function App({ controller }) {
             event.preventDefault();
             setPage('capture');
           }}
-          aria-label="Clutch Capture início"
+          aria-label="Clutch Capture home"
         >
           <span className="brand-icon">
             <Video size={24} strokeWidth={2.6} />
@@ -776,19 +771,19 @@ export default function App({ controller }) {
             clutch<span className="brand-subtitle">CAPTURE</span>
           </span>
         </a>
-        <div className="workspace-label">SEU ESTÚDIO</div>
-        <nav className="primary-nav" aria-label="Navegação principal">
+        <div className="workspace-label">YOUR STUDIO</div>
+        <nav className="primary-nav" aria-label="Main navigation">
           <button className={page === 'capture' ? 'active' : ''} onClick={() => setPage('capture')}>
-            <LayoutDashboard size={19} /> Visão geral <span className="nav-active-dot" />
+            <LayoutDashboard size={19} /> Overview <span className="nav-active-dot" />
           </button>
           <button className={page === 'library' ? 'active' : ''} onClick={() => setPage('library')}>
-            <Film size={19} /> Meus highlights <span className="nav-count">{clips.length}</span>
+            <Film size={19} /> My highlights <span className="nav-count">{clips.length}</span>
           </button>
           <button
             className={page === 'settings' ? 'active' : ''}
             onClick={() => setPage('settings')}
           >
-            <Settings2 size={19} /> Configurações
+            <Settings2 size={19} /> Settings
           </button>
         </nav>
         <div className="sidebar-shortcut">
@@ -796,10 +791,11 @@ export default function App({ controller }) {
             <Keyboard size={19} />
           </span>
           <strong>
-            A jogada foi sua.
-            <br />O replay também.
+            Your play.
+            <br />
+            Your replay.
           </strong>
-          <p>Salve um momento a qualquer hora.</p>
+          <p>Save a moment anytime.</p>
           <div className="key-combination">
             <kbd>Ctrl</kbd>
             <span>+</span>
@@ -810,11 +806,11 @@ export default function App({ controller }) {
         </div>
         <div className="sidebar-bottom">
           <button className="help-button" onClick={openSetup}>
-            <CircleHelp size={18} /> Conectar meu jogo <ArrowUpRight size={15} />
+            <CircleHelp size={18} /> Connect my game <ArrowUpRight size={15} />
           </button>
           <div className="local-status">
             <span className="status-dot" />
-            <span>Feito para o seu PC</span>
+            <span>Made for your PC</span>
             <span className="beta-tag">BETA</span>
           </div>
         </div>
@@ -823,17 +819,13 @@ export default function App({ controller }) {
       <main className="main-content">
         <header className="topbar">
           <div className="breadcrumb">
-            Seu estúdio <ChevronRight size={14} />
+            Your studio <ChevronRight size={14} />
             <span>
-              {page === 'library'
-                ? 'Meus highlights'
-                : page === 'settings'
-                  ? 'Configurações'
-                  : 'Visão geral'}
+              {page === 'library' ? 'My highlights' : page === 'settings' ? 'Settings' : 'Overview'}
             </span>
           </div>
           <span className="privacy-badge">
-            <ShieldCheck size={14} /> Seus clipes ficam no seu PC
+            <ShieldCheck size={14} /> Your clips stay on your PC
           </span>
         </header>
         <div className="page-content">
@@ -841,37 +833,37 @@ export default function App({ controller }) {
             <div>
               <div className="eyebrow">
                 {page === 'capture'
-                  ? 'MENOS DISTRAÇÕES. MAIS JOGADAS.'
+                  ? 'FEWER DISTRACTIONS. MORE PLAYS.'
                   : page === 'library'
-                    ? 'SEUS MELHORES MOMENTOS'
-                    : 'DO SEU JEITO'}
+                    ? 'YOUR BEST MOMENTS'
+                    : 'YOUR WAY'}
               </div>
               <h1>
                 {page === 'capture' ? (
                   <>
-                    Você joga. A gente captura<span>.</span>
+                    You play. We capture<span>.</span>
                   </>
                 ) : page === 'library' ? (
                   <>
-                    Meus highlights<span>.</span>
+                    My highlights<span>.</span>
                   </>
                 ) : (
                   <>
-                    Seu setup, seu ritmo<span>.</span>
+                    Your setup, your pace<span>.</span>
                   </>
                 )}
               </h1>
               <p>
                 {page === 'capture'
-                  ? 'Transforme suas melhores jogadas em momentos para guardar.'
+                  ? 'Turn your best plays into moments worth keeping.'
                   : page === 'library'
-                    ? 'Cada jogada tem uma história. Reviva as suas aqui.'
-                    : 'Ajuste a captura antes de entrar na próxima partida.'}
+                    ? 'Every play has a story. Relive yours here.'
+                    : 'Set up your capture before the next match.'}
               </p>
             </div>
             <button className="button folder-button" onClick={actions.openClipsFolder}>
               <FolderOpen size={16} />
-              <span>Abrir pasta</span>
+              <span>Open folder</span>
               <ArrowUpRight size={14} />
             </button>
           </div>
@@ -884,7 +876,7 @@ export default function App({ controller }) {
             <div role="alert" className="message error-message">
               <CircleHelp size={17} />
               <span>{error}</span>
-              <button aria-label="Fechar erro" onClick={actions.dismissError}>
+              <button aria-label="Dismiss error" onClick={actions.dismissError}>
                 <X size={16} />
               </button>
             </div>
@@ -900,23 +892,23 @@ export default function App({ controller }) {
             <section className="library-panel panel" aria-busy={libraryBusy}>
               <div className="section-heading">
                 <div>
-                  <h2>Biblioteca</h2>
+                  <h2>Library</h2>
                   <p>
-                    {clips.length} {clips.length === 1 ? 'momento salvo' : 'momentos salvos'} no seu
-                    computador
+                    {clips.length} {clips.length === 1 ? 'saved moment' : 'saved moments'} on your
+                    computer
                   </p>
                 </div>
                 <div className="library-heading-actions">
-                  <span className="section-badge">Todos os jogos</span>
+                  <span className="section-badge">All games</span>
                   <button
                     className="button library-refresh-button"
                     disabled={libraryBusy || !actions.refreshClips}
                     onClick={actions.refreshClips}
-                    aria-label="Atualizar biblioteca"
-                    title="Conferir os vídeos salvos na pasta"
+                    aria-label="Refresh library"
+                    title="Check the videos saved in the folder"
                   >
                     <RefreshCw size={14} className={clipsRefreshing ? 'spin' : ''} />
-                    {clipsRefreshing ? 'Atualizando…' : 'Atualizar biblioteca'}
+                    {clipsRefreshing ? 'Refreshing…' : 'Refresh library'}
                   </button>
                 </div>
               </div>
@@ -925,7 +917,7 @@ export default function App({ controller }) {
                   <div
                     className="library-selection-bar"
                     role="group"
-                    aria-label="Seleção de highlights"
+                    aria-label="Highlight selection"
                   >
                     <div className="library-selection-actions">
                       <button
@@ -933,19 +925,18 @@ export default function App({ controller }) {
                         disabled={libraryBusy || selectedIds.length === clips.length}
                         onClick={() => setSelectedClipIds(clips.map((clip) => clip.id))}
                       >
-                        Selecionar todos
+                        Select all
                       </button>
                       <button
                         className="text-button"
                         disabled={libraryBusy || !selectedIds.length}
                         onClick={() => setSelectedClipIds([])}
                       >
-                        Limpar seleção
+                        Clear selection
                       </button>
                     </div>
                     <span className="library-selection-count" role="status">
-                      {selectedIds.length}{' '}
-                      {selectedIds.length === 1 ? 'selecionado' : 'selecionados'}
+                      {selectedIds.length} {selectedIds.length === 1 ? 'selected' : 'selected'}
                     </span>
                     <button
                       className="button library-delete-selected"
@@ -957,7 +948,7 @@ export default function App({ controller }) {
                       ) : (
                         <Trash2 size={14} />
                       )}
-                      Excluir selecionados ({selectedIds.length})
+                      Delete selected ({selectedIds.length})
                     </button>
                   </div>
                   <div className="clips-grid">
@@ -980,14 +971,14 @@ export default function App({ controller }) {
                   <span className="empty-icon">
                     <Film size={32} />
                   </span>
-                  <h3>Sua coleção começa com uma jogada</h3>
+                  <h3>Your collection starts with a play</h3>
                   <p>
-                    Inicie a captura e salve seu primeiro highlight.
+                    Start capture and save your first highlight.
                     <br />
-                    Seus vídeos aparecerão aqui, prontos para assistir.
+                    Your videos will appear here, ready to watch.
                   </p>
                   <button className="button primary" onClick={() => setPage('capture')}>
-                    <Video size={17} /> Ir para captura
+                    <Video size={17} /> Go to capture
                   </button>
                 </div>
               )}
@@ -1001,11 +992,11 @@ export default function App({ controller }) {
                       <div className="preview-heading">
                         <div className="section-title">
                           <Monitor size={17} />
-                          <h2>Prévia da captura</h2>
+                          <h2>Capture preview</h2>
                         </div>
                         <span className={`capture-status ${recording ? 'is-live' : ''}`}>
                           <span className="status-dot" />
-                          {recording ? 'Captura ativa' : 'Em espera'}
+                          {recording ? 'Capture active' : 'Standby'}
                         </span>
                       </div>
                       <CapturePreview
@@ -1024,11 +1015,11 @@ export default function App({ controller }) {
                                 <Sparkles size={15} />
                               </span>
                             </div>
-                            <h3>{recording ? 'Captura ativa' : 'O próximo highlight é seu.'}</h3>
+                            <h3>{recording ? 'Capture active' : 'The next highlight is yours.'}</h3>
                             <p>
                               {recording
-                                ? 'O jogo continua sendo gravado. A prévia é reduzida para poupar recursos.'
-                                : 'Selecione a janela do jogo e inicie a captura.'}
+                                ? 'Your game is still being recorded. The preview is reduced to save resources.'
+                                : 'Select your game window and start capture.'}
                             </p>
                           </div>
                         }
@@ -1040,17 +1031,17 @@ export default function App({ controller }) {
                         <div className="preview-bottom-label">
                           <span className={`preview-indicator ${recording ? 'active' : ''}`} />
                           {recording
-                            ? selectedSource?.name || 'Capturando janela do jogo'
-                            : 'Aguardando o início da captura'}
+                            ? selectedSource?.name || 'Capturing game window'
+                            : 'Waiting for capture to start'}
                           <span className="preview-audio">
                             <AudioLines size={15} />
                             {systemAudioEnabled && micEnabled
                               ? 'PC + Mic'
                               : systemAudioEnabled
-                                ? 'Áudio do PC'
+                                ? 'PC audio'
                                 : micEnabled
-                                  ? 'Microfone'
-                                  : 'Sem áudio'}
+                                  ? 'Microphone'
+                                  : 'No audio'}
                           </span>
                         </div>
                       </CapturePreview>
@@ -1067,9 +1058,9 @@ export default function App({ controller }) {
                             <p>
                               {recording
                                 ? bufferSeconds >= preSeconds
-                                  ? 'Buffer pronto para salvar'
-                                  : 'Preparando seu replay'
-                                : 'Buffer disponível'}
+                                  ? 'Buffer ready to save'
+                                  : 'Preparing your replay'
+                                : 'Buffer available'}
                             </p>
                           </div>
                         </div>
@@ -1080,7 +1071,7 @@ export default function App({ controller }) {
                             disabled={!recording || busy}
                           >
                             <ArrowDownToLine size={17} />
-                            <span>Salvar highlight</span>
+                            <span>Save highlight</span>
                           </button>
                           <button
                             className={`button ${recording ? 'stop-button' : 'primary'}`}
@@ -1098,11 +1089,7 @@ export default function App({ controller }) {
                               <span className="record-dot" />
                             )}
                             <span>
-                              {busy
-                                ? 'Preparando…'
-                                : recording
-                                  ? 'Parar captura'
-                                  : 'Iniciar captura'}
+                              {busy ? 'Preparing…' : recording ? 'Stop capture' : 'Start capture'}
                             </span>
                           </button>
                         </div>
@@ -1110,7 +1097,7 @@ export default function App({ controller }) {
                       <div
                         className="buffer-progress"
                         role="progressbar"
-                        aria-label="Buffer de replay"
+                        aria-label="Replay buffer"
                         aria-valuenow={Math.round(bufferPercent)}
                         aria-valuemin={0}
                         aria-valuemax={100}
@@ -1125,10 +1112,10 @@ export default function App({ controller }) {
                           <Film size={18} />
                         </span>
                         <div>
-                          <span>Highlights salvos</span>
+                          <span>Saved highlights</span>
                           <strong>
                             {String(currentClips.length).padStart(2, '0')}
-                            <small>neste jogo</small>
+                            <small>in this game</small>
                           </strong>
                         </div>
                       </div>
@@ -1137,10 +1124,10 @@ export default function App({ controller }) {
                           <Clock3 size={18} />
                         </span>
                         <div>
-                          <span>Duração do clipe</span>
+                          <span>Clip duration</span>
                           <strong>
                             {Number(preSeconds) + Number(postSeconds)}
-                            <small>segundos</small>
+                            <small>seconds</small>
                           </strong>
                         </div>
                       </div>
@@ -1149,7 +1136,7 @@ export default function App({ controller }) {
                           <Activity size={18} />
                         </span>
                         <div>
-                          <span>Eventos do jogo</span>
+                          <span>Game events</span>
                           <strong className="connection-value">
                             {gameDetection.label}
                             <span className={`tiny-dot ${detectionReady ? 'connected' : ''}`} />
@@ -1161,7 +1148,7 @@ export default function App({ controller }) {
                     <section className="recent-section">
                       <div className="section-heading">
                         <div className="section-title">
-                          <h2>Últimos highlights</h2>
+                          <h2>Recent highlights</h2>
                           <span className="count-pill">{clips.length}</span>
                         </div>
                         <div className="recent-library-actions">
@@ -1169,14 +1156,14 @@ export default function App({ controller }) {
                             className="text-button"
                             disabled={libraryBusy || !actions.refreshClips}
                             onClick={actions.refreshClips}
-                            aria-label="Atualizar biblioteca"
-                            title="Conferir os vídeos salvos na pasta"
+                            aria-label="Refresh library"
+                            title="Check the videos saved in the folder"
                           >
                             <RefreshCw size={13} className={clipsRefreshing ? 'spin' : ''} />
-                            {clipsRefreshing ? 'Atualizando…' : 'Atualizar'}
+                            {clipsRefreshing ? 'Refreshing…' : 'Refresh'}
                           </button>
                           <button className="text-button" onClick={() => setPage('library')}>
-                            Ver biblioteca <ArrowUpRight size={15} />
+                            View library <ArrowUpRight size={15} />
                           </button>
                         </div>
                       </div>
@@ -1200,8 +1187,8 @@ export default function App({ controller }) {
                             <span className="mini-plus">+</span>
                           </span>
                           <div>
-                            <h3>Grandes jogadas merecem replay</h3>
-                            <p>Seu primeiro highlight vai aparecer aqui. Bora pra partida?</p>
+                            <h3>Great plays deserve a replay</h3>
+                            <p>Your first highlight will appear here. Ready to play?</p>
                           </div>
                           <span className="empty-decoration">
                             <ChevronRight size={19} />
@@ -1214,9 +1201,9 @@ export default function App({ controller }) {
                       <div className="section-heading">
                         <div className="section-title">
                           <Activity size={16} />
-                          <h2>Atividade do jogo</h2>
+                          <h2>Game activity</h2>
                         </div>
-                        <span className="section-meta">Em tempo real</span>
+                        <span className="section-meta">Live</span>
                       </div>
                       {currentEvents.length ? (
                         <div className="events-list">
@@ -1226,7 +1213,7 @@ export default function App({ controller }) {
                                 <Sparkles size={14} />
                               </span>
                               <strong>{event.label}</strong>
-                              <span className="event-game">{gameNames[event.game] || 'Jogo'}</span>
+                              <span className="event-game">{gameNames[event.game] || 'Game'}</span>
                               <time>{dateLabel(event.timestamp)}</time>
                             </div>
                           ))}
@@ -1236,11 +1223,11 @@ export default function App({ controller }) {
                           <span className="event-wait-dot" />
                           <p>
                             {detectionReady
-                              ? 'Aguardando novos abates. A atividade começa na próxima eliminação.'
+                              ? 'Waiting for new kills. Activity starts with your next kill.'
                               : gameDetection.detail}
                           </p>
                           <button onClick={openSetup}>
-                            Conectar jogo <ArrowUpRight size={13} />
+                            Connect game <ArrowUpRight size={13} />
                           </button>
                         </div>
                       )}
@@ -1252,33 +1239,33 @@ export default function App({ controller }) {
                   <section className="panel shortcuts-panel">
                     <div className="section-title">
                       <Keyboard size={18} />
-                      <h2>Atalhos para continuar no jogo</h2>
+                      <h2>Shortcuts to stay in the game</h2>
                     </div>
                     <div>
-                      <span>Salvar highlight manualmente</span>
+                      <span>Save a highlight manually</span>
                       <span className="key-combination">
                         <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F8</kbd>
                       </span>
                     </div>
                     <div>
-                      <span>Mostrar ou ocultar sobreposição</span>
+                      <span>Show or hide overlay</span>
                       <span className="key-combination">
                         <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F9</kbd>
                       </span>
                     </div>
-                    <p>O atalho de highlight funciona enquanto a captura estiver ativa.</p>
+                    <p>The highlight shortcut works while capture is active.</p>
                   </section>
                 )}
               </div>
 
-              <aside className="capture-settings" aria-label="Configurações de captura">
+              <aside className="capture-settings" aria-label="Capture settings">
                 <section className="settings-panel panel">
                   <div className="settings-heading">
-                    <h2>Prepare sua captura</h2>
+                    <h2>Set up your capture</h2>
                     <Settings2 size={17} />
                   </div>
                   <div className="settings-group game-group">
-                    <label className="field-label">SEU JOGO</label>
+                    <label className="field-label">YOUR GAME</label>
                     <div className="game-picker">
                       {['dota2', 'cs2'].map((item) => (
                         <button
@@ -1301,17 +1288,17 @@ export default function App({ controller }) {
                   <div className="settings-group source-group">
                     <div className="field-label-row">
                       <label className="field-label" htmlFor="game-source">
-                        JANELA DO JOGO
+                        GAME WINDOW
                       </label>
                       <button
                         className="text-button source-refresh-button"
                         disabled={recording || busy || sourcesBusy}
                         onClick={actions.refreshSources}
-                        aria-label="Atualizar janelas"
-                        title="Atualizar janelas"
+                        aria-label="Refresh windows"
+                        title="Refresh windows"
                       >
                         <RefreshCw size={13} className={sourcesBusy ? 'spin' : ''} />
-                        {sourcesBusy ? 'Buscando…' : 'Atualizar'}
+                        {sourcesBusy ? 'Searching…' : 'Refresh'}
                       </button>
                     </div>
                     <div className="select-wrap">
@@ -1324,10 +1311,10 @@ export default function App({ controller }) {
                       >
                         <option value="">
                           {sourcesBusy
-                            ? 'Buscando janela do jogo…'
+                            ? 'Searching for game window…'
                             : sourceStatus === 'empty'
-                              ? 'Nenhuma janela encontrada'
-                              : 'Selecione uma janela'}
+                              ? 'No windows found'
+                              : 'Select a window'}
                         </option>
                         {sources.map((source) => (
                           <option key={source.id} value={source.id}>
@@ -1339,17 +1326,17 @@ export default function App({ controller }) {
                     </div>
                     <p className="field-help">
                       {sourceStatus === 'empty'
-                        ? `${state.gameInstallation?.found ? 'Executável localizado. ' : ''}Abra o jogo em janela sem bordas e clique em Atualizar. Esta lista mostra janelas abertas; janelas minimizadas podem ficar fora dela.`
-                        : 'Somente a janela escolhida entra no vídeo.'}
+                        ? `${state.gameInstallation?.found ? 'Executable found. ' : ''}Open the game in borderless windowed mode and click Refresh. This list shows open windows; minimized windows may not appear.`
+                        : 'Only the selected window appears in your video.'}
                     </p>
                     {connectedWithoutWindow && (
                       <div className="message error-message" role="status">
                         <span>
-                          <strong>CS2 conectado, mas sem janela capturável.</strong>
+                          <strong>CS2 is connected, but no window is available to capture.</strong>
                           <br />
-                          No CS2: Configurações → Vídeo → Modo de exibição → Tela cheia em janela.
-                          Volte ao Clutch sem minimizar o jogo. A lista se atualiza ao retornar;
-                          você também pode clicar em Atualizar.
+                          In CS2: Settings → Video → Display Mode → Fullscreen Windowed. Return to
+                          Clutch without minimizing the game. The list refreshes when you return;
+                          you can also click Refresh.
                         </span>
                       </div>
                     )}
@@ -1358,11 +1345,11 @@ export default function App({ controller }) {
                   <CameraSettings state={state} actions={actions} />
                   <div className="settings-group quality-group">
                     <div className="field-label-row">
-                      <label className="field-label">QUALIDADE DO VÍDEO</label>
-                      <span className="timing-total">Até {videoResolution}</span>
+                      <label className="field-label">VIDEO QUALITY</label>
+                      <span className="timing-total">Up to {videoResolution}</span>
                     </div>
                     <label className="field-label" htmlFor="video-resolution">
-                      RESOLUÇÃO
+                      RESOLUTION
                     </label>
                     <div className="select-wrap">
                       <select
@@ -1371,14 +1358,14 @@ export default function App({ controller }) {
                         disabled={recording || busy}
                         onChange={(event) => actions.setVideoResolution(event.target.value)}
                       >
-                        <option value="1080p">1080p · mais detalhes</option>
-                        <option value="720p">720p · menor carga</option>
+                        <option value="1080p">1080p · more detail</option>
+                        <option value="720p">720p · lower load</option>
                       </select>
                       <ChevronDown size={14} />
                     </div>
                     <div className="quality-row">
-                      <span>Quadros por segundo</span>
-                      <div className="fps-picker" role="group" aria-label="Quadros por segundo">
+                      <span>Frames per second</span>
+                      <div className="fps-picker" role="group" aria-label="Frames per second">
                         {[30, 60].map((value) => (
                           <button
                             key={value}
@@ -1393,7 +1380,7 @@ export default function App({ controller }) {
                       </div>
                     </div>
                     <label className="field-label" htmlFor="video-encoder">
-                      PROCESSAMENTO
+                      PROCESSING
                     </label>
                     <div className="select-wrap">
                       <select
@@ -1402,37 +1389,37 @@ export default function App({ controller }) {
                         disabled={recording || busy}
                         onChange={(event) => actions.setVideoEncoder(event.target.value)}
                       >
-                        <option value="auto">Automático · aceleração disponível</option>
-                        <option value="software">Compatibilidade · CPU</option>
+                        <option value="auto">Automatic · available acceleration</option>
+                        <option value="software">Compatibility · CPU</option>
                       </select>
                       <ChevronDown size={14} />
                     </div>
                     <p className="field-help">
                       {encoding
-                        ? `${encoding.captureMode === 'copy' ? 'Buffer H.264 direto' : 'Buffer convertido'} · exportação ${encoding.exportEncoder === 'h264_nvenc' ? 'NVIDIA' : 'CPU'}. `
+                        ? `${encoding.captureMode === 'copy' ? 'Direct H.264 buffer' : 'Transcoded buffer'} · export ${encoding.exportEncoder === 'h264_nvenc' ? 'NVIDIA' : 'CPU'}. `
                         : ''}
                       {recording
                         ? state.captureDiagnostics?.previewEnabled
-                          ? `Prévia ativa · até ${CAPTURE_PREVIEW_FPS} FPS. `
-                          : 'Prévia pausada. '
-                        : 'A prévia pausa quando você volta ao jogo. '}
-                      Vídeo até {videoResolution} e {fps} FPS, conforme a carga do PC. Para
-                      priorizar o FPS do jogo, use 720p e 30 FPS.
+                          ? `Preview active · up to ${CAPTURE_PREVIEW_FPS} FPS. `
+                          : 'Preview paused. '
+                        : 'The preview pauses when you return to the game. '}
+                      Video up to {videoResolution} and {fps} FPS, depending on PC load. To
+                      prioritize game FPS, use 720p at 30 FPS.
                     </p>
                   </div>
                   <div className="settings-group timing-group">
                     <div className="field-label-row">
-                      <label className="field-label">JANELA DO HIGHLIGHT</label>
+                      <label className="field-label">HIGHLIGHT DURATION</label>
                       <span className="timing-total">
-                        {Number(preSeconds) + Number(postSeconds)}s no total
+                        {Number(preSeconds) + Number(postSeconds)}s total
                       </span>
                     </div>
                     <div className="timing-inputs">
                       <label>
-                        <span>Antes da jogada</span>
+                        <span>Before the play</span>
                         <div>
                           <input
-                            aria-label="Segundos antes da jogada"
+                            aria-label="Seconds before the play"
                             type="number"
                             min="5"
                             max="60"
@@ -1445,15 +1432,15 @@ export default function App({ controller }) {
                                 actions.setTiming({ preSeconds: value, postSeconds });
                             }}
                           />
-                          <span>seg</span>
+                          <span>sec</span>
                         </div>
                       </label>
                       <span className="timing-plus">+</span>
                       <label>
-                        <span>Depois da jogada</span>
+                        <span>After the play</span>
                         <div>
                           <input
-                            aria-label="Segundos depois da jogada"
+                            aria-label="Seconds after the play"
                             type="number"
                             min="5"
                             max="30"
@@ -1466,7 +1453,7 @@ export default function App({ controller }) {
                                 actions.setTiming({ preSeconds, postSeconds: value });
                             }}
                           />
-                          <span>seg</span>
+                          <span>sec</span>
                         </div>
                       </label>
                     </div>
@@ -1476,11 +1463,11 @@ export default function App({ controller }) {
                       <div style={{ flex: postSeconds }} />
                     </div>
                     <div className="timeline-label">
-                      <span>O contexto</span>
+                      <span>The context</span>
                       <span>
-                        <Sparkles size={10} /> A jogada
+                        <Sparkles size={10} /> The play
                       </span>
-                      <span>A reação</span>
+                      <span>The reaction</span>
                     </div>
                   </div>
                   <div className="settings-group overlay-group">
@@ -1489,19 +1476,19 @@ export default function App({ controller }) {
                         <LayoutDashboard size={17} />
                       </span>
                       <div>
-                        <strong>Sobreposição no jogo</strong>
-                        <span>Status sempre à vista</span>
+                        <strong>In-game overlay</strong>
+                        <span>Status always in view</span>
                       </div>
                       <Switch
                         checked={overlayEnabled}
                         onChange={actions.setOverlayEnabled}
-                        label="Mostrar sobreposição no jogo"
+                        label="Show in-game overlay"
                       />
                     </div>
                     <p className="overlay-help">
-                      O overlay fica separado da gravação.<span>Ctrl + Shift + F9</span>
+                      The overlay stays separate from the recording.<span>Ctrl + Shift + F9</span>
                       <span className="exclusive-note">
-                        Em tela cheia exclusiva, o overlay pode não aparecer.
+                        The overlay may not appear in exclusive fullscreen mode.
                       </span>
                     </p>
                   </div>
@@ -1518,12 +1505,12 @@ export default function App({ controller }) {
                   </div>
                   <h3>
                     {detectionReady
-                      ? `${gsi.playerName || 'Jogo'} conectado`
-                      : 'A jogada acontece. O clipe vem.'}
+                      ? `${gsi.playerName || 'Game'} connected`
+                      : 'Make the play. Keep the clip.'}
                   </h3>
                   <p>{gameDetection.detail}</p>
                   <button onClick={openSetup}>
-                    {detectionReady ? 'Ver configuração' : 'Conectar meu jogo'}
+                    {detectionReady ? 'View configuration' : 'Connect my game'}
                     <ArrowUpRight size={15} />
                   </button>
                 </section>
@@ -1532,7 +1519,7 @@ export default function App({ controller }) {
           )}
           <footer className="page-footer">
             <span>
-              <ShieldCheck size={12} /> Seus momentos. No seu computador.
+              <ShieldCheck size={12} /> Your moments. On your computer.
             </span>
             <span>
               CLUTCH CAPTURE <span className="footer-dot">•</span> DESKTOP BETA{' '}

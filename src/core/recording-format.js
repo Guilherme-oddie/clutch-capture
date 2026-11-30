@@ -6,7 +6,7 @@ export function selectRecordingFormat({
   preferWebm = false,
 } = {}) {
   if (typeof isTypeSupported !== 'function')
-    throw new TypeError('Falta verificar o codificador de vídeo.');
+    throw new TypeError('The video encoder must be checked first.');
   const mp4 = hasAudio ? 'video/mp4;codecs=avc1.42002a,mp4a.40.2' : 'video/mp4;codecs=avc1.42002a';
   if (!preferWebm && isTypeSupported(mp4))
     return { recordingFormat: 'mp4-h264', mimeType: mp4, notice: '' };
@@ -14,17 +14,17 @@ export function selectRecordingFormat({
     ? ['video/webm;codecs=vp8,opus', 'video/webm']
     : ['video/webm;codecs=vp8', 'video/webm'];
   const mimeType = candidates.find((type) => isTypeSupported(type));
-  if (!mimeType) throw new Error('Este sistema não oferece um codificador de captura compatível.');
+  if (!mimeType) throw new Error('This system does not provide a compatible capture encoder.');
   return {
     recordingFormat: 'webm-vp8',
     mimeType,
-    notice: 'A captura está usando VP8 por compatibilidade e pode consumir mais processamento.',
+    notice: 'Capture is using VP8 for compatibility and may require more processing power.',
   };
 }
 
 /** Preserve every byte, including the container header, while bounding each IPC message. */
 export function* splitRecordingChunk(bytes, maxBytes = MAX_CAPTURE_CHUNK_BYTES) {
-  if (!(bytes instanceof Uint8Array)) throw new TypeError('O bloco de vídeo deve conter bytes.');
+  if (!(bytes instanceof Uint8Array)) throw new TypeError('The video chunk must contain bytes.');
   if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_CAPTURE_CHUNK_BYTES)
     throw new RangeError('O tamanho de cada bloco deve ficar entre 1 byte e 1 MiB.');
   for (let offset = 0; offset < bytes.byteLength; offset += maxBytes)

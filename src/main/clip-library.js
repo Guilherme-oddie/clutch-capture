@@ -78,7 +78,7 @@ export function createClipLibrary({
     for (const id of ids) {
       const clip = clips.find((item) => item.id === id);
       if (clip) selected.push(clip);
-      else failed.push({ id, message: 'O highlight não foi encontrado.' });
+      else failed.push({ id, message: 'The highlight was not found.' });
     }
     if (!multiple && failed.length) throw new Error(failed[0].message);
     const result = (cancelled) => ({ deletedIds, failed, warnings, cancelled, clips });
@@ -87,9 +87,9 @@ export function createClipLibrary({
     for (const clip of selected) {
       try {
         if (clips.find((item) => item.id === clip.id) !== clip)
-          throw new Error('O highlight mudou durante a confirmação. Atualize a biblioteca.');
+          throw new Error('The highlight changed during confirmation. Refresh the library.');
         const outcome = await trashClip(clip);
-        if (!outcome?.deleted) throw new Error('Não foi possível excluir o highlight.');
+        if (!outcome?.deleted) throw new Error('Could not delete the highlight.');
         clips = clips.filter((item) => item.id !== clip.id);
         deletedIds.push(clip.id);
         if (outcome.warning)
@@ -99,7 +99,7 @@ export function createClipLibrary({
       } catch (error) {
         failed.push({
           id: clip.id,
-          message: error.message || 'Não foi possível excluir o highlight.',
+          message: error.message || 'Could not delete the highlight.',
         });
       }
     }
@@ -129,7 +129,7 @@ export function createClipLibrary({
     },
     async deleteMany(ids) {
       if (!Array.isArray(ids) || ids.some((id) => !validId(id)))
-        throw new Error('Selecione IDs de highlights válidos para excluir.');
+        throw new Error('Select valid highlight IDs to delete.');
       const uniqueIds = [...new Set(ids)];
       return enqueue(() => remove(uniqueIds, true));
     },

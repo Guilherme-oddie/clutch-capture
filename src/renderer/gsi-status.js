@@ -4,42 +4,41 @@ export function describeGameDetection(gsi = {}, recording = false) {
   if (!gsi.connected || gsi.rejectionReason) {
     if (gsi.rejectionReason === 'authentication') {
       return {
-        label: 'Configuração desatualizada',
-        detail: `Exporte novamente a configuração, substitua o arquivo instalado e reinicie ${gsi.game === 'cs2' ? 'o CS2' : 'o Dota 2'}.`,
+        label: 'Outdated configuration',
+        detail: `Export the configuration again, replace the installed file, and restart ${gsi.game === 'cs2' ? 'CS2' : 'Dota 2'}.`,
       };
     }
     if (gsi.rejectionReason) {
       return {
-        label: 'Aguardando dados válidos',
+        label: 'Waiting for valid data',
         detail:
-          'Os dados recebidos não puderam ser usados. Confira a configuração e reinicie o jogo.',
+          'The received data could not be used. Check the configuration and restart the game.',
       };
     }
     return {
-      label: 'Aguardando jogo',
-      detail: 'Abra uma partida com a integração configurada para reconhecer suas eliminações.',
+      label: 'Waiting for game',
+      detail: 'Join a match with the integration configured to recognize your kills.',
     };
   }
   if (gsi.detectionStatus === 'ready' || gsi.detectionStatus === 'baseline') {
     return {
-      label: 'Detecção pronta',
-      detail: `Lendo seus abates: ${gsi.killsCounter ?? 0}. ${recording ? 'Multikills geram highlights automaticamente.' : 'Inicie a captura antes da jogada para salvar o highlight automaticamente.'}`,
+      label: 'Detection ready',
+      detail: `Reading your kills: ${gsi.killsCounter ?? 0}. ${recording ? 'Multikills generate highlights automatically.' : 'Start capture before the play to save the highlight automatically.'}`,
     };
   }
   const reasons = {
-    'game-unavailable': 'Entre em uma partida ou demonstração de herói para reconhecer os abates.',
-    'not-playing': 'Aguardando você controlar seu herói ou jogador.',
-    'player-unavailable': 'O jogo está conectado, mas ainda não enviou seus dados de jogador.',
+    'game-unavailable': 'Join a match or hero demo to recognize kills.',
+    'not-playing': 'Waiting for you to control your hero or player.',
+    'player-unavailable': 'The game is connected but has not sent your player data yet.',
     'identity-unavailable':
-      'Aguardando seus dados de jogador; assistir a outro jogador não gera highlights.',
-    'invalid-identity': 'O jogo ainda não enviou uma identificação válida do jogador.',
-    'identity-mismatch': 'Os dados recebidos pertencem a outro jogador.',
-    'invalid-counter': 'O jogo está conectado, mas ainda não enviou seu contador de abates.',
-    'stale-packet': 'Aguardando dados atuais do jogo para retomar a detecção.',
+      'Waiting for your player data; spectating another player does not generate highlights.',
+    'invalid-identity': 'The game has not sent a valid player identity yet.',
+    'identity-mismatch': 'The received data belongs to another player.',
+    'invalid-counter': 'The game is connected but has not sent your kill count yet.',
+    'stale-packet': 'Waiting for current game data to resume detection.',
   };
   return {
-    label: 'Aguardando dados',
-    detail:
-      reasons[gsi.detectionStatus] || 'Aguardando os dados da partida para reconhecer seus abates.',
+    label: 'Waiting for data',
+    detail: reasons[gsi.detectionStatus] || 'Waiting for match data to recognize your kills.',
   };
 }

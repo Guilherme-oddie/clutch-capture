@@ -12,7 +12,7 @@ export function createHighlightErrorReporter({ onNotice, onError, now = Date.now
     if (lastNoticeAt === null || timestamp - lastNoticeAt >= 5000 || timestamp < lastNoticeAt) {
       lastNoticeAt = timestamp;
       onNotice(
-        'A fila de highlights está cheia. Novas marcações serão ignoradas até abrir espaço; a captura continua.',
+        'The highlight queue is full. New marks will be ignored until space becomes available; capture continues.',
       );
     }
     return true;

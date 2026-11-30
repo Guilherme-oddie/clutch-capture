@@ -188,7 +188,11 @@ test(
     assert.equal(status().code, 'highlight-pending');
 
     await engine.writeChunk(await readFile(source));
-    await waitFor(() => clips.length === 1 || errors.length > 0);
+    // onClip runs before export cleanup removes the pending request. Wait for
+    // both milestones before checking the completed-save status below.
+    await waitFor(
+      () => (clips.length === 1 && engine.getStatus().pendingCount === 0) || errors.length > 0,
+    );
     assert.deepEqual(errors, []);
     assert.equal(clips[0].label, 'Rampage');
     assert.equal(clips[0].sequenceKind, 'dota-multikill');

@@ -73,7 +73,7 @@ class SystemAudioProcessor extends ProcessorBase {
       if (!this.buffer.push(data.pcm)) {
         this.port.postMessage({
           type: 'error',
-          message: 'O áudio recebido está em um formato inválido.',
+          message: 'The received audio has an invalid format.',
         });
         return;
       }

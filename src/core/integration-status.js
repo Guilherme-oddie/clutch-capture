@@ -1,24 +1,24 @@
 export const INTEGRATION_TIMEOUT_MS = 30_000;
 
 const EVENT_LABELS = Object.freeze({
-  kill: 'Eliminação',
+  kill: 'Kill',
   'double-kill': 'Double kill',
   'triple-kill': 'Triple kill',
   'ultra-kill': 'Ultra kill',
   rampage: 'Rampage',
   ace: 'Ace',
-  manual: 'Jogada marcada',
+  manual: 'Manual highlight',
 });
 
 const PLAYER_REASONS = Object.freeze({
-  'game-unavailable': 'Entre em uma partida ou demonstração de herói.',
-  'not-playing': 'O jogo ainda não informou que você está controlando o jogador.',
-  'player-unavailable': 'O jogo ainda não enviou seus dados de jogador.',
-  'identity-unavailable': 'Aguardando os dados do jogador local; espectadores não geram clipes.',
-  'invalid-identity': 'O jogo não enviou uma identificação válida do jogador.',
-  'identity-mismatch': 'Os dados recebidos pertencem a outro jogador.',
-  'invalid-counter': 'O jogo ainda não enviou um contador de abates válido.',
-  'stale-packet': 'Aguardando um snapshot atual do jogo.',
+  'game-unavailable': 'Join a match or hero demo.',
+  'not-playing': 'The game has not confirmed that you are controlling the player yet.',
+  'player-unavailable': 'The game has not sent your player data yet.',
+  'identity-unavailable': 'Waiting for local player data; spectators do not generate highlights.',
+  'invalid-identity': 'The game did not send a valid player identity.',
+  'identity-mismatch': 'The received data belongs to another player.',
+  'invalid-counter': 'The game has not sent a valid kill counter yet.',
+  'stale-packet': 'Waiting for an up-to-date game snapshot.',
 });
 
 function timestamp(value, now) {
@@ -91,7 +91,7 @@ export function describeIntegrationStatus(state = {}, now = Date.now()) {
   const lastClip =
     savedAt === null
       ? latestEntry(state.clips, game, now, true)
-      : { label: 'Highlight automático', type: 'automatic', timestamp: savedAt };
+      : { label: 'Automatic highlight', type: 'automatic', timestamp: savedAt };
   const triggerFailed = automatic.lastTriggerStatus === 'error';
   const queueFull = automatic.lastTriggerStatus === 'queue-full';
   const saveErrorAt = timestamp(automatic.lastSaveErrorAt, now);
@@ -111,66 +111,66 @@ export function describeIntegrationStatus(state = {}, now = Date.now()) {
   const steps = [
     {
       id: 'configuration',
-      label: 'Configuração instalada',
+      label: 'Configuration installed',
       state: configError ? 'error' : configReady ? 'ok' : 'waiting',
       detail: missingGame
-        ? 'Localize a pasta ou o executável do jogo.'
+        ? 'Locate the game folder or executable.'
         : missingConfig
-          ? 'A configuração ainda não está instalada. Configure o jogo para receber eventos.'
+          ? 'The configuration is not installed yet. Configure the game to receive events.'
           : mismatchedConfig
-            ? 'O arquivo instalado difere da configuração atual. Configure o jogo novamente.'
+            ? 'The installed file differs from the current configuration. Configure the game again.'
             : launchOptionMissing
-              ? 'Ative -gamestateintegration nas opções de inicialização do Dota 2 e reinicie o jogo.'
+              ? 'Enable -gamestateintegration in the Dota 2 launch options and restart the game.'
               : configuration.restartRequired && !transportReady
-                ? 'Arquivo configurado. Reinicie o jogo para ele carregar a integração.'
+                ? 'Configuration file ready. Restart the game to load the integration.'
                 : configReady
-                  ? 'Arquivo local conferido. A confirmação depende dos dados enviados pelo jogo.'
+                  ? 'Local file verified. Confirmation depends on data sent by the game.'
                   : configuration.gameFound === false
-                    ? 'Localize a pasta ou o executável do jogo.'
-                    : 'Confira ou instale a configuração do jogo.',
+                    ? 'Locate the game folder or executable.'
+                    : 'Check or install the game configuration.',
     },
     {
       id: 'transport',
-      label: 'Dados autenticados do jogo',
+      label: 'Authenticated game data',
       state: rejected || listenerFailed ? 'error' : transportReady ? 'ok' : 'waiting',
       detail:
         gsi.rejectionReason === 'authentication'
-          ? 'O jogo está usando outra configuração. Configure novamente e reinicie o jogo.'
+          ? 'The game is using a different configuration. Configure it again and restart the game.'
           : rejected
-            ? 'O último pedido foi rejeitado. A integração ainda não está confirmada.'
+            ? 'The last request was rejected. Integration is not confirmed yet.'
             : listenerFailed
-              ? 'O receptor local está indisponível; outra instância pode estar usando a porta.'
+              ? 'The local receiver is unavailable; another instance may be using the port.'
               : !listening
-                ? 'Aguardando o aplicativo iniciar o receptor local.'
+                ? 'Waiting for the app to start the local receiver.'
                 : transportReady
-                  ? `Último pacote válido há ${lastPacketAgeSeconds} s.`
+                  ? `Last valid packet received ${lastPacketAgeSeconds} s ago.`
                   : lastPacketAt !== null
-                    ? 'O jogo parou de enviar dados recentes. Confira o jogo e a integração.'
-                    : 'Aguardando o primeiro pacote válido enviado pelo jogo.',
+                    ? 'The game stopped sending recent data. Check the game and integration.'
+                    : 'Waiting for the first valid packet from the game.',
     },
     {
       id: 'player',
-      label: 'Abates do jogador local',
+      label: 'Local player kills',
       state: playerReady ? 'ok' : 'waiting',
       detail: playerReady
-        ? `${gsi.killsCounter} abates lidos do jogo.`
+        ? `${gsi.killsCounter} kills read from the game.`
         : transportReady
-          ? PLAYER_REASONS[gsi.detectionStatus] || 'Aguardando dados válidos do jogador local.'
-          : 'Depende de receber dados recentes e autenticados.',
+          ? PLAYER_REASONS[gsi.detectionStatus] || 'Waiting for valid local player data.'
+          : 'Requires recent, authenticated game data.',
     },
     {
       id: 'capture',
-      label: 'Captura e buffer',
+      label: 'Capture and buffer',
       state: recording && bufferSeconds >= preSeconds ? 'ok' : 'waiting',
       detail: recording
-        ? `${Math.floor(bufferSeconds)} de ${Math.ceil(preSeconds)} s de contexto disponíveis.`
+        ? `${Math.floor(bufferSeconds)} of ${Math.ceil(preSeconds)} s of context available.`
         : state.busy
-          ? 'Preparando ou finalizando a captura.'
-          : 'Clique em Iniciar captura para guardar o vídeo.',
+          ? 'Preparing or finalizing capture.'
+          : 'Click Start capture to begin buffering video.',
     },
     {
       id: 'highlights',
-      label: 'Highlights automáticos',
+      label: 'Automatic highlights',
       state:
         triggerFailed || saveFailed
           ? 'error'
@@ -180,20 +180,20 @@ export function describeIntegrationStatus(state = {}, now = Date.now()) {
               ? 'ok'
               : 'waiting',
       detail: saveFailed
-        ? 'O vídeo marcado não pôde ser salvo. Confira o erro da captura antes de testar novamente.'
+        ? 'The marked video could not be saved. Check the capture error before trying again.'
         : triggerFailed
-          ? 'O último multikill não pôde ser marcado. Confira o erro da captura antes de testar novamente.'
+          ? 'The last multikill could not be marked. Check the capture error before trying again.'
           : queueFull
-            ? 'O último multikill não entrou porque a fila estava cheia. A captura continua; novos pedidos entram quando houver espaço.'
+            ? 'The last multikill was not queued because the queue was full. Capture continues; new requests will be accepted when space becomes available.'
             : pendingCount > 0
-              ? `${pendingCount} highlight${pendingCount > 1 ? 's' : ''} aguardando o fim da sequência, os segundos posteriores ou a exportação.`
+              ? `${pendingCount} highlight${pendingCount > 1 ? 's' : ''} waiting for the sequence to end, the post-event window or export.`
               : savedForCapture
-                ? 'Há um highlight automático desta captura salvo na biblioteca.'
+                ? 'An automatic highlight from this capture is saved in the library.'
                 : eventForCapture
-                  ? 'Evento recebido. Multikills com a captura ativa geram um pedido de clipe.'
+                  ? 'Event received. Multikills during active capture generate highlight requests.'
                   : lastClip
-                    ? 'O último highlight salvo é de outra captura. Aguardando um multikill desta sessão.'
-                    : 'Aguardando um multikill recebido durante a captura.',
+                    ? 'The last saved highlight is from another capture. Waiting for a multikill in this session.'
+                    : 'Waiting for a multikill during capture.',
     },
   ];
 
@@ -201,64 +201,64 @@ export function describeIntegrationStatus(state = {}, now = Date.now()) {
   if (listenerFailed) {
     code = 'listener-unavailable';
     tone = 'error';
-    label = 'Receptor indisponível';
+    label = 'Receiver unavailable';
     detail = steps[1].detail;
   } else if (!listening) {
     code = 'initializing';
     tone = 'neutral';
-    label = 'Aguardando integração';
+    label = 'Waiting for integration';
     detail = steps[1].detail;
   } else if (rejected) {
     code = 'request-rejected';
     tone = 'error';
-    label = 'Integração não confirmada';
+    label = 'Integration not confirmed';
     detail = steps[1].detail;
   } else if (!recentPacket) {
     code = lastPacketAt === null ? 'waiting-handshake' : 'signal-lost';
     tone = 'warning';
-    label = lastPacketAt === null ? 'Aguardando confirmação do jogo' : 'Sem sinal recente do jogo';
+    label = lastPacketAt === null ? 'Waiting for game confirmation' : 'No recent game signal';
     detail = steps[1].detail;
   } else if (!playerReady) {
     code = 'waiting-player';
     tone = 'warning';
-    label = 'Jogo conectado · aguardando jogador';
+    label = 'Game connected · waiting for player';
     detail = steps[2].detail;
   } else if (saveFailed) {
     code = 'highlight-save-error';
     tone = 'error';
-    label = 'Falha ao salvar highlight';
+    label = 'Failed to save highlight';
     detail = steps[4].detail;
   } else if (triggerFailed) {
     code = 'highlight-error';
     tone = 'error';
-    label = 'Falha ao preparar highlight';
+    label = 'Failed to prepare highlight';
     detail = steps[4].detail;
   } else if (queueFull) {
     code = 'highlight-queue-full';
     tone = 'warning';
-    label = 'Último multikill não entrou na fila';
+    label = 'Last multikill was not queued';
     detail = steps[4].detail;
   } else if (!recording) {
     code = 'capture-stopped';
     tone = 'warning';
-    label = 'Integração confirmada · captura parada';
+    label = 'Integration confirmed · capture stopped';
     detail = steps[3].detail;
   } else if (pendingCount > 0) {
     code = 'highlight-pending';
     tone = 'success';
-    label = 'Preparando highlight';
+    label = 'Preparing highlight';
     detail = steps[4].detail;
   } else if (bufferSeconds < preSeconds) {
     code = 'buffering';
     tone = 'success';
-    label = 'Automático ativo · preenchendo buffer';
-    detail = 'Os eventos já podem marcar clipes; o primeiro pode ter menos contexto anterior.';
+    label = 'Automatic highlights active · filling buffer';
+    detail = 'Events can already mark highlights; the first may have less pre-event context.';
   } else {
     code = 'automatic-ready';
     tone = 'success';
-    label = 'Automático ativo';
+    label = 'Automatic highlights active';
     detail =
-      'Dados do jogo confirmados, abates disponíveis e captura ativa. O próximo multikill gera um highlight.';
+      'Game data confirmed, kills available and capture active. The next multikill generates a highlight.';
   }
   return {
     tone,

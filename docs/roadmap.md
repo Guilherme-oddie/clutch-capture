@@ -1,48 +1,56 @@
-# Próximas etapas — versão 0.4
+# Roadmap
 
-## Implementado
+## Implemented
 
-- [x] Captura em renderer separado da interface, criado por sessão e destruído ao parar.
-- [x] Leitura direta por TrackProcessor com somente o último frame por fonte e fechamento dos frames substituídos.
-- [x] Composição WebGL por padrão, com duas texturas reutilizadas, uploads somente de frames novos e descarte dos recursos ao parar.
-- [x] H.264/AAC fragmentado no MediaRecorder, quando disponível, com buffer por cópia e alternativa VP8.
-- [x] Probe real de NVENC para FFmpeg, exportação com corte preciso e fallback x264.
-- [x] Compatibilidade por CPU explícita, forçando VP8 e x264.
-- [x] Prévia principal local em JPEG até 2 FPS, pausada sem foco ou com janela minimizada/oculta.
-- [x] Consolidar double → triple → ultra → rampage em um único highlight do maior tier; CS2 consolida a rodada.
-- [x] Escolher microfone e volumes separados, com medidores e testes de mistura sintética.
-- [x] Excluir highlights com confirmação e Lixeira do Windows.
+- [x] A separate capture renderer, created per session and destroyed after stopping.
+- [x] Direct TrackProcessor input, retaining one frame per source and closing superseded frames.
+- [x] WebGL composition with reusable textures, uploads only for new input, and bounded GPU work.
+- [x] Fragmented H.264/AAC capture when available, copy buffering, and a VP8 fallback.
+- [x] A real NVENC driver probe, precise export trimming, and x264 fallback.
+- [x] Explicit CPU compatibility mode.
+- [x] Local 720p preview at up to 12 FPS, paused when unfocused, minimized, or hidden.
+- [x] One highest-tier highlight per Dota multikill sequence or CS2 round.
+- [x] Independent system/microphone volume controls, device selection, and audio meters.
+- [x] Single and batch deletion with confirmation and the Windows Recycle Bin.
+- [x] Library refresh to reconcile videos removed manually from disk.
+- [x] English interface, messages, documentation, and contributor guidance.
 
-## Evidências e validações pendentes
+## Evidence collected
 
-- [x] Instalar a configuração GSI na instalação real de cada jogo.
-- [x] Inspecionar clipes reais de demonstração do Dota com webcam e áudio; usuário identificou eco e câmera lenta.
-- [x] Confirmar que a C270 entrega aproximadamente 30 FPS via TrackProcessor nas resoluções 640 × 480 e 320 × 240 durante probes curtos, enquanto os callbacks do vídeo oculto podem cair para aproximadamente 1 FPS.
-- [x] Testar NVENC sintético na RTX 5060 Ti e confirmar o caminho H.264 por hardware do MediaRecorder com diagnóstico adicional do Chromium.
-- [x] Comparar Canvas2D e WebGL no pipeline completo com a mesma janela sintética via WGC, câmera C270 e áudio reais: reproduzir o crescimento de memória anterior e observar WebGL estável, incluindo rodada final de dois minutos com prévia alternada e exportação de highlight.
-- [x] Verificar orientação, recorte e espelho do shader com quadrantes e marcador sintéticos, inclusive por TrackProcessor e WebGL1.
-- [ ] Revalidar câmera física na arquitetura 0.4 durante uma sessão prolongada, separando FPS de entrada, composição, arquivo e prévia.
-- [ ] Restaurar Dota em primeiro plano e medir FPS do jogo, CPU/GPU, memória privada, uso de disco e pressão de memória em uma sessão longa a 1080p60, inclusive após parar e reiniciar a captura. O teste WGC com janela sintética não cobre essa medição.
-- [ ] Confirmar áudio do PC, Discord e microfone no arquivo final e resolver o eco real relatado. O problema não está confirmado como corrigido.
-- [ ] Conferir cortes 20 s antes/10 s depois, sincronização de áudio/vídeo e os primeiros segundos sem buffer completo.
-- [ ] Capturar uma partida Dota 2 e uma sessão CS2 em tela cheia exclusiva; conferir overlay fora do vídeo e limitações desse modo.
-- [ ] Validar máquinas sem NVIDIA e fallback após falha de driver, além de diferentes webcams e headsets.
+- [x] Install GSI configuration in verified Dota 2 and CS2 installations.
+- [x] Inspect actual Dota-demo clips; investigate reported echo and slow webcam motion.
+- [x] Verify short C270 TrackProcessor probes near 30 FPS at 640 × 480 and 320 × 240 while hidden-video callbacks can fall near 1 FPS.
+- [x] Test NVENC on the RTX 5060 Ti and confirm Chromium's hardware H.264 path separately.
+- [x] Compare Canvas2D and WebGL through the complete pipeline with a synthetic WGC window, physical camera, and real audio devices.
+- [x] Verify shader orientation, crop, mirroring, and movement using synthetic sources, TrackProcessor, and WebGL1.
+- [x] Verify fine frame timestamps through CPU/NVENC export and reproduce the earlier rounding loss on the same source segment.
+- [x] Validate the packaged application's UI, recording, restart, hidden-dashboard behavior, and library actions with isolated synthetic media.
+- [x] Record the user's confirmation of good audio/webcam quality in the tested setup after version 0.4.
 
-Os probes sintéticos e medições curtas demonstram caminhos específicos. Não certificam FPS em uma partida, ausência de eco, estabilidade de várias horas nem todos os modos de tela. Os resultados detalhados ficam em [validação](validation.md).
+## Validation still needed
 
-## Depois dessa validação
+- [ ] Long recording sessions with a physical webcam, tracking source, composition, encoded-output, and preview rates separately.
+- [ ] Controlled foreground-game FPS/frametime, CPU/GPU, memory, and disk measurements at 1080p60, including stop/restart and concurrent exports.
+- [ ] Extended synchronization and exact before/after coverage across segment boundaries, including a cold buffer.
+- [ ] Real-match checks of overlay exclusion and visibility, especially exclusive fullscreen.
+- [ ] Non-NVIDIA systems, driver-failure fallback, and additional cameras/audio devices.
+- [ ] Guided subjective checks of game/Discord/microphone audio under different routing setups.
 
-- [ ] Seleção dedicada de AMF e Quick Sync, com probe real e fallback.
-- [ ] Teste de áudio guiado para isolar eco entre loopback, microfone e rotas de outros aplicativos.
-- [ ] Usar o monitor do jogo e posição ajustável para o overlay.
-- [ ] Miniaturas reais, player integrado e organização de clipes.
-- [ ] Validação de disco livre e recuperação de temporários após crash.
-- [ ] Instalador, atualização e assinatura de código.
+Synthetic probes and short runs establish specific behaviors. They do not certify game FPS, echo-free operation in every setup, multi-hour stability, or every display mode. See [Validation](validation.md) for the evidence and its limits.
 
-## Detecção futura
+## Further improvements
 
-- [ ] Configurar mínimo de kills e tipos de evento por jogo.
-- [ ] CS2: headshots, abertura e regras de clutch quando houver dados suficientes.
-- [ ] Dota: eventos adicionais, como sobrevivência, teamfight e objetivos, mediante dados disponíveis.
-- [ ] Identificar jogadas bonitas por sinais e análise visual local, com critérios escolhidos pelo usuário.
-- [ ] Exportação vertical para vídeos curtos, legendas e presets.
+- [ ] Dedicated AMF and Quick Sync selection with real probes and fallback.
+- [ ] A guided audio test to isolate echo between loopback, microphone, and other apps.
+- [ ] Position the overlay on the game's monitor and make its placement adjustable.
+- [ ] Actual thumbnails, an integrated player, and clip organization.
+- [ ] Free-space checks and recovery of temporary files after crashes.
+- [ ] An installer, updates, and code signing.
+
+## Future detection
+
+- [ ] Configurable minimum kills and event types per game.
+- [ ] CS2 headshots, opening kills, and clutch rules when sufficient data exists.
+- [ ] Dota survival, teamfight, and objective events when supported by available signals.
+- [ ] Local visual detection of notable plays using user-defined criteria.
+- [ ] Vertical export for short-form video, captions, and presets.

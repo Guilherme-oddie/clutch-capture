@@ -19,7 +19,7 @@ function Timestamp({ value, empty }) {
   if (!date || !Number.isFinite(date.getTime())) return <span>{empty}</span>;
   return (
     <time dateTime={date.toISOString()}>
-      {date.toLocaleString('pt-BR', {
+      {date.toLocaleString('en-US', {
         day: '2-digit',
         month: '2-digit',
         hour: '2-digit',
@@ -60,7 +60,7 @@ export function IntegrationStatus({ state, actions, onOpenSetup }) {
           <Radio size={20} />
         </span>
         <div className="integration-health-summary">
-          <h2 id="integration-health-title">Integração do {gameName}</h2>
+          <h2 id="integration-health-title">Game integration: {gameName}</h2>
           <strong role="status" aria-live="polite" aria-atomic="true">
             {status.label}
           </strong>
@@ -77,7 +77,7 @@ export function IntegrationStatus({ state, actions, onOpenSetup }) {
           ) : (
             <RefreshCw size={14} aria-hidden="true" />
           )}
-          {busy ? 'Verificando…' : 'Verificar integração'}
+          {busy ? 'Checking…' : 'Check integration'}
         </button>
       </div>
 
@@ -88,10 +88,10 @@ export function IntegrationStatus({ state, actions, onOpenSetup }) {
       >
         <summary>
           <ChevronRight size={14} aria-hidden="true" />
-          Ver diagnóstico da integração
-          <span>{status.steps.length} etapas</span>
+          View integration diagnostics
+          <span>{status.steps.length} steps</span>
         </summary>
-        <ol className="integration-health-steps" aria-label="Etapas da integração e dos highlights">
+        <ol className="integration-health-steps" aria-label="Integration and highlight stages">
           {status.steps.map((step) => (
             <li key={step.id} className={`step-${step.state}`}>
               <span className="integration-health-step-icon">
@@ -107,34 +107,34 @@ export function IntegrationStatus({ state, actions, onOpenSetup }) {
 
         <dl className="integration-health-receipts">
           <div>
-            <dt>Último sinal autenticado</dt>
+            <dt>Last authenticated signal</dt>
             <dd>
-              <Timestamp value={status.lastPacketAt} empty="Ainda não recebido" />
+              <Timestamp value={status.lastPacketAt} empty="Not received yet" />
             </dd>
           </div>
           <div>
-            <dt>Último evento automático</dt>
+            <dt>Last automatic event</dt>
             <dd>
               {status.lastEvent ? (
                 <>
                   <span>{status.lastEvent.label}</span>
-                  <Timestamp value={status.lastEvent.timestamp} empty="Sem horário" />
+                  <Timestamp value={status.lastEvent.timestamp} empty="No timestamp" />
                 </>
               ) : (
-                'Nenhum evento reconhecido'
+                'No events recognized'
               )}
             </dd>
           </div>
           <div>
-            <dt>Último clipe automático</dt>
+            <dt>Last automatic clip</dt>
             <dd>
               {status.lastClip ? (
                 <>
                   <span>{status.lastClip.label}</span>
-                  <Timestamp value={status.lastClip.timestamp} empty="Sem horário" />
+                  <Timestamp value={status.lastClip.timestamp} empty="No timestamp" />
                 </>
               ) : (
-                'Nenhum clipe salvo ainda'
+                'No clips saved yet'
               )}
             </dd>
           </div>
@@ -142,7 +142,7 @@ export function IntegrationStatus({ state, actions, onOpenSetup }) {
         {installation?.found && (
           <div className="integration-health-executable">
             <div>
-              <span>Executável encontrado</span>
+              <span>Executable found</span>
               <code title={installation.executablePath}>{installation.executablePath}</code>
             </div>
             <button
@@ -151,13 +151,11 @@ export function IntegrationStatus({ state, actions, onOpenSetup }) {
               onClick={actions.selectGameExecutable}
               disabled={locked}
               title={
-                state.recording || state.busy
-                  ? 'Pare a captura para localizar outro jogo.'
-                  : undefined
+                state.recording || state.busy ? 'Stop capture to locate another game.' : undefined
               }
             >
               <FolderSearch size={13} aria-hidden="true" />
-              Escolher outro executável
+              Choose another executable
             </button>
           </div>
         )}
@@ -165,8 +163,8 @@ export function IntegrationStatus({ state, actions, onOpenSetup }) {
 
       <div className="integration-health-footer">
         <p>
-          <Activity size={13} aria-hidden="true" />A imagem do jogo e os eventos são conexões
-          separadas. O automático depende dos dois.
+          <Activity size={13} aria-hidden="true" />
+          Game video and game events use separate connections. Automatic highlights need both.
         </p>
         <div className="integration-health-actions">
           {missingGame ? (
@@ -176,13 +174,11 @@ export function IntegrationStatus({ state, actions, onOpenSetup }) {
               onClick={actions.selectGameExecutable}
               disabled={locked}
               title={
-                state.recording || state.busy
-                  ? 'Pare a captura para localizar outro jogo.'
-                  : undefined
+                state.recording || state.busy ? 'Stop capture to locate another game.' : undefined
               }
             >
               <FolderSearch size={14} aria-hidden="true" />
-              Localizar {state.game === 'cs2' ? 'cs2.exe' : 'dota2.exe'}
+              Locate {state.game === 'cs2' ? 'cs2.exe' : 'dota2.exe'}
             </button>
           ) : (
             <button
@@ -192,18 +188,18 @@ export function IntegrationStatus({ state, actions, onOpenSetup }) {
               disabled={locked || !installation?.found}
               title={
                 state.recording || state.busy
-                  ? 'Pare a captura para alterar a configuração do jogo.'
+                  ? 'Stop capture to change the game configuration.'
                   : undefined
               }
             >
               <Wrench size={14} aria-hidden="true" />
-              {repairNeeded ? 'Conectar jogo' : 'Reparar configuração'}
+              {repairNeeded ? 'Connect game' : 'Repair configuration'}
             </button>
           )}
           {onOpenSetup && (
             <button type="button" className="integration-health-help" onClick={onOpenSetup}>
               <CircleHelp size={14} aria-hidden="true" />
-              Ver configuração <ChevronRight size={13} aria-hidden="true" />
+              View configuration <ChevronRight size={13} aria-hidden="true" />
             </button>
           )}
         </div>

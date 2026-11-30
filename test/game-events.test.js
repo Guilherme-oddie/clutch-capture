@@ -9,7 +9,7 @@ function dota(kills, overrides = {}) {
   return {
     provider: { appid: 570, timestamp: 10 },
     map: { matchid: '123', game_state: 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS' },
-    player: { steamid: LOCAL, name: 'Jogador', kills, activity: 'playing' },
+    player: { steamid: LOCAL, name: 'Player', kills, activity: 'playing' },
     ...overrides,
   };
 }
@@ -19,7 +19,7 @@ function cs(kills, overrides = {}) {
     provider: { appid: 730, steamid: LOCAL, timestamp: 10 },
     map: { name: 'de_dust2', round: 2, phase: 'live' },
     round: { phase: 'live' },
-    player: { steamid: LOCAL, name: 'Jogador', activity: 'playing', state: { round_kills: kills } },
+    player: { steamid: LOCAL, name: 'Player', activity: 'playing', state: { round_kills: kills } },
     ...overrides,
   };
 }
@@ -201,7 +201,7 @@ test('status reports local identity, goes stale and reset clears connection stat
   assert.deepEqual(detector.getStatus(), {
     connected: true,
     lastSeen: time,
-    playerName: 'Jogador',
+    playerName: 'Player',
     steamId: LOCAL,
     game: 'dota2',
     detectionStatus: 'baseline',
@@ -416,7 +416,7 @@ test('continuous hero-demo kills produce independent groups with one highest tie
   assert.equal(activity[0].timestamp, 1000);
   assert.equal(activity.at(-1).timestamp, 26_000);
   assert.ok(activity.every((event) => event.type === 'kill' && event.capture === false));
-  assert.ok(activity.every((event) => event.kills === 1 && event.label === 'Eliminação'));
+  assert.ok(activity.every((event) => event.kills === 1 && event.label === 'Kill'));
   assert.ok(
     activity.every(
       (event) =>
@@ -439,7 +439,7 @@ test('display-only activity deduplicates batched kills and never replays baselin
   assert.deepEqual(detector.ingest(dota(11)), []);
   assert.equal(activity.length, 1);
   assert.equal(activity[0].kills, 1);
-  assert.equal(activity[0].label, 'Eliminação');
+  assert.equal(activity[0].label, 'Kill');
   assert.deepEqual(detector.ingest(dota(11)), []);
   assert.deepEqual(detector.ingest(dota(20, { provider: { appid: 570, timestamp: 9 } })), []);
   assert.equal(activity.length, 1);

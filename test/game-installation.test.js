@@ -222,7 +222,7 @@ test('invalid credentials are rejected before a game/config directory is modifie
   await gameAt(gameRoot, 'cs2');
   await assert.rejects(
     installGameIntegration('cs2', 'invalid', { selectedPath: gameRoot, steamRoots: [] }),
-    /Token inválido/,
+    /Invalid token/,
   );
   await assert.rejects(fs.stat(path.join(gameRoot, 'game', 'csgo')), { code: 'ENOENT' });
 });

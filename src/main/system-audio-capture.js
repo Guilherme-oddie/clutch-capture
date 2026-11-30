@@ -31,8 +31,7 @@ export function createSystemAudioCapture({
   let active = null;
 
   const assertWindows = () => {
-    if (platform !== 'win32')
-      throw new Error('A seleção da saída de áudio está disponível no Windows.');
+    if (platform !== 'win32') throw new Error('Audio output selection is available on Windows.');
   };
   const getStatus = () => ({
     recording: Boolean(active?.ready && !active.stopping),
@@ -59,10 +58,9 @@ export function createSystemAudioCapture({
       try {
         child = forkProcess(['--list']);
         child.stderr?.on('data', () => {});
-        child.once('error', () => finish(new Error('Não foi possível listar as saídas de áudio.')));
+        child.once('error', () => finish(new Error('Could not list audio outputs.')));
         child.once('exit', () => {
-          if (!settled)
-            finish(new Error('O processo de áudio encerrou antes de listar as saídas.'));
+          if (!settled) finish(new Error('The audio process exited before listing outputs.'));
         });
         child.on('message', (message) => {
           if (message?.type === 'devices' && Array.isArray(message.devices)) {
@@ -76,17 +74,12 @@ export function createSystemAudioCapture({
             );
             finish(null, devices);
           } else if (message?.type === 'error') {
-            finish(
-              new Error(String(message.message || 'Não foi possível listar as saídas de áudio.')),
-            );
+            finish(new Error(String(message.message || 'Could not list audio outputs.')));
           }
         });
-        timer = setTimeout(
-          () => finish(new Error('A busca de saídas de áudio demorou demais.')),
-          5000,
-        );
+        timer = setTimeout(() => finish(new Error('The audio output search timed out.')), 5000);
       } catch {
-        finish(new Error('Não foi possível abrir o processo de áudio.'));
+        finish(new Error('Could not start the audio process.'));
       }
     });
   }
@@ -98,7 +91,7 @@ export function createSystemAudioCapture({
     entry.stopping = true;
     clearTimeout(entry.startTimer);
     clearTimeout(entry.ackTimer);
-    if (!entry.ready) entry.rejectStart(new Error('O início da captura de áudio foi cancelado.'));
+    if (!entry.ready) entry.rejectStart(new Error('Audio capture startup was cancelled.'));
     entry.stopPromise = new Promise((resolve, reject) => {
       let settled = false;
       let killRequested = false;
@@ -127,7 +120,7 @@ export function createSystemAudioCapture({
             settled = true;
             // Keep active/stopping and the exit listener: restart remains
             // blocked until this exact process actually exits.
-            reject(new Error('Não foi possível confirmar o encerramento do processo de áudio.'));
+            reject(new Error('Could not confirm that the audio process shut down.'));
           }, killTimeoutMs);
         }
       };
@@ -146,8 +139,8 @@ export function createSystemAudioCapture({
   async function start({ deviceKey, onPCM = () => {}, onError = () => {} } = {}) {
     assertWindows();
     if (!SYSTEM_AUDIO_DEVICE_KEY.test(deviceKey || ''))
-      throw new Error('Selecione uma saída de áudio válida.');
-    if (active) throw new Error('Uma captura de áudio já está ativa ou sendo finalizada.');
+      throw new Error('Select a valid audio output.');
+    if (active) throw new Error('An audio capture is already active or shutting down.');
     const entry = {
       sessionId: randomUUID(),
       deviceKey,
@@ -178,13 +171,12 @@ export function createSystemAudioCapture({
     try {
       entry.child = forkProcess(['--capture', deviceKey, entry.sessionId]);
       entry.child.stderr?.on('data', () => {});
-      entry.child.on('error', () => fail(new Error('O processo de áudio não pôde continuar.')));
+      entry.child.on('error', () => fail(new Error('The audio process could not continue.')));
       entry.child.once('exit', () => {
         entry.exited = true;
         clearTimeout(entry.startTimer);
         clearTimeout(entry.ackTimer);
-        if (!entry.stopping)
-          fail(new Error('A captura da saída de áudio foi encerrada inesperadamente.'));
+        if (!entry.stopping) fail(new Error('Audio output capture stopped unexpectedly.'));
       });
       entry.child.on('message', (message) => {
         if (entry.stopping || active !== entry || message?.sessionId !== entry.sessionId) return;
@@ -196,7 +188,7 @@ export function createSystemAudioCapture({
             message.sampleRate !== SYSTEM_AUDIO_SAMPLE_RATE ||
             message.channels !== SYSTEM_AUDIO_CHANNELS
           )
-            return fail(new Error('O dispositivo não iniciou no formato de áudio esperado.'));
+            return fail(new Error('The device did not start with the expected audio format.'));
           entry.ready = true;
           entry.deviceName = message.deviceName;
           clearTimeout(entry.startTimer);
@@ -219,29 +211,29 @@ export function createSystemAudioCapture({
             !Number.isSafeInteger(message.sequence) ||
             message.sequence <= entry.lastSequence
           )
-            return fail(new Error('O dispositivo enviou um bloco de áudio inválido.'));
+            return fail(new Error('The device sent an invalid audio packet.'));
           entry.flight = message.sequence;
           entry.lastSequence = message.sequence;
           entry.ackTimer = setTimeout(
-            () => fail(new Error('A gravação não confirmou o bloco de áudio a tempo.')),
+            () => fail(new Error('Recording did not acknowledge the audio packet in time.')),
             1250,
           );
           try {
             onPCM(message);
           } catch {
-            fail(new Error('Não foi possível entregar o áudio à gravação.'));
+            fail(new Error('Could not deliver audio to the recording.'));
           }
         } else if (message.type === 'error') {
-          fail(new Error(String(message.message || 'A saída de áudio foi interrompida.')));
+          fail(new Error(String(message.message || 'The audio output was interrupted.')));
         }
       });
       entry.startTimer = setTimeout(
-        () => fail(new Error('O dispositivo demorou demais para iniciar o áudio.')),
+        () => fail(new Error('The device timed out while starting audio.')),
         5000,
       );
     } catch {
       active = null;
-      rejectStart(new Error('Não foi possível abrir o processo de áudio.'));
+      rejectStart(new Error('Could not start the audio process.'));
     }
     return started;
   }

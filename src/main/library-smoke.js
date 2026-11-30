@@ -16,7 +16,7 @@ export async function runLibrarySmoke({ mainWindow, sourceClip }) {
     process.argv.includes('--worker-smoke-test') &&
       path.basename(userData).startsWith('clutch-smoke-') &&
       path.dirname(sourceClip.path) === clipsDir,
-    'O teste da biblioteca exige arquivos sintéticos isolados.',
+    'The library test requires isolated synthetic files.',
   );
   const checks = [];
   const fixtures = [];
@@ -25,7 +25,7 @@ export async function runLibrarySmoke({ mainWindow, sourceClip }) {
     const clip = {
       ...sourceClip,
       id,
-      label: `Teste Biblioteca ${suffix}`,
+      label: `Library Test ${suffix}`,
       sequenceKind: undefined,
       path: path.join(clipsDir, `highlight-${id}.mp4`),
       createdAt: new Date().toISOString(),
@@ -46,46 +46,46 @@ export async function runLibrarySmoke({ mainWindow, sourceClip }) {
   const card = (id) => `document.querySelector('[data-clip-id="${id}"]')`;
   const checkbox = (id) => `${card(id)}?.querySelector('input[type="checkbox"]')`;
   const refresh = () =>
-    run(`document.querySelector('button[aria-label="Atualizar biblioteca"]').click()`);
-  const batchButton = `Array.from(document.querySelectorAll('button')).find(button=>button.textContent.includes('Excluir selecionados'))`;
+    run(`document.querySelector('button[aria-label="Refresh library"]').click()`);
+  const batchButton = `Array.from(document.querySelectorAll('button')).find(button=>button.textContent.includes('Delete selected'))`;
   await run(
-    `Array.from(document.querySelectorAll('button')).find(button=>button.textContent.trim().startsWith('Meus highlights')).click()`,
+    `Array.from(document.querySelectorAll('button')).find(button=>button.textContent.trim().startsWith('My highlights')).click()`,
   );
   await until(
-    `Boolean(document.querySelector('button[aria-label="Atualizar biblioteca"]'))`,
-    'O botão Atualizar biblioteca não apareceu.',
+    `Boolean(document.querySelector('button[aria-label="Refresh library"]'))`,
+    'The Refresh library button did not appear.',
   );
   await refresh();
   await until(
     fixtures.map((clip) => `Boolean(${checkbox(clip.id)})`).join(' && '),
-    'Atualizar não importou os clipes sintéticos para a interface.',
+    'Refresh did not import the synthetic clips into the interface.',
   );
   checks.push('library-refresh-imports-files-in-ui');
   await run(
-    `Array.from(document.querySelectorAll('button')).find(button=>button.textContent.includes('Selecionar todos')).click()`,
+    `Array.from(document.querySelectorAll('button')).find(button=>button.textContent.includes('Select all')).click()`,
   );
   await until(
     `Array.from(document.querySelectorAll('.clip-card input[type="checkbox"]')).every(input=>input.checked)`,
-    'Selecionar todos não marcou os cards da biblioteca.',
+    'Select all did not check the library cards.',
   );
   await run(
-    `Array.from(document.querySelectorAll('button')).find(button=>button.textContent.includes('Limpar seleção')).click()`,
+    `Array.from(document.querySelectorAll('button')).find(button=>button.textContent.includes('Clear selection')).click()`,
   );
   await until(
     `Array.from(document.querySelectorAll('.clip-card input[type="checkbox"]')).every(input=>!input.checked)`,
-    'Limpar seleção não desmarcou os cards.',
+    'Clear selection did not uncheck the cards.',
   );
   checks.push('library-select-all-and-clear-in-ui');
   await run(`${checkbox(missing.id)}.click(); ${checkbox(removed.id)}.click()`);
   await until(
     `${checkbox(missing.id)}?.checked && ${checkbox(removed.id)}?.checked`,
-    'A seleção individual de replays não funcionou.',
+    'Individual highlight selection did not work.',
   );
   await unlink(missing.path);
   await refresh();
   await until(
-    `!${card(missing.id)} && ${checkbox(removed.id)}?.checked && !document.querySelector('button[aria-label="Atualizar biblioteca"]').disabled`,
-    'Atualizar não removeu o vídeo ausente ou perdeu a seleção do replay existente.',
+    `!${card(missing.id)} && ${checkbox(removed.id)}?.checked && !document.querySelector('button[aria-label="Refresh library"]').disabled`,
+    'Refresh did not remove the missing video or lost the existing highlight selection.',
   );
   await access(missing.path.replace(/\.mp4$/, '.json'));
   checks.push(
@@ -103,7 +103,7 @@ export async function runLibrarySmoke({ mainWindow, sourceClip }) {
   const moved = [];
   const waitForConfirmation = async (count) => {
     for (let attempt = 0; attempt < 80 && confirmations.length < count; attempt++) await wait(50);
-    assert(confirmations.length === count, 'A confirmação da exclusão não chegou pelo IPC.');
+    assert(confirmations.length === count, 'The deletion confirmation did not arrive through IPC.');
   };
   dialog.showMessageBox = async (_window, options) => {
     confirmations.push(options.message);
@@ -112,9 +112,9 @@ export async function runLibrarySmoke({ mainWindow, sourceClip }) {
   shell.trashItem = async (file) => {
     assert(
       fixtures.some((clip) => file === clip.path || file === clip.path.replace(/\.mp4$/, '.json')),
-      'O teste tentou mover um arquivo fora das fixtures sintéticas.',
+      'The test tried to move a file outside the synthetic fixtures.',
     );
-    if (failLocked && file === locked.path) throw new Error('Arquivo sintético ocupado.');
+    if (failLocked && file === locked.path) throw new Error('Synthetic file is busy.');
     await rename(file, path.join(fakeTrash, path.basename(file)));
     moved.push(file);
   };
@@ -122,17 +122,17 @@ export async function runLibrarySmoke({ mainWindow, sourceClip }) {
     await run(`${checkbox(locked.id)}.click()`);
     await until(
       `${checkbox(locked.id)}?.checked && !${batchButton}.disabled`,
-      'O botão de exclusão em lote não habilitou para dois replays.',
+      'The batch deletion button did not become available for two highlights.',
     );
     await run(`${batchButton}.click()`);
     await waitForConfirmation(1);
     await until(
       `!${batchButton}.disabled && ${checkbox(removed.id)}?.checked && ${checkbox(locked.id)}?.checked`,
-      'Cancelar a exclusão não preservou a seleção.',
+      'Canceling deletion did not preserve the selection.',
     );
     assert(
       confirmations.length === 1 && moved.length === 0,
-      'Cancelar apagou arquivos ou abriu mais de uma confirmação.',
+      'Canceling deleted files or opened more than one confirmation.',
     );
     await access(removed.path);
     await access(locked.path);
@@ -142,9 +142,9 @@ export async function runLibrarySmoke({ mainWindow, sourceClip }) {
     await waitForConfirmation(2);
     await until(
       `!${card(removed.id)} && ${checkbox(locked.id)}?.checked && !${batchButton}.disabled`,
-      'A exclusão parcial não preservou o replay com falha e sua seleção.',
+      'Partial deletion did not preserve the failed highlight and its selection.',
     );
-    assert(confirmations.length === 2, 'O lote abriu mais de uma confirmação.');
+    assert(confirmations.length === 2, 'The batch opened more than one confirmation.');
     await access(locked.path);
     await access(path.join(fakeTrash, path.basename(removed.path)));
     checks.push('library-batch-single-confirmation', 'library-batch-partial-failure-keeps-retry');
@@ -153,12 +153,12 @@ export async function runLibrarySmoke({ mainWindow, sourceClip }) {
     await waitForConfirmation(3);
     await until(
       `!${card(locked.id)} && Array.from(document.querySelectorAll('.clip-card input[type="checkbox"]')).every(input=>!input.checked)`,
-      'Repetir a exclusão não removeu o replay restante e limpou sua seleção.',
+      'Retrying deletion did not remove the remaining highlight and clear its selection.',
     );
     await access(sourceClip.path);
     assert(
       confirmations.length === 3 && moved.length === 4,
-      'O teste de lote moveu uma quantidade incorreta de arquivos.',
+      'The batch test moved an incorrect number of files.',
     );
     checks.push('library-batch-retry-removes-remaining-only');
     return { checks, confirmationCount: confirmations.length, movedFiles: moved.length };

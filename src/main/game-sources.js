@@ -2,7 +2,7 @@ import { isGameWindow } from '../core/settings.js';
 
 /** Enumerate only game windows, without acquiring thumbnail frames. */
 export async function listGameSources(desktopCapturer, game) {
-  if (game !== 'dota2' && game !== 'cs2') throw new RangeError('Jogo inválido.');
+  if (game !== 'dota2' && game !== 'cs2') throw new RangeError('Invalid game.');
   const sources = await desktopCapturer.getSources({
     types: ['window'],
     thumbnailSize: { width: 0, height: 0 },

@@ -12,7 +12,7 @@ import { normalizeSettings } from '../src/core/settings.js';
 
 const headset = {
   id: 130,
-  name: 'Fones de ouvido (Headset)',
+  name: 'Headphones (Headset)',
   outputChannels: 2,
   inputChannels: 0,
   isDefaultOutput: true,
@@ -95,14 +95,14 @@ function packet(sessionId, sequence = 1) {
 }
 
 test('output enumeration never lists microphones and identities survive numeric ID changes', () => {
-  const mic = { id: 131, name: 'Microfone', inputChannels: 1, outputChannels: 0 };
+  const mic = { id: 131, name: 'Microphone', inputChannels: 1, outputChannels: 0 };
   const outputs = outputDevices([headset, speaker, mic]);
   assert.equal(outputs.length, 2);
   assert.equal(outputs[0].isDefault, true);
   assert.equal(outputDeviceKey({ ...headset, id: 999 }), key);
   assert.equal(resolveOutputDevice([{ ...headset, id: 999 }, mic], key).id, 999);
-  assert.throws(() => resolveOutputDevice([mic], key), /não está disponível/);
-  assert.throws(() => resolveOutputDevice([headset, { ...headset, id: 999 }], key), /mesmo nome/);
+  assert.throws(() => resolveOutputDevice([mic], key), /unavailable/);
+  assert.throws(() => resolveOutputDevice([headset, { ...headset, id: 999 }], key), /same name/);
   assert.equal(
     outputDevices([headset, { ...headset, id: 999 }]).every((d) => !d.available),
     true,
@@ -145,7 +145,7 @@ test('device listing and capture live in owned helper processes without default-
   assert.equal(state.deviceName, headset.name);
   assert.equal(state.recording, true);
   assert.deepEqual(child.args.slice(0, 2), ['--capture', key]);
-  await assert.rejects(f.service.start({ deviceKey: key }), /já está ativa/);
+  await assert.rejects(f.service.start({ deviceKey: key }), /already active/);
   await f.service.stop();
   assert.equal(child.exits, 1);
   assert.equal(f.service.getStatus().recording, false);
@@ -169,7 +169,7 @@ test('PCM requires matching session, increasing sequence and receiver acknowledg
   f.service.ack({ sessionId, sequence: 2 });
   child.emit('message', packet(sessionId, 1));
   assert.equal(f.errors.length, 1);
-  assert.match(f.errors[0].message, /bloco de áudio inválido/);
+  assert.match(f.errors[0].message, /invalid audio packet/);
   await f.service.stop();
 });
 
@@ -184,7 +184,7 @@ test('another in-flight block, oversized data and driver failure stop the owned 
     if (failure === 'oversize')
       child.emit('message', { ...packet(sessionId), pcm: new Uint8Array(7688), frames: 961 });
     if (failure === 'driver')
-      child.emit('message', { type: 'error', sessionId, message: 'Saída desconectada.' });
+      child.emit('message', { type: 'error', sessionId, message: 'Output disconnected.' });
     assert.equal(f.errors.length, 1);
     await f.service.stop();
     assert.equal(child.exits, 1);
@@ -200,7 +200,7 @@ test('helper crash fails capture and a cancelled startup cannot later become act
   assert.equal(f.service.getStatus().recording, false);
   const pending = f.service.start({ deviceKey: key });
   const cancelled = f.children.at(-1);
-  const rejected = assert.rejects(pending, /cancelado/);
+  const rejected = assert.rejects(pending, /cancelled/);
   await f.service.stop();
   await rejected;
   cancelled.emit('message', {
@@ -226,7 +226,7 @@ test('hard kill does not release ownership or resolve stop before the delayed ex
   assert.equal(child.killCalls, 1);
   assert.equal(completed, false);
   assert.equal(f.service.getStatus().sessionId, sessionId);
-  await assert.rejects(f.service.start({ deviceKey: key }), /sendo finalizada/);
+  await assert.rejects(f.service.start({ deviceKey: key }), /shutting down/);
   child.emit('exit', 1);
   await stopping;
   assert.equal(completed, true);
@@ -236,11 +236,11 @@ test('hard kill does not release ownership or resolve stop before the delayed ex
 test('unconfirmed hard kill rejects stop and keeps restart blocked until an eventual exit', async () => {
   const f = fixture({ stopExits: false, killExits: false, stopTimeoutMs: 5, killTimeoutMs: 5 });
   const { child, sessionId } = await f.begin();
-  await assert.rejects(f.service.stop(), /confirmar o encerramento/);
+  await assert.rejects(f.service.stop(), /confirm that the audio process shut down/);
   assert.equal(child.killCalls, 1);
   assert.equal(f.service.getStatus().sessionId, sessionId);
   assert.equal(f.service.ack({ sessionId, sequence: 1 }), false);
-  await assert.rejects(f.service.start({ deviceKey: key }), /sendo finalizada/);
+  await assert.rejects(f.service.start({ deviceKey: key }), /shutting down/);
   child.emit('exit', 1);
   assert.equal(f.service.getStatus().sessionId, '');
   await f.service.stop();

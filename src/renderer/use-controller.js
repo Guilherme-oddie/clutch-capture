@@ -59,7 +59,7 @@ export function useController() {
     if (bridge) return true;
     patch({
       notice:
-        'Esta é a prévia da interface. Abra o aplicativo desktop com npm run dev para capturar o jogo.',
+        'This is an interface preview. Open the desktop app with npm run dev to capture your game.',
     });
     return false;
   };
@@ -193,7 +193,7 @@ export function useController() {
           .filter((device) => device.kind === 'videoinput' && device.deviceId)
           .map((device, index) => ({
             deviceId: device.deviceId,
-            label: device.label || `Câmera ${index + 1}`,
+            label: device.label || `Camera ${index + 1}`,
           })),
         microphones: devices
           .filter(
@@ -204,7 +204,7 @@ export function useController() {
           )
           .map((device, index) => ({
             deviceId: device.deviceId,
-            label: device.label || `Microfone ${index + 1}`,
+            label: device.label || `Microphone ${index + 1}`,
           })),
       });
     } catch (error) {
@@ -260,11 +260,11 @@ export function useController() {
       return await navigator.mediaDevices.getUserMedia(getCameraConstraints(config));
     } catch (error) {
       const detail = ['NotAllowedError', 'SecurityError'].includes(error.name)
-        ? 'Permita o acesso à câmera para o Clutch Capture no Windows.'
+        ? 'Allow Clutch Capture to access the camera in Windows.'
         : ['NotFoundError', 'OverconstrainedError'].includes(error.name)
-          ? 'Atualize a lista e escolha uma câmera conectada, ou use a câmera padrão.'
-          : 'Confira se outro aplicativo está usando a câmera e tente novamente.';
-      throw new Error(`Não foi possível abrir a câmera. ${detail}`);
+          ? 'Refresh the list and select a connected camera, or use the default camera.'
+          : 'Check whether another app is using the camera and try again.';
+      throw new Error(`Could not open the camera. ${detail}`);
     }
   }
 
@@ -306,7 +306,7 @@ export function useController() {
         () => {
           if (cameraPreview.current === active) {
             stopCameraPreview();
-            fail(new Error('A câmera foi desconectada ou interrompida.'));
+            fail(new Error('The camera was disconnected or interrupted.'));
           }
         },
         { once: true },
@@ -393,9 +393,9 @@ export function useController() {
       patch({
         clips: result.clips,
         notice:
-          `Biblioteca atualizada. ${count} ${count === 1 ? 'replay disponível' : 'replays disponíveis'}.` +
+          `Library refreshed. ${count} ${count === 1 ? 'highlight available' : 'highlights available'}.` +
           (removed
-            ? ` ${removed} ${removed === 1 ? 'arquivo ausente removido' : 'arquivos ausentes removidos'} da lista.`
+            ? ` ${removed} ${removed === 1 ? 'missing file removed' : 'missing files removed'} from the list.`
             : ''),
       });
       return result;
@@ -421,10 +421,10 @@ export function useController() {
       patch({
         notice:
           (deletedCount
-            ? `${deletedCount} ${deletedCount === 1 ? 'replay movido' : 'replays movidos'} para a Lixeira.`
+            ? `${deletedCount} ${deletedCount === 1 ? 'highlight moved' : 'highlights moved'} to the Recycle Bin.`
             : '') + (warnings ? ` ${warnings}` : ''),
         error: failedCount
-          ? `${failedCount} ${failedCount === 1 ? 'replay não pôde ser excluído' : 'replays não puderam ser excluídos'}. ${result.failed[0].message}`
+          ? `${failedCount} ${failedCount === 1 ? 'highlight could not be deleted' : 'highlights could not be deleted'}. ${result.failed[0].message}`
           : '',
       });
       return result;
@@ -442,7 +442,8 @@ export function useController() {
     patch({ deletingClipId: id, deletingClipIds: [id], error: '', notice: '' });
     try {
       const result = await bridge.deleteClip(id);
-      if (result.deleted) patch({ notice: result.warning || 'Highlight movido para a Lixeira.' });
+      if (result.deleted)
+        patch({ notice: result.warning || 'Highlight moved to the Recycle Bin.' });
       return result;
     } catch (error) {
       fail(error);
@@ -466,7 +467,7 @@ export function useController() {
       return;
     const sourceId = current.current.sourceId;
     if (!sourceId)
-      return fail(new Error('Abra o jogo, atualize as janelas e selecione a janela do jogo.'));
+      return fail(new Error('Open the game, refresh the windows, and select your game window.'));
     const active = { stopping: false, startPromise: null, stopPromise: null };
     capture.current = active;
     stopCameraPreview();
@@ -543,7 +544,9 @@ export function useController() {
         if (!needDesktop()) return;
         try {
           await bridge.triggerHighlight();
-          patch({ notice: 'Jogada marcada. O clipe será salvo após os segundos seguintes.' });
+          patch({
+            notice: 'Play marked. The clip will be saved after the post-play recording period.',
+          });
         } catch (error) {
           fail(error);
         }
@@ -573,7 +576,7 @@ export function useController() {
           const result = await bridge.exportGsiConfig();
           if (!result.canceled)
             patch({
-              notice: `Configuração exportada. Coloque o arquivo em ${result.configPath} dentro da pasta do jogo e reinicie o jogo.${result.launchOption ? ` No Steam, adicione ${result.launchOption} às opções de inicialização.` : ''}`,
+              notice: `Configuration exported. Place the file in ${result.configPath} inside the game folder and restart the game.${result.launchOption ? ` In Steam, add ${result.launchOption} to the launch options.` : ''}`,
             });
         } catch (error) {
           fail(error);

@@ -38,7 +38,7 @@ test('a recent authenticated packet, local counter and recording confirm automat
   assert.equal(result.tone, 'success');
   assert.equal(result.lastPacketAgeSeconds, 1);
   assert.ok(result.steps.slice(0, 4).every((step) => step.state === 'ok'));
-  assert.match(result.detail, /próximo multikill/);
+  assert.match(result.detail, /next multikill/);
 });
 
 test('a saved configuration or stale connected flag cannot hide missing authenticated data', () => {
@@ -57,7 +57,7 @@ test('a later authentication rejection overrides a recently connected detector',
   const result = describeIntegrationStatus(state, NOW);
   assert.equal(result.tone, 'error');
   assert.equal(result.code, 'request-rejected');
-  assert.match(result.detail, /outra configuração/);
+  assert.match(result.detail, /different configuration/);
   assert.equal(result.steps[1].state, 'error');
   assert.equal(result.steps[2].state, 'waiting');
 });
@@ -68,7 +68,7 @@ test('transport, player and recording are independent stages with actionable rea
   const waiting = describeIntegrationStatus(menu, NOW);
   assert.equal(waiting.code, 'waiting-player');
   assert.equal(waiting.steps[1].state, 'ok');
-  assert.match(waiting.detail, /demonstração/);
+  assert.match(waiting.detail, /demo/);
   assert.equal(describeIntegrationStatus(ready({ recording: false }), NOW).code, 'capture-stopped');
   const stoppedServer = ready();
   stoppedServer.gsi.listening = false;
@@ -79,10 +79,10 @@ test('buffering permits short clips while a marked clip explains its pending wor
   const filling = describeIntegrationStatus(ready({ bufferSeconds: 3 }), NOW);
   assert.equal(filling.code, 'buffering');
   assert.equal(filling.tone, 'success');
-  assert.match(filling.detail, /menos contexto/);
+  assert.match(filling.detail, /less pre-event context/);
   const pending = describeIntegrationStatus(ready({ pendingCount: 2 }), NOW);
   assert.equal(pending.code, 'highlight-pending');
-  assert.match(pending.detail, /2 highlights.*segundos posteriores/);
+  assert.match(pending.detail, /2 highlights.*post-event window/);
 });
 
 test('queue rejection and trigger failures remain visible without leaking raw errors', () => {
@@ -132,7 +132,7 @@ test('the last event and automatic save are scoped to this game and omit private
 test('manual clips cannot pretend that automatic highlights were saved', () => {
   const result = describeIntegrationStatus(
     ready({
-      clips: [{ game: 'dota2', label: 'Jogada marcada', createdAt: new Date(NOW).toISOString() }],
+      clips: [{ game: 'dota2', label: 'Manual highlight', createdAt: new Date(NOW).toISOString() }],
       events: [
         { game: 'dota2', type: 'manual', timestamp: NOW },
         { game: 'dota2', type: 'unknown', timestamp: NOW },
@@ -195,8 +195,8 @@ test('missing game or configuration waits for installation rather than claiming 
       NOW,
     );
     assert.equal(result.steps[0].state, 'waiting');
-    assert.ok(!result.steps[0].detail.includes('difere'));
-    assert.match(result.steps[0].detail, /Localize|não está instalada/);
+    assert.ok(!result.steps[0].detail.includes('differs'));
+    assert.match(result.steps[0].detail, /Locate|not installed/);
   }
 });
 
@@ -233,7 +233,7 @@ test('an old automatic clip stays in history but cannot confirm saving in a new 
   const history = describeIntegrationStatus(state, NOW);
   assert.equal(history.lastClip.timestamp, NOW - 1000);
   assert.equal(history.steps[4].state, 'waiting');
-  assert.match(history.steps[4].detail, /outra captura/);
+  assert.match(history.steps[4].detail, /another capture/);
   state.automaticHighlights.lastSavedAt = NOW - 100;
   const current = describeIntegrationStatus(state, NOW);
   assert.equal(current.steps[4].state, 'ok');
@@ -259,7 +259,7 @@ test('reopening the app keeps automatic clip history without confirming an unkno
     );
     assert.equal(result.lastClip.timestamp, NOW - 1000, 'history remains visible');
     assert.equal(result.steps[4].state, 'waiting');
-    assert.match(result.steps[4].detail, /outra captura/);
+    assert.match(result.steps[4].detail, /another capture/);
   }
 });
 

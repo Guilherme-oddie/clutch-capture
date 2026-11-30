@@ -32,7 +32,7 @@ test('unsupported MP4 or an explicit compatibility retry selects VP8 with a visi
     selectRecordingFormat({ isTypeSupported: (mime) => mime === 'video/webm' }).mimeType,
     'video/webm',
   );
-  assert.throws(() => selectRecordingFormat({ isTypeSupported: () => false }), /codificador/);
+  assert.throws(() => selectRecordingFormat({ isTypeSupported: () => false }), /encoder/);
   assert.throws(() => selectRecordingFormat(), TypeError);
 });
 
