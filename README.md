@@ -110,7 +110,7 @@ After deleting videos directly in the folder, click **Refresh library** in **My 
 
 ## Current release and limitations
 
-Version **0.6.5** standardizes the interface, messages, documentation, and repository guidance in English. It retains version 0.6.4's batch deletion and disk refresh, version 0.6.3's bounded resolution/UI/export work, and version 0.6.2's preservation of frame timestamps.
+Version **0.6.6** prepares the cached FFmpeg encoder before live media sources and MediaRecorder start, avoiding overlap with the initial NVENC probe. This preserves the selected video and webcam quality; sustained CS2 FPS still requires a controlled gameplay comparison. It retains version 0.6.5's English interface and repository documentation, version 0.6.4's batch deletion and disk refresh, version 0.6.3's bounded resolution/UI/export work, and version 0.6.2's preservation of frame timestamps.
 
 The dashboard sleeps while hidden/minimized and catches up when restored. Library/activity collections are sent only when changed; the overlay receives a small capture summary. Export decoding uses two threads and requests below-normal CPU priority. Temporary MP4 segments skip progressive-playback index relocation; final clips keep it.
 
