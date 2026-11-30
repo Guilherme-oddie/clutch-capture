@@ -41,7 +41,9 @@ The explicit CPU compatibility mode forces MediaRecorder VP8 and software x264. 
 
 All MediaRecorder bytes are sent in order, including the initial headers. Each IPC message contains up to 1 MiB, with backpressure and a pending-byte limit. Retaining only blobs near the event or restarting the container for every chunk is not valid.
 
-`recordingStartedAt` anchors events to the actual MediaRecorder start, even when the encoder probe or backend preparation finishes later. The main process and engine validate this timestamp. Stopping during the probe cancels startup and waits for cleanup, preventing an encoder from running without a producer.
+Capture preparation completes the cached FFmpeg encoder probe before the worker opens media sources or starts MediaRecorder. This avoids running the first NVENC probe alongside live composition/encoding and accumulating chunks while that probe finishes. Source selection is validated before the probe and capture generation is checked again afterward, including the synthetic test path. Backend startup still checks the same cache for callers that use the engine directly.
+
+`recordingStartedAt` anchors events to the actual MediaRecorder start, even when backend preparation finishes later. The main process and engine validate this timestamp. Stopping during an engine startup probe cancels startup and waits for cleanup, preventing an encoder from running without a producer.
 
 ## Export and cleanup
 

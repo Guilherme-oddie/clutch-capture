@@ -26,7 +26,7 @@ export function selectRecordingFormat({
 export function* splitRecordingChunk(bytes, maxBytes = MAX_CAPTURE_CHUNK_BYTES) {
   if (!(bytes instanceof Uint8Array)) throw new TypeError('The video chunk must contain bytes.');
   if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_CAPTURE_CHUNK_BYTES)
-    throw new RangeError('O tamanho de cada bloco deve ficar entre 1 byte e 1 MiB.');
+    throw new RangeError('Each chunk must contain between 1 byte and 1 MiB.');
   for (let offset = 0; offset < bytes.byteLength; offset += maxBytes)
     yield bytes.subarray(offset, Math.min(bytes.byteLength, offset + maxBytes));
 }

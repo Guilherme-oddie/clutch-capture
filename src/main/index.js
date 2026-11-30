@@ -613,15 +613,18 @@ function installHandlers() {
   handleCapture('audio:ack', (metadata) => systemAudioCapture.ack(metadata));
   handleCapture('capture:prepare', async (id) => {
     if (engine.getStatus().recording) throw new Error('A capture is already active.');
-    if (workerSmoke && id === 'synthetic-dota') {
-      selectedSource = { id };
-      return true;
-    }
     const generation = captureGeneration;
-    const sources = await gameSources();
+    const sources = workerSmoke && id === 'synthetic-dota' ? [{ id }] : await gameSources();
     if (generation !== captureGeneration) throw new Error('Capture preparation was cancelled.');
-    selectedSource = sources.find((source) => source.id === id) || null;
-    if (!selectedSource) throw new Error('Open the game and select its window again.');
+    const source = sources.find((item) => item.id === id);
+    if (!source) {
+      selectedSource = null;
+      throw new Error('Open the game and select its window again.');
+    }
+    // Probe before the worker opens media sources or starts producing encoded chunks.
+    await engine.prepareEncoder({ videoEncoder: settings.videoEncoder });
+    if (generation !== captureGeneration) throw new Error('Capture preparation was cancelled.');
+    selectedSource = source;
     return true;
   });
   handleCapture('capture:start', async (options = {}) => {
