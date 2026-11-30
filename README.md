@@ -22,17 +22,21 @@ npm start
 
 ## Primeira configuração
 
-1. Escolha Dota 2 ou CS2. Em **Conectar meu jogo**, exporte `gamestate_integration_clutch_capture.cfg`.
-2. Coloque o arquivo na pasta do jogo:
+1. Escolha Dota 2 ou CS2. No painel **Integração**, clique **Verificar integração**. O app encontra as bibliotecas Steam e o executável, inclusive em outros discos; se necessário, use **Localizar executável**.
+2. Clique **Conectar jogo** ou **Reparar configuração** para instalar somente `gamestate_integration_clutch_capture.cfg`. A exportação manual continua disponível em **Ver configuração**, com os destinos:
    - Dota 2: `game/dota/cfg/gamestate_integration/`.
    - CS2: `game/csgo/cfg/`.
 3. Para Dota 2, adicione `-gamestateintegration` nas opções de inicialização do jogo no Steam.
 4. Reinicie o jogo e use **janela sem bordas**. Em **JANELA DO JOGO**, clique **Atualizar**, escolha a janela e clique **Iniciar captura**.
-5. Espere o buffer acumular contexto. Multikills recebidas do jogo geram clipes automaticamente; `Ctrl+Shift+F8` marca uma jogada manualmente.
+5. Confira o painel: **Automático ativo** exige dados autenticados recentes, abates do jogador e captura ativa. Espere o buffer acumular contexto. Multikills recebidas do jogo geram clipes automaticamente; `Ctrl+Shift+F8` marca uma jogada manualmente.
 
-A exportação abre uma caixa de diálogo e não instala a configuração automaticamente. Os endpoints usam `127.0.0.1:27654` para Dota e `127.0.0.1:27655` para CS2. O arquivo inclui um token local: não o publique nem envie ao GitHub.
+A instalação pelo painel escreve o arquivo na instalação verificada; a opção de exportar apenas salva uma cópia onde você escolher. Reabra o jogo depois de instalar ou reparar. Os endpoints usam `127.0.0.1:27654` para Dota e `127.0.0.1:27655` para CS2. O arquivo inclui um token local: não o publique nem envie ao GitHub.
 
 Se a lista estiver vazia, confira o jogo selecionado e deixe sua janela aberta, sem minimizar. Nesta versão, a tela cheia exclusiva pode retirar o jogo da lista ao alternar para o app. A busca lista janelas sem capturar miniaturas e informa quando está carregando ou quando não encontrou uma janela.
+
+No CS2, use **Configurações → Vídeo → Modo de exibição → Tela cheia em janela**. Em **Tela cheia**, o jogo pode se minimizar ao voltar ao Clutch e ficar fora da lista. A lista atualiza ao retornar ao app; eventos simultâneos de foco/visibilidade compartilham a mesma busca. Durante captura, preparação ou teste de câmera, a enumeração fica suspensa. Se há dados do CS2 chegando e nenhuma janela encontrada, o app destaca esse ajuste de vídeo.
+
+O executável instalado e a janela aberta são verificações diferentes. Encontrar `cs2.exe` confirma a instalação; a janela precisa estar aberta para entrar na lista de captura. O painel separa configuração instalada, dados autenticados, abates locais, buffer e salvamento. Mostra os horários do último sinal, evento e clipe automático; clipes manuais ou de outra sessão não comprovam o automático da captura atual. Falhas de autenticação, fila cheia e falhas de exportação ficam visíveis. A confirmação depende dos dados reais enviados pelo jogo, sem leitura de memória ou injeção.
 
 ## Preferências iniciais
 
@@ -98,9 +102,13 @@ Marcações manuais são independentes. Os eventos intermediários continuam apa
 
 Use **Excluir** no card, na visão geral ou em **Meus highlights**. O app pede confirmação e move o MP4 e seus metadados para a Lixeira do Windows. Cancelar mantém o clipe; erros ao mover o vídeo preservam sua entrada na biblioteca.
 
+Para excluir vários de uma vez, abra **Meus highlights**, marque os cards ou use **Selecionar todos** e clique em **Excluir selecionados (N)**. Uma única confirmação informa a quantidade. Se algum arquivo estiver ocupado, o app mantém esse replay selecionado para tentar novamente e informa os que foram excluídos.
+
+Se você apagar vídeos diretamente na pasta, clique em **Atualizar biblioteca**, em **Meus highlights**, ou em **Atualizar**, ao lado de **Últimos highlights** na visão geral. O app confere a pasta, retira da lista os replays cujos vídeos não existem mais e carrega os clipes válidos encontrados. Essa atualização não apaga arquivos da pasta.
+
 ## Estado desta versão
 
-Versão 0.5.1: novas sequências após Rampage sem exigir uma pausa na demonstração, composição sem redesenhos repetidos e escolha explícita entre 1080p e 720p. Mantém saída de áudio do PC selecionável por WASAPI, prévia 1280 × 720 com até 12 FPS, captura em processo separado, buffer H.264/AAC, exportação NVENC, webcam e overlay. Os níveis da mesma sequência continuam gerando somente o maior resultado. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da carga do PC.
+Versão 0.6.4: seleção múltipla para exclusão com uma confirmação por lote e atualização da biblioteca para refletir arquivos removidos manualmente. Preserva as otimizações da 0.6.3: o limite escolhido de 720p/1080p também é aplicado sem webcam quando a fonte do Windows envia uma imagem maior. O dashboard deixa de receber estados periódicos quando minimizado ou oculto e recupera o estado atual ao voltar. A biblioteca e a atividade só são reenviadas quando mudam; o overlay recebe apenas seu resumo de captura. Exportações usam prioridade de CPU abaixo da normal, quando permitida pelo sistema, e duas threads de decodificação. Segmentos temporários dispensam a reorganização de MP4 usada para reprodução progressiva; os clipes finais mantêm esse recurso. Essas mudanças preservam os tempos dos quadros corrigidos na 0.6.2, a captura em processo separado e o limite de duas imagens em processamento. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da fonte e da carga do PC.
 
 - Dota: inferência de double/triple/ultra/rampage pelo aumento de eliminações em uma janela de 18 segundos. É uma heurística e pode diferir do anúncio oficial.
 - CS2: double/triple/4K/ace a partir das eliminações do jogador local na rodada.

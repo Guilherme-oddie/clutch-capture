@@ -37,12 +37,13 @@ export async function createRecordingStream({
       }
     }
     const inputVideo = displayStream.getVideoTracks()[0].getSettings?.() || {};
+    const maxWidth = settings.videoResolution === '720p' ? 1280 : 1920;
+    const maxHeight = settings.videoResolution === '720p' ? 720 : 1080;
     const resizeVideo =
-      settings.videoResolution === '720p' &&
-      (!inputVideo.width ||
-        !inputVideo.height ||
-        inputVideo.width > 1280 ||
-        inputVideo.height > 720);
+      !inputVideo.width ||
+      !inputVideo.height ||
+      inputVideo.width > maxWidth ||
+      inputVideo.height > maxHeight;
     if (settings.webcamEnabled || resizeVideo) {
       // Enforce the selected limit even when a Windows source ignores its
       // display-capture constraints. Already bounded video can pass straight through.

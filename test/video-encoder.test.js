@@ -1,13 +1,52 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { constants, getPriority } from 'node:os';
 import {
   bufferInputArgs,
+  lowerExportPriority,
   markVideoEncoderUnavailable,
   probeNvenc,
   selectVideoEncoder,
   videoEncoderArgs,
 } from '../src/main/video-encoder.js';
+
+test('export scheduling ignores invalid PIDs and treats operating system failures as nonfatal', () => {
+  let calls = 0;
+  const applyPriority = () => {
+    calls++;
+    throw new Error('Access denied or process already exited');
+  };
+  for (const pid of [0, -1, undefined, NaN, 1.5, '123']) {
+    assert.equal(lowerExportPriority(pid, { applyPriority }), false);
+  }
+  assert.equal(calls, 0, 'invalid PIDs must not change the current process priority');
+  assert.equal(lowerExportPriority(123, { applyPriority }), false);
+  assert.equal(calls, 1, 'an OS scheduling failure must remain best-effort');
+});
+
+test('export priority is lowered on a child process without changing its parent', async () => {
+  const parentPriority = getPriority();
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+    windowsHide: true,
+    shell: false,
+    stdio: 'ignore',
+  });
+  const closed = new Promise((resolve) => child.once('close', resolve));
+  try {
+    await new Promise((resolve, reject) => {
+      child.once('spawn', resolve);
+      child.once('error', reject);
+    });
+    assert.equal(lowerExportPriority(child.pid), true);
+    assert.equal(getPriority(child.pid), constants.priority.PRIORITY_BELOW_NORMAL);
+    assert.equal(getPriority(), parentPriority);
+  } finally {
+    child.kill();
+    await closed;
+  }
+});
 
 test('fragmented MP4 buffering only copies H.264 and AAC with no video encoding flags', () => {
   const args = bufferInputArgs({ recordingFormat: 'mp4-h264', encoder: 'h264_nvenc', fps: 60 });

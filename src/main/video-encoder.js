@@ -1,6 +1,21 @@
 import { spawn } from 'node:child_process';
+import { constants, setPriority } from 'node:os';
 
 const encoderCache = new Map();
+
+/** Exporting a saved clip can yield CPU time without slowing the live capture. */
+export function lowerExportPriority(pid, { applyPriority = setPriority } = {}) {
+  // Never accept 0: os.setPriority(0, ...) would change the application's priority.
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    applyPriority(pid, constants.priority.PRIORITY_BELOW_NORMAL);
+    return true;
+  } catch {
+    // Windows may deny the change, or the short export may already have exited.
+    // Scheduling is best-effort and must not turn a valid clip into a failure.
+    return false;
+  }
+}
 
 export function videoEncoderArgs(encoder, { quality = 23, fps, segmentSeconds = 2 } = {}) {
   const args =

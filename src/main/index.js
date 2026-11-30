@@ -11,7 +11,7 @@ import {
   session,
   shell,
 } from 'electron';
-import { access, mkdir, readFile, readdir, writeFile, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -27,10 +27,12 @@ import { GameEventDetector } from '../core/game-events.js';
 import { createGsiServer } from './gsi-server.js';
 import { CaptureEngine } from './capture-engine.js';
 import { createHighlightErrorReporter } from './highlight-errors.js';
+import { inspectGameInstallation, installGameIntegration } from './game-installation.js';
 import { listGameSources } from './game-sources.js';
-import { trashHighlight } from './highlight-files.js';
+import { createClipLibrary } from './clip-library.js';
 import { createCaptureHost } from './capture-host.js';
 import { createSystemAudioCapture } from './system-audio-capture.js';
+import { createUiStatePublisher, overlayState } from './ui-state.js';
 import {
   CAPTURE_PREVIEW_MAX_BYTES,
   CAPTURE_PREVIEW_MIN_INTERVAL_MS,
@@ -54,6 +56,7 @@ let mainWindow, overlayWindow, engine, clipsDir, settingsFile, authToken;
 let settings = { ...DEFAULT_SETTINGS };
 let selectedSource = null;
 let clips = [];
+let clipLibrary;
 let blocker = null;
 let closing = false;
 let statusTimer;
@@ -66,16 +69,84 @@ let previewRequested = true;
 let lastPreviewAt = 0;
 let captureGeneration = 0;
 let persistenceTail = Promise.resolve();
-const deletingClips = new Set();
 const detectors = new Map();
 const gsiServers = [];
 const serverStatuses = new Map();
-const events = [];
+let events = [];
+const gameInstallations = new Map();
+const installationRequests = new Map();
+const installationEpochs = new Map();
+const automaticHighlights = new Map();
+let integrationOperations = 0;
+let gameConfigurationMutation = false;
 const systemAudioCapture = createSystemAudioCapture();
+const uiStatePublisher = createUiStatePublisher();
+
+function automaticState(game, patch = {}) {
+  const value = { ...automaticHighlights.get(game), ...patch };
+  automaticHighlights.set(game, value);
+  return value;
+}
+
+async function inspectInstallation(game, selectedPath = settings.gameExecutablePaths[game]) {
+  const epoch = installationEpochs.get(game) || 0;
+  const key = `${game}:${epoch}:${selectedPath}`;
+  if (installationRequests.has(key)) return installationRequests.get(key);
+  const operation = inspectGameInstallation(game, { token: authToken, selectedPath })
+    .then((value) => {
+      if (
+        gameConfigurationMutation ||
+        (installationEpochs.get(game) || 0) !== epoch ||
+        settings.gameExecutablePaths[game] !== selectedPath
+      )
+        return value;
+      const previous = gameInstallations.get(game);
+      gameInstallations.set(game, { ...value, installedAt: previous?.installedAt || null });
+      return value;
+    })
+    .finally(() => installationRequests.delete(key));
+  installationRequests.set(key, operation);
+  return operation;
+}
+
+function invalidateInstallation(game) {
+  installationEpochs.set(game, (installationEpochs.get(game) || 0) + 1);
+}
+
+async function mutateIntegration(callback) {
+  if (gameConfigurationMutation) throw new Error('Aguarde a configuração do jogo terminar.');
+  if (engine.isBusy() || captureStarting || captureStopping)
+    throw new Error('Pare a captura antes de alterar a integração do jogo.');
+  const game = settings.game;
+  gameConfigurationMutation = true;
+  invalidateInstallation(game);
+  try {
+    return await integrationAction(callback);
+  } finally {
+    invalidateInstallation(game);
+    gameConfigurationMutation = false;
+  }
+}
+
+async function integrationAction(callback) {
+  integrationOperations++;
+  updateState();
+  try {
+    await callback();
+  } finally {
+    integrationOperations--;
+    updateState();
+  }
+  return publicState();
+}
 
 function send(channel, value) {
-  for (const win of [mainWindow, overlayWindow]) {
-    if (win && !win.isDestroyed()) win.webContents.send(channel, value);
+  if (channel === 'app:state') {
+    uiStatePublisher.publish({ dashboard: mainWindow, overlay: overlayWindow }, value);
+  } else {
+    for (const win of [mainWindow, overlayWindow]) {
+      if (win && !win.isDestroyed()) win.webContents.send(channel, value);
+    }
   }
   const worker = captureHost?.getWindow();
   if (worker && !worker.isDestroyed() && ['app:state', 'app:error'].includes(channel)) {
@@ -103,7 +174,9 @@ function publicState() {
   const detector = detectors.get(settings.game);
   const gsi = { ...(detector?.getStatus() || {}), ...serverStatuses.get(settings.game) };
   gsi.connected = Boolean(gsi.connected && gsi.listening);
+  const installation = gameInstallations.get(settings.game) || null;
   return {
+    appVersion: app.getVersion(),
     platform: process.platform,
     ...settings,
     ...engine?.getStatus(),
@@ -114,8 +187,25 @@ function publicState() {
     captureDiagnostics,
     cameraInfo: captureDiagnostics?.cameraInfo || null,
     clips,
-    events: [...events],
+    events,
     gsi,
+    gameInstallation: installation,
+    integrationBusy: integrationOperations > 0,
+    integrationConfiguration: installation
+      ? {
+          gameFound: installation.found,
+          installed:
+            ['ready', 'outdated', 'unreadable'].includes(installation.configStatus) &&
+            installation.found,
+          matches: installation.configured,
+          restartRequired: Boolean(
+            installation.installedAt &&
+            (!gsi.lastAcceptedAt || gsi.lastAcceptedAt < installation.installedAt),
+          ),
+          launchOptionConfigured: installation.launchOptionConfigured,
+        }
+      : null,
+    automaticHighlights: automaticHighlights.get(settings.game) || {},
     setupInfo: { ...GAME_INFO[settings.game] },
   };
 }
@@ -214,30 +304,32 @@ async function loadSettings() {
   if (smoke) clipsDir = path.join(app.getPath('userData'), 'clips');
   await mkdir(clipsDir, { recursive: true });
   await persistSettings();
-  await loadClips();
-}
-async function loadClips() {
-  const entries = await readdir(clipsDir);
-  const found = await Promise.all(
-    entries
-      .filter((name) => name.endsWith('.json'))
-      .map(async (name) => {
-        try {
-          const clip = JSON.parse(await readFile(path.join(clipsDir, name), 'utf8'));
-          if (typeof clip.id !== 'string' || typeof clip.path !== 'string') return null;
-          if (
-            path.dirname(path.resolve(clip.path)) !== path.resolve(clipsDir) ||
-            path.extname(clip.path) !== '.mp4'
-          )
-            return null;
-          await access(clip.path);
-          return clip;
-        } catch {
-          return null;
-        }
-      }),
-  );
-  clips = found.filter(Boolean).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  clipLibrary = createClipLibrary({
+    clipsDir,
+    onChange: (next) => {
+      clips = next;
+      if (engine) updateState();
+    },
+    trashItem: (file) => shell.trashItem(file),
+    confirmDelete: async (selected, { multiple }) => {
+      const count = selected.length;
+      const confirmation = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: multiple ? 'Excluir highlights' : 'Excluir highlight',
+        message: multiple
+          ? `Mover ${count} ${count === 1 ? 'highlight selecionado' : 'highlights selecionados'} para a Lixeira?`
+          : `Mover “${selected[0].label || 'Highlight'}” para a Lixeira?`,
+        detail:
+          'Os vídeos e seus metadados serão removidos da biblioteca. Você pode restaurá-los pela Lixeira do Windows.',
+        buttons: ['Cancelar', 'Mover para a Lixeira'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      return confirmation.response === 1;
+    },
+  });
+  await clipLibrary.refresh();
 }
 function assertMain(event) {
   if (
@@ -248,14 +340,14 @@ function assertMain(event) {
     throw new Error('Origem não autorizada.');
   }
 }
-function handle(channel, callback, allowOverlay = false) {
+function handle(channel, callback, overlayCallback) {
   ipcMain.handle(channel, async (event, ...args) => {
     if (
-      allowOverlay &&
+      overlayCallback &&
       event.sender === overlayWindow?.webContents &&
       event.senderFrame === overlayWindow.webContents.mainFrame
     ) {
-      return callback(...args);
+      return overlayCallback(...args);
     }
     assertMain(event);
     return callback(...args);
@@ -286,16 +378,23 @@ function manualHighlight() {
     type: 'manual',
   };
   engine.trigger(event);
-  events.unshift(event);
-  events.splice(50);
+  events = [event, ...events].slice(0, 50);
   send('game:event', event);
   updateState();
   return event;
 }
 function installHandlers() {
-  handle('app:initial', () => publicState(), true);
+  handle(
+    'app:initial',
+    () => publicState(),
+    () => overlayState(publicState()),
+  );
   handle('app:settings', async (patch) => {
     if (!patch || typeof patch !== 'object') throw new Error('Configuração inválida.');
+    if (gameConfigurationMutation && ('game' in patch || 'gameExecutablePaths' in patch))
+      throw new Error(
+        'Aguarde a configuração do jogo terminar antes de trocar o jogo ou executável.',
+      );
     if (
       (engine.isBusy() || captureStarting || captureStopping) &&
       Object.keys(patch).some((key) => key !== 'overlayEnabled')
@@ -303,12 +402,65 @@ function installHandlers() {
       throw new Error('Pare a captura antes de alterar jogo, áudio ou duração.');
     }
     const oldGame = settings.game;
+    const oldExecutables = settings.gameExecutablePaths;
     settings = normalizeSettings({ ...settings, ...patch });
+    for (const game of ['dota2', 'cs2']) {
+      if (oldExecutables[game] !== settings.gameExecutablePaths[game]) {
+        invalidateInstallation(game);
+        gameInstallations.delete(game);
+      }
+    }
     if (oldGame !== settings.game) selectedSource = null;
     await persistSettings();
     updateState();
     return publicState();
   });
+  handle('game:inspect', () => integrationAction(() => inspectInstallation(settings.game)));
+  handle('game:install', () =>
+    mutateIntegration(async () => {
+      if (engine.isBusy() || captureStarting || captureStopping)
+        throw new Error('Pare a captura antes de instalar a integração do jogo.');
+      const game = settings.game;
+      const installation = await installGameIntegration(game, authToken, {
+        selectedPath: settings.gameExecutablePaths[game],
+      });
+      gameInstallations.set(game, { ...installation, installedAt: Date.now() });
+      mainWindow.webContents.send(
+        'app:notice',
+        `Configuração do ${GAME_INFO[game].name} instalada. Abra novamente o jogo para ele carregar a integração.`,
+      );
+    }),
+  );
+  handle('game:select-executable', () =>
+    mutateIntegration(async () => {
+      if (engine.isBusy() || captureStarting || captureStopping)
+        throw new Error('Pare a captura antes de escolher o executável do jogo.');
+      const game = settings.game;
+      const executable = game === 'cs2' ? 'cs2.exe' : 'dota2.exe';
+      const selection = await dialog.showOpenDialog(mainWindow, {
+        title: `Localizar ${executable}`,
+        defaultPath: gameInstallations.get(game)?.executablePath || app.getPath('documents'),
+        filters: [{ name: executable, extensions: ['exe'] }],
+        properties: ['openFile'],
+      });
+      if (selection.canceled || !selection.filePaths[0]) return;
+      const installation = await inspectGameInstallation(game, {
+        token: authToken,
+        selectedPath: selection.filePaths[0],
+      });
+      if (!installation.found)
+        throw new Error(`Escolha o ${executable} dentro da instalação do ${GAME_INFO[game].name}.`);
+      settings = normalizeSettings({
+        ...settings,
+        gameExecutablePaths: {
+          ...settings.gameExecutablePaths,
+          [game]: installation.executablePath,
+        },
+      });
+      await persistSettings();
+      gameInstallations.set(game, installation);
+    }),
+  );
   handle('capture:sources', async () =>
     (await gameSources()).map((source) => ({
       id: source.id,
@@ -316,36 +468,12 @@ function installHandlers() {
     })),
   );
   handle('audio:devices', () => systemAudioCapture.listOutputDevices());
-  handle('clips:delete', async (id) => {
-    if (typeof id !== 'string' || deletingClips.has(id)) return { deleted: false };
-    const clip = clips.find((item) => item.id === id);
-    if (!clip) throw new Error('O highlight não foi encontrado.');
-    deletingClips.add(id);
-    try {
-      const confirmation = await dialog.showMessageBox(mainWindow, {
-        type: 'warning',
-        title: 'Excluir highlight',
-        message: `Mover “${clip.label || 'Highlight'}” para a Lixeira?`,
-        detail:
-          'O vídeo e seus metadados serão removidos da biblioteca. Você pode restaurá-los pela Lixeira do Windows.',
-        buttons: ['Cancelar', 'Mover para a Lixeira'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
-      });
-      if (confirmation.response !== 1) return { deleted: false };
-      const result = await trashHighlight(clip, {
-        clipsDir,
-        trashItem: (file) => shell.trashItem(file),
-      });
-      clips = clips.filter((item) => item.id !== id);
-      updateState();
-      return result;
-    } finally {
-      deletingClips.delete(id);
-    }
-  });
+  handle('clips:delete', (id) => clipLibrary.deleteOne(id));
+  handle('clips:delete-many', (ids) => clipLibrary.deleteMany(ids));
+  handle('clips:refresh', () => clipLibrary.refresh());
   handle('capture:begin', async ({ sourceId } = {}) => {
+    if (gameConfigurationMutation)
+      throw new Error('Aguarde a configuração do jogo terminar antes de iniciar a captura.');
     if (captureStarting || captureStopping || engine.isBusy() || captureHost.getPhase() !== 'idle')
       throw new Error('Uma captura já está ativa ou sendo finalizada.');
     if (typeof sourceId !== 'string') throw new Error('Selecione a janela do jogo.');
@@ -523,6 +651,11 @@ function installHandlers() {
       throw new Error('A preparação da captura foi cancelada.');
     }
     detectors.get(settings.game)?.resetCaptureSequence();
+    automaticState(settings.game, {
+      captureStartedAt: Date.now(),
+      lastTriggerStatus: null,
+      lastSaveErrorAt: null,
+    });
     blocker = powerSaveBlocker.start('prevent-app-suspension');
     updateState();
     return engine.getStatus();
@@ -623,9 +756,16 @@ async function createWindows() {
     minHeight: 760,
     backgroundColor: '#101211',
     show: false,
-    webPreferences,
+    // The capture has its own unthrottled window. Let the dashboard sleep
+    // while minimized/hidden instead of competing with the game for frames.
+    webPreferences: { ...webPreferences, backgroundThrottling: true },
   });
   secureWindow(mainWindow);
+  mainWindow.webContents.on('did-finish-load', () => {
+    uiStatePublisher.resetDashboard();
+    updateState();
+  });
+  for (const event of ['show', 'restore']) mainWindow.on(event, updateState);
   mainWindow.on('close', (event) => {
     if (
       engine.isBusy() ||
@@ -719,8 +859,7 @@ async function startGsi() {
         onSequenceClosed: (value) => engine?.closeSequence(value),
         onSequenceActivity: (value) => engine?.extendSequence(value),
         onPlayerActivity: (event) => {
-          events.unshift(event);
-          events.splice(50);
+          events = [event, ...events].slice(0, 50);
           send('game:event', event);
         },
       }),
@@ -736,13 +875,22 @@ async function startGsi() {
       onPayload: (payload) => {
         const detected = detectors.get(game).ingest(payload);
         for (const event of detected) {
-          events.unshift(event);
-          events.splice(50);
+          events = [event, ...events].slice(0, 50);
           send('game:event', event);
+          automaticState(game, {
+            lastEventAt: event.timestamp,
+            lastEventType: event.type,
+            label: event.label,
+          });
           if (settings.game === game && engine.getStatus().recording) {
             try {
               engine.trigger(event);
+              automaticState(game, { lastTriggerAt: Date.now(), lastTriggerStatus: 'pending' });
             } catch (error) {
+              automaticState(game, {
+                lastTriggerAt: Date.now(),
+                lastTriggerStatus: error?.code === 'HIGHLIGHT_QUEUE_FULL' ? 'queue-full' : 'error',
+              });
               reportHighlightError(error);
             }
           }
@@ -769,9 +917,18 @@ app
       clipsDir,
       tempDir: path.join(app.getPath('temp'), 'clutch-capture-buffer'),
       onStatus: updateState,
-      onError: reportError,
+      onError: (error) => {
+        automaticState(settings.game, { lastSaveErrorAt: Date.now() });
+        reportError(error);
+      },
       onClip: (clip) => {
-        clips.unshift(clip);
+        clipLibrary.add(clip);
+        if (clip.sequenceKind)
+          automaticState(clip.game, {
+            lastSavedAt: Date.now(),
+            lastSavedEventAt: Date.parse(clip.createdAt),
+            lastSaveErrorAt: null,
+          });
         updateState();
       },
     });
@@ -847,6 +1004,18 @@ app
           engine,
           ffmpegPath,
           settings,
+          sendGamePayload: async (payload, authorized = true) => {
+            const address = serverStatuses.get('dota2');
+            const response = await fetch(`http://127.0.0.1:${address.port}/gsi`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                ...payload,
+                auth: { token: authorized ? authToken : 'synthetic-invalid-token' },
+              }),
+            });
+            return response.status;
+          },
         });
       }
       for (const server of gsiServers) await server.stop();

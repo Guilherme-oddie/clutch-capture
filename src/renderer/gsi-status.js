@@ -1,5 +1,7 @@
 export function describeGameDetection(gsi = {}, recording = false) {
-  if (!gsi.connected) {
+  // A previously accepted snapshot can keep connected=true for 30 seconds.
+  // A subsequent rejection must not continue to display ready detection.
+  if (!gsi.connected || gsi.rejectionReason) {
     if (gsi.rejectionReason === 'authentication') {
       return {
         label: 'Configuração desatualizada',

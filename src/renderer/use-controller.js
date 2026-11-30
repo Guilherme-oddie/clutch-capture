@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_SETTINGS, GAME_INFO } from '../core/settings.js';
 import { getCameraConstraints } from './camera-source.js';
+import { createSourceRefresh, observeSourceActivation } from './source-refresh.js';
 
 const initialState = {
   ...DEFAULT_SETTINGS,
@@ -15,10 +16,16 @@ const initialState = {
   pendingCount: 0,
   clips: [],
   deletingClipId: '',
+  deletingClipIds: [],
+  clipsRefreshing: false,
   events: [],
   error: '',
   notice: '',
   gsi: { connected: false },
+  gameInstallation: null,
+  integrationConfiguration: null,
+  integrationBusy: false,
+  automaticHighlights: {},
   cameras: [],
   microphones: [],
   systemAudioDevices: [],
@@ -40,7 +47,10 @@ export function useController() {
   const cameraPreview = useRef(null);
   const stopCameraPreviewRef = useRef(null);
   const pendingSettings = useRef(0);
+  const integrationPending = useRef(false);
+  const libraryPending = useRef(false);
   const sourceRequest = useRef(0);
+  const sourceRefresh = useRef(null);
   const stopRef = useRef(null);
   const bridge = window.clutch;
   const patch = (value) => setState((previous) => ({ ...previous, ...value }));
@@ -77,15 +87,32 @@ export function useController() {
     };
   }, []);
 
-  async function refreshSources() {
-    if (!bridge) return needDesktop();
-    if (capture.current || current.current.recording || current.current.busy) return;
+  const canRefreshSources = () =>
+    Boolean(
+      bridge &&
+      !capture.current &&
+      !current.current.recording &&
+      !current.current.busy &&
+      !cameraPreview.current &&
+      !current.current.cameraPreviewBusy &&
+      !current.current.cameraPreviewActive &&
+      !pendingSettings.current &&
+      !current.current.settingsBusy &&
+      !integrationPending.current &&
+      !current.current.integrationBusy,
+    );
+
+  async function performSourceRefresh(game) {
     const request = ++sourceRequest.current;
-    const game = current.current.game;
     patch({ sourcesBusy: true, sourceStatus: 'loading' });
     try {
       const sources = await bridge.getSources();
-      if (request !== sourceRequest.current || game !== current.current.game) return;
+      if (
+        request !== sourceRequest.current ||
+        game !== current.current.game ||
+        !canRefreshSources()
+      )
+        return;
       const previous = current.current.sourceId;
       patch({
         sources,
@@ -95,16 +122,66 @@ export function useController() {
           : sources[0]?.id || '',
       });
     } catch (error) {
-      if (request !== sourceRequest.current || game !== current.current.game) return;
+      if (
+        request !== sourceRequest.current ||
+        game !== current.current.game ||
+        !canRefreshSources()
+      )
+        return;
       patch({ sourceStatus: 'error' });
       fail(error);
     } finally {
-      if (request === sourceRequest.current && game === current.current.game)
-        patch({ sourcesBusy: false });
+      if (request === sourceRequest.current) patch({ sourcesBusy: false });
     }
+  }
+  function refreshSources() {
+    if (!bridge) return needDesktop();
+    if (!sourceRefresh.current) {
+      sourceRefresh.current = createSourceRefresh({
+        getGame: () => current.current.game,
+        canRefresh: canRefreshSources,
+        refresh: performSourceRefresh,
+      });
+    }
+    return sourceRefresh.current.request();
   }
   useEffect(() => {
     void refreshSources();
+  }, [state.game, state.settingsBusy, state.integrationBusy]);
+
+  useEffect(() => {
+    if (!bridge) return;
+    const unobserve = observeSourceActivation({
+      windowTarget: window,
+      documentTarget: document,
+      refresh: refreshSources,
+    });
+    return () => {
+      unobserve();
+      sourceRefresh.current?.dispose();
+      sourceRefresh.current = null;
+      sourceRequest.current++;
+    };
+  }, []);
+
+  async function integrationTask(method) {
+    if (!needDesktop() || integrationPending.current) return;
+    integrationPending.current = true;
+    patch({ integrationBusy: true, error: '' });
+    try {
+      const result = await bridge[method]();
+      current.current = { ...current.current, ...result };
+      patch(result);
+    } catch (error) {
+      fail(error);
+    } finally {
+      integrationPending.current = false;
+      patch({ integrationBusy: false });
+    }
+  }
+
+  useEffect(() => {
+    if (bridge?.refreshIntegration) void integrationTask('refreshIntegration');
   }, [state.game]);
 
   async function refreshCameras() {
@@ -198,6 +275,7 @@ export function useController() {
       capture.current ||
       current.current.recording ||
       current.current.busy ||
+      current.current.integrationBusy ||
       pendingSettings.current ||
       cameraPreview.current
     )
@@ -304,6 +382,76 @@ export function useController() {
   }
   stopRef.current = stop;
 
+  async function refreshClips() {
+    if (!needDesktop() || libraryPending.current) return;
+    libraryPending.current = true;
+    patch({ clipsRefreshing: true, error: '', notice: '' });
+    try {
+      const result = await bridge.refreshClips();
+      const count = result.clips.length;
+      const removed = result.removedCount || 0;
+      patch({
+        clips: result.clips,
+        notice:
+          `Biblioteca atualizada. ${count} ${count === 1 ? 'replay disponível' : 'replays disponíveis'}.` +
+          (removed
+            ? ` ${removed} ${removed === 1 ? 'arquivo ausente removido' : 'arquivos ausentes removidos'} da lista.`
+            : ''),
+      });
+      return result;
+    } catch (error) {
+      fail(error);
+    } finally {
+      libraryPending.current = false;
+      patch({ clipsRefreshing: false });
+    }
+  }
+
+  async function deleteClips(ids) {
+    if (!needDesktop() || libraryPending.current || !ids?.length) return;
+    libraryPending.current = true;
+    patch({ deletingClipIds: [...ids], error: '', notice: '' });
+    try {
+      const result = await bridge.deleteClips(ids);
+      if (Array.isArray(result.clips)) patch({ clips: result.clips });
+      if (result.cancelled) return result;
+      const deletedCount = result.deletedIds.length;
+      const failedCount = result.failed.length;
+      const warnings = result.warnings.join(' ');
+      patch({
+        notice:
+          (deletedCount
+            ? `${deletedCount} ${deletedCount === 1 ? 'replay movido' : 'replays movidos'} para a Lixeira.`
+            : '') + (warnings ? ` ${warnings}` : ''),
+        error: failedCount
+          ? `${failedCount} ${failedCount === 1 ? 'replay não pôde ser excluído' : 'replays não puderam ser excluídos'}. ${result.failed[0].message}`
+          : '',
+      });
+      return result;
+    } catch (error) {
+      fail(error);
+    } finally {
+      libraryPending.current = false;
+      patch({ deletingClipIds: [] });
+    }
+  }
+
+  async function deleteClip(id) {
+    if (!needDesktop() || libraryPending.current) return;
+    libraryPending.current = true;
+    patch({ deletingClipId: id, deletingClipIds: [id], error: '', notice: '' });
+    try {
+      const result = await bridge.deleteClip(id);
+      if (result.deleted) patch({ notice: result.warning || 'Highlight movido para a Lixeira.' });
+      return result;
+    } catch (error) {
+      fail(error);
+    } finally {
+      libraryPending.current = false;
+      patch({ deletingClipId: '', deletingClipIds: [] });
+    }
+  }
+
   async function start() {
     if (
       !needDesktop() ||
@@ -311,6 +459,7 @@ export function useController() {
       current.current.recording ||
       current.current.busy ||
       current.current.sourcesBusy ||
+      integrationPending.current ||
       current.current.cameraPreviewBusy ||
       pendingSettings.current
     )
@@ -339,6 +488,9 @@ export function useController() {
     state,
     actions: {
       setGame: (game) => saveSettings({ game }),
+      refreshIntegration: () => integrationTask('refreshIntegration'),
+      installIntegration: () => integrationTask('installIntegration'),
+      selectGameExecutable: () => integrationTask('selectGameExecutable'),
       refreshSources,
       selectSource: (sourceId) => {
         if (!current.current.recording) patch({ sourceId });
@@ -396,19 +548,9 @@ export function useController() {
           fail(error);
         }
       },
-      deleteClip: async (id) => {
-        if (!needDesktop() || current.current.deletingClipId) return;
-        patch({ deletingClipId: id, error: '' });
-        try {
-          const result = await bridge.deleteClip(id);
-          if (result.deleted)
-            patch({ notice: result.warning || 'Highlight movido para a Lixeira.' });
-        } catch (error) {
-          fail(error);
-        } finally {
-          patch({ deletingClipId: '' });
-        }
-      },
+      deleteClip,
+      deleteClips,
+      refreshClips,
       openClipsFolder: async () => {
         if (needDesktop())
           try {

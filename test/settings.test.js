@@ -14,6 +14,7 @@ test('bounds buffer durations and ignores arbitrary settings', () => {
     game: 'cs2',
     fps: 60,
     videoResolution: '1080p',
+    gameExecutablePaths: { dota2: '', cs2: '' },
     videoEncoder: 'auto',
     preSeconds: 60,
     postSeconds: 5,
@@ -41,6 +42,24 @@ test('video resolution is explicit, bounded and preserves existing 1080p60 prefe
   assert.equal(normalizeSettings({ videoResolution: '4k' }).videoResolution, '1080p');
   assert.equal(normalizeSettings({ fps: 60 }).videoResolution, '1080p');
   assert.equal(normalizeSettings({ videoResolution: '720p', fps: 60 }).fps, 60);
+});
+
+test('manual game executable paths are independent, bounded and limited to their game', () => {
+  const paths = {
+    dota2: 'D:\\Steam\\dota\\game\\bin\\win64\\dota2.exe',
+    cs2: 'F:\\Games\\cs\\game\\bin\\win64\\cs2.exe',
+  };
+  assert.deepEqual(normalizeSettings({ gameExecutablePaths: paths }).gameExecutablePaths, paths);
+  assert.deepEqual(
+    normalizeSettings({ gameExecutablePaths: { dota2: paths.cs2, cs2: '../cs2.exe' } })
+      .gameExecutablePaths,
+    { dota2: '', cs2: '' },
+  );
+  assert.equal(
+    normalizeSettings({ gameExecutablePaths: { cs2: 'X:\\' + 'x'.repeat(2048) + '\\cs2.exe' } })
+      .gameExecutablePaths.cs2,
+    '',
+  );
 });
 test('audio devices and processing are explicit and mixer volumes stay bounded', () => {
   const settings = normalizeSettings({

@@ -6,6 +6,7 @@ import { DOTA_SEQUENCE_WINDOW_MS } from '../core/game-events.js';
 import { HIGHLIGHT_QUEUE_FULL } from './highlight-errors.js';
 import {
   bufferInputArgs,
+  lowerExportPriority,
   markVideoEncoderUnavailable,
   selectVideoEncoder,
   videoEncoderArgs,
@@ -244,8 +245,6 @@ export class CaptureEngine {
           String(SEGMENT_SECONDS),
           '-segment_format',
           'mp4',
-          '-segment_format_options',
-          'movflags=+faststart',
           '-segment_list',
           'segments.csv',
           '-segment_list_type',
@@ -609,6 +608,10 @@ export class CaptureEngine {
           'concat',
           '-safe',
           '1',
+          // Limit the input decoder too; the encoder's thread option is an
+          // output setting and does not bound CPU work while reading H.264.
+          '-threads:v',
+          '2',
           '-i',
           listPath,
           '-ss',
@@ -624,6 +627,11 @@ export class CaptureEngine {
           // frames. Preserve its cadence rather than duplicating frames to 120.
           '-fps_mode',
           'vfr',
+          // VFR alone still defaults to an encoder clock of 1/frame_rate.
+          // Keep the demuxer's finer timestamps instead of rounding real
+          // capture intervals to a nominal 30/60 Hz grid.
+          '-enc_time_base:v',
+          '-1',
           '-c:a',
           'aac',
           '-b:a',
@@ -635,6 +643,7 @@ export class CaptureEngine {
         session.runDir,
       );
       await encoder.ready;
+      lowerExportPriority(encoder.child.pid);
       encoder.child.stdin.end();
       const result = await finishProcess(encoder, 120000);
       if (result.code !== 0 || result.error) throw processFailure(result, encoder.stderr());

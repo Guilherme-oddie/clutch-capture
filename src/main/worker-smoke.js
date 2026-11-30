@@ -1,10 +1,10 @@
 import { app } from 'electron';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { stat, writeFile } from 'node:fs/promises';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getWebcamLayout } from '../core/webcam-layout.js';
 import { CAPTURE_PREVIEW_FPS, CAPTURE_PREVIEW_MAX_BYTES } from '../core/capture-preview.js';
+import { runLibrarySmoke } from './library-smoke.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const assert = (condition, message) => {
@@ -253,7 +253,11 @@ export async function runWorkerSmoke({
   engine,
   ffmpegPath,
   settings = {},
+  sendGamePayload,
 }) {
+  // Periodic UI states intentionally pause for hidden windows. Exercise a
+  // visible dashboard before the explicit native minimization stage below.
+  mainWindow.showInactive();
   const checks = [];
   const clips = [];
   const releases = [];
@@ -267,9 +271,26 @@ export async function runWorkerSmoke({
   let monitorError;
   let heartbeat;
   let previewPerformance;
+  let dashboardMinimization;
+  const gameExecutablePaths = {};
+  for (const game of ['dota2', 'cs2']) {
+    const executable = path.join(
+      app.getPath('userData'),
+      'synthetic-installations',
+      game,
+      'game',
+      'bin',
+      'win64',
+      `${game}.exe`,
+    );
+    await mkdir(path.dirname(executable), { recursive: true });
+    await writeFile(executable, 'Synthetic file fixture. Never execute.');
+    gameExecutablePaths[game] = executable;
+  }
   const config = {
     ...settings,
     game: 'dota2',
+    gameExecutablePaths,
     sourceId: 'synthetic-dota',
     preSeconds: 5,
     postSeconds: 5,
@@ -340,11 +361,11 @@ export async function runWorkerSmoke({
   try {
     await mainWindow.webContents.executeJavaScript(`(() => {
       window.__clutchWorkerSmokeUi?.stop();
-      const state = {ticks:0,maxGapMs:0,previewFrames:0,previewBytes:0,previewDecoded:0,diagnostics:0,firstPreviewAt:null,lastPreviewAt:null,previewQuality:null,previewQualityError:''};
-      const start = performance.now(); let last = start;
-      const timer = setInterval(() => { const now=performance.now(); state.ticks++; state.maxGapMs=Math.max(state.maxGapMs,now-last); last=now; },50);
+      const state = {ticks:0,maxGapMs:0,previewFrames:0,previewBytes:0,previewDecoded:0,diagnostics:0,stateUpdates:0,collectionUpdates:0,latestGameFrames:0,firstPreviewAt:null,lastPreviewAt:null,previewQuality:null,previewQualityError:''};
+      const start = performance.now(); let last = start, pausedAt = null, pausedMs = 0;
+      const timer = setInterval(() => { if(pausedAt!==null) return; const now=performance.now(); state.ticks++; state.maxGapMs=Math.max(state.maxGapMs,now-last); last=now; },50);
       const offPreview = window.clutch.onCapturePreview(bytes => { const at=performance.now(); state.firstPreviewAt??=at; state.lastPreviewAt=at; state.previewFrames++; state.previewBytes+=bytes.byteLength; });
-      const offState = window.clutch.onState(value => { if(value.captureDiagnostics?.recordingFormat) state.diagnostics++; });
+      const offState = window.clutch.onState(value => { state.stateUpdates++; if('clips' in value || 'events' in value) state.collectionUpdates++; if(value.captureDiagnostics?.recordingFormat) state.diagnostics++; state.latestGameFrames=value.captureDiagnostics?.video?.gameFrames||0; });
       const imageLoaded = event => {
         const image = event.target;
         if(!image.matches?.('img.capture-preview') || !image.naturalWidth) return;
@@ -366,11 +387,45 @@ export async function runWorkerSmoke({
         } catch(error) { state.previewQualityError=String(error.message).slice(0,300); }
       };
       document.addEventListener('load',imageLoaded,true);
-      window.__clutchWorkerSmokeUi = {read:()=>({...state,elapsedMs:performance.now()-start}),stop(){clearInterval(timer);offPreview();offState();document.removeEventListener('load',imageLoaded,true);}};
+      window.__clutchWorkerSmokeUi = {
+        read(){const now=performance.now(),excluded=pausedMs+(pausedAt===null?0:now-pausedAt);return {...state,elapsedMs:now-start-excluded,pausedMs:excluded};},
+        pauseHeartbeat(){if(pausedAt===null) pausedAt=performance.now();},
+        resumeHeartbeat(){const now=performance.now();if(pausedAt!==null) pausedMs+=now-pausedAt;pausedAt=null;last=now;},
+        stop(){clearInterval(timer);offPreview();offState();document.removeEventListener('load',imageLoaded,true);}
+      };
     })()`);
     const { sourceId: _source, ...savedSettings } = config;
     await mainWindow.webContents.executeJavaScript(
       `window.clutch.saveSettings(${JSON.stringify(savedSettings)})`,
+    );
+    await mainWindow.webContents.executeJavaScript("window.clutch.saveSettings({game:'cs2'})");
+    const csInstalled = await mainWindow.webContents.executeJavaScript(
+      'window.clutch.refreshIntegration()',
+    );
+    assert(
+      csInstalled.gameInstallation?.found &&
+        csInstalled.gameInstallation.executablePath.endsWith('cs2.exe'),
+      'A seleção manual de cs2.exe não foi localizada pela ponte real.',
+    );
+    await mainWindow.webContents.executeJavaScript('window.clutch.installIntegration()');
+    const csConfigured = await mainWindow.webContents.executeJavaScript(
+      'window.clutch.refreshIntegration()',
+    );
+    assert(
+      csConfigured.gameInstallation?.configured && !csConfigured.integrationBusy,
+      'A configuração CS2 de teste não foi instalada ou deixou a interface ocupada.',
+    );
+    await mainWindow.webContents.executeJavaScript("window.clutch.saveSettings({game:'dota2'})");
+    const dotaConfigured = await mainWindow.webContents.executeJavaScript(
+      'window.clutch.installIntegration()',
+    );
+    assert(
+      dotaConfigured.gameInstallation?.configured && !dotaConfigured.integrationBusy,
+      'A configuração Dota de teste não foi instalada ou deixou a interface ocupada.',
+    );
+    checks.push(
+      'cs2-executable-found-via-ipc',
+      'both-game-configs-installed-only-in-test-fixtures',
     );
     await mainWindow.webContents.executeJavaScript('window.clutch.setCapturePreviewEnabled(true)');
     await sample();
@@ -407,6 +462,51 @@ export async function runWorkerSmoke({
       'h264-aac-capture',
     );
     stage = 'recording';
+    assert(
+      typeof sendGamePayload === 'function',
+      'O smoke automático exige o receptor GSI real de teste.',
+    );
+    const payload = (kills) => ({
+      provider: { appid: 570 },
+      map: { matchid: '0', game_state: 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS' },
+      player: {
+        steamid: '76561198000000001',
+        name: 'Jogador sintético',
+        activity: 'playing',
+        kills,
+      },
+    });
+    const integrationCode = () =>
+      mainWindow.webContents.executeJavaScript(
+        `document.querySelector('[data-integration-status]')?.dataset.integrationStatus`,
+      );
+    const waitIntegration = async (expected) => {
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const code = await integrationCode();
+        if (expected.includes(code)) return code;
+        await wait(100);
+      }
+      throw new Error(
+        `O painel não mostrou o estado de integração esperado: ${await integrationCode()}.`,
+      );
+    };
+    assert((await sendGamePayload(payload(0))) === 200, 'O GSI de teste não autenticou o jogo.');
+    await waitIntegration(['buffering', 'automatic-ready']);
+    assert(
+      (await sendGamePayload(payload(99), false)) === 401,
+      'O receptor aceitou uma credencial inválida.',
+    );
+    await waitIntegration(['request-rejected']);
+    assert(
+      (await sendGamePayload(payload(0))) === 200,
+      'O receptor não recuperou após uma rejeição.',
+    );
+    await waitIntegration(['buffering', 'automatic-ready']);
+    checks.push(
+      'authenticated-gsi-handshake-in-ui',
+      'authentication-failure-clears-ready-ui',
+      'authenticated-recovery-in-ui',
+    );
     await wait(6000);
     const activePreview = await mainWindow.webContents.executeJavaScript(
       'window.__clutchWorkerSmokeUi.read()',
@@ -470,16 +570,157 @@ export async function runWorkerSmoke({
       'preview-720p-decoded',
       'preview-fine-detail-contrast',
     );
-    const event = {
-      id: randomUUID(),
-      type: 'manual',
-      game: 'dota2',
-      label: 'Smoke worker sintético',
-      timestamp: Date.now(),
-    };
-    engine.trigger(event);
+
+    // Exercise native minimization so throttling the dashboard cannot hide a
+    // dependency in the separate capture renderer or the main-process buffer.
+    stage = 'dashboard-minimized';
+    await mainWindow.webContents.executeJavaScript('window.clutch.setCapturePreviewEnabled(false)');
+    await wait(200);
+    const readState = () =>
+      mainWindow.webContents.executeJavaScript('window.clutch.getInitialState()');
+    const segmentEnd = () =>
+      Math.max(0, ...[...(engine.session?.segments.values() || [])].map((entry) => entry.end));
+    const beforeMinimize = await readState();
+    const beforeSegmentEnd = segmentEnd();
+    const beforeMinimizeUi = await mainWindow.webContents.executeJavaScript(
+      'window.__clutchWorkerSmokeUi.read()',
+    );
+    await mainWindow.webContents.executeJavaScript('window.__clutchWorkerSmokeUi.pauseHeartbeat()');
+    try {
+      mainWindow.showInactive();
+      mainWindow.minimize();
+      for (let attempt = 0; attempt < 20 && !mainWindow.isMinimized(); attempt++) await wait(50);
+      assert(mainWindow.isMinimized(), 'O dashboard não entrou no estado nativo minimizado.');
+      await wait(200);
+      const asleepUi = await mainWindow.webContents.executeJavaScript(
+        'window.__clutchWorkerSmokeUi.read()',
+      );
+      const minimizedAt = Date.now();
+      await wait(2800);
+      const duringMinimize = await readState();
+      const workerDuringMinimize = await worker.webContents.executeJavaScript(
+        'window.clutchCaptureHost.getStatus()',
+      );
+      const minimizedUi = await mainWindow.webContents.executeJavaScript(
+        'window.__clutchWorkerSmokeUi.read()',
+      );
+      const duringSegmentEnd = segmentEnd();
+      assert(
+        mainWindow.isMinimized() &&
+          engine.getStatus().recording &&
+          workerDuringMinimize.recording &&
+          captureHost.getPhase() === 'running' &&
+          captureHost.getWindow() === worker &&
+          worker.webContents.getOSProcessId() === workerPid,
+        'Minimizar o dashboard interrompeu ou substituiu o worker da captura.',
+      );
+      const beforeVideo = beforeMinimize.captureDiagnostics?.video;
+      const duringVideo = duringMinimize.captureDiagnostics?.video;
+      assert(
+        duringVideo?.gameFrames > beforeVideo?.gameFrames &&
+          duringVideo?.cameraFrames > beforeVideo?.cameraFrames,
+        'Os quadros do jogo/câmera não avançaram pelo IPC enquanto o dashboard estava minimizado.',
+      );
+      assert(
+        duringSegmentEnd > beforeSegmentEnd,
+        'O FFmpeg não acrescentou um segmento ao buffer enquanto o dashboard estava minimizado.',
+      );
+      assert(
+        minimizedUi.previewFrames === beforeMinimizeUi.previewFrames,
+        'A prévia continuou enviando JPEGs durante a pausa do dashboard.',
+      );
+      assert(
+        minimizedUi.stateUpdates === asleepUi.stateUpdates,
+        'O dashboard minimizado continuou recebendo estados periódicos pelo IPC.',
+      );
+      dashboardMinimization = {
+        minimizedMs: Date.now() - minimizedAt,
+        gameFramesAdvanced: duringVideo.gameFrames - beforeVideo.gameFrames,
+        cameraFramesAdvanced: duringVideo.cameraFrames - beforeVideo.cameraFrames,
+        segmentEndBefore: beforeSegmentEnd,
+        segmentEndAfter: duringSegmentEnd,
+        pausedPreviewFrames: minimizedUi.previewFrames - beforeMinimizeUi.previewFrames,
+        pausedStateUpdates: minimizedUi.stateUpdates - asleepUi.stateUpdates,
+      };
+      checks.push(
+        'dashboard-minimized-capture-continues',
+        'dashboard-minimized-frames-progress',
+        'dashboard-minimized-segments-progress',
+        'dashboard-minimized-state-sleeps',
+      );
+    } finally {
+      if (!mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.showInactive();
+        await mainWindow.webContents
+          .executeJavaScript('window.__clutchWorkerSmokeUi.resumeHeartbeat()')
+          .catch(() => {});
+        await mainWindow.webContents
+          .executeJavaScript('window.clutch.setCapturePreviewEnabled(true)')
+          .catch(() => {});
+      }
+    }
+    stage = 'dashboard-restored';
+    await wait(500);
+    const restoredUi = await mainWindow.webContents.executeJavaScript(
+      'window.__clutchWorkerSmokeUi.read()',
+    );
+    assert(
+      !mainWindow.isMinimized() &&
+        restoredUi.previewFrames > beforeMinimizeUi.previewFrames &&
+        restoredUi.previewDecoded > beforeMinimizeUi.previewDecoded &&
+        restoredUi.diagnostics > beforeMinimizeUi.diagnostics &&
+        restoredUi.latestGameFrames > beforeMinimize.captureDiagnostics.video.gameFrames,
+      'A prévia, o JPEG decodificado ou o IPC não retomaram após restaurar o dashboard.',
+    );
+    dashboardMinimization.resumedPreviewFrames =
+      restoredUi.previewFrames - beforeMinimizeUi.previewFrames;
+    dashboardMinimization.excludedHeartbeatMs = restoredUi.pausedMs;
+    checks.push('dashboard-restore-preview-resumes', 'dashboard-restore-state-catches-up');
+    for (let kills = 1; kills <= 5; kills++) {
+      assert(
+        (await sendGamePayload(payload(kills))) === 200,
+        'Um abate sintético não foi aceito pelo GSI.',
+      );
+      await wait(50);
+    }
+    const detected = await mainWindow.webContents.executeJavaScript(
+      'window.clutch.getInitialState()',
+    );
+    const event = detected.events.find(
+      (entry) => entry.game === 'dota2' && entry.type === 'rampage',
+    );
+    assert(
+      event && detected.pendingCount === 1,
+      'Os cinco abates não formaram um único pedido de Rampage.',
+    );
+    await waitIntegration(['highlight-pending']);
+    await writeFile(
+      path.join(app.getPath('userData'), 'integration-pending.png'),
+      (await mainWindow.webContents.capturePage()).toPNG(),
+    );
+    checks.push('gsi-multikill-to-single-pending-clip', 'automatic-pending-in-ui');
     stage = 'post-highlight';
     await wait(7000);
+    for (let attempt = 0; attempt < 100 && !clips.some((entry) => entry.id === event.id); attempt++)
+      await wait(100);
+    assert(
+      engine.getStatus().recording && clips.some((entry) => entry.id === event.id),
+      'O Rampage automático não foi salvo enquanto a captura continuava ativa.',
+    );
+    assert(
+      clips.filter((entry) => entry.sequenceKind === 'dota-multikill').length === 1,
+      'Foram criados clipes intermediários para a mesma sequência.',
+    );
+    const savedState = await mainWindow.webContents.executeJavaScript(
+      'window.clutch.getInitialState()',
+    );
+    assert(
+      savedState.automaticHighlights?.lastSavedAt &&
+        savedState.automaticHighlights?.lastEventType === 'rampage',
+      'O salvamento automático não chegou aos diagnósticos da interface.',
+    );
+    checks.push('automatic-rampage-saved-while-recording', 'automatic-save-receipt-in-ui');
     stage = 'stop-export';
     const stopped = await captureHost.stop();
     assert(
@@ -497,7 +738,7 @@ export async function runWorkerSmoke({
       'worker-process-exited',
     );
     const clip = clips.find((entry) => entry.id === event.id);
-    assert(clip, 'O worker não produziu o highlight solicitado por engine.trigger.');
+    assert(clip, 'O worker não produziu o highlight solicitado pelos eventos do GSI.');
     stage = 'validate-clip';
     const media = await validateClip(ffmpegPath, clip);
     checks.push(
@@ -567,6 +808,9 @@ export async function runWorkerSmoke({
     await waitForProcessExit(resizedPid);
     assert(releases.length >= 3, 'Falta a auditoria de liberação da captura sem câmera.');
     checks.push('720p-output-without-camera', '720p-without-camera-process-exited');
+    stage = 'library';
+    const library = await runLibrarySmoke({ mainWindow, sourceClip: clip });
+    checks.push(...library.checks);
     stage = 'complete';
     await sample();
     assert(!monitorError, monitorError?.message || 'A observação da interface falhou.');
@@ -597,6 +841,8 @@ export async function runWorkerSmoke({
       releases,
       heartbeat,
       previewPerformance,
+      dashboardMinimization,
+      library,
       lighterCapture: { videoInfo: restarted.videoInfo, constraints: lighterDisplay.constraints },
       resizedOnlyCapture: { videoInfo: resizedOnly.videoInfo, requests: resizedSources.requests },
       metrics,
@@ -616,6 +862,7 @@ export async function runWorkerSmoke({
         clipPath: clip.path,
         heartbeat,
         previewPerformance,
+        dashboardMinimization,
         media,
         workerPids: report.workerPids,
       }),

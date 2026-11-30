@@ -36,6 +36,8 @@ import './styles.css';
 import { CapturePreview } from './CapturePreview.jsx';
 import { CAPTURE_PREVIEW_FPS } from '../core/capture-preview.js';
 import { describeGameDetection } from './gsi-status.js';
+import { IntegrationStatus } from './IntegrationStatus.jsx';
+import { INTEGRATION_TIMEOUT_MS } from '../core/integration-status.js';
 
 const gameNames = { dota2: 'Dota 2', cs2: 'Counter-Strike 2' };
 const gameFolders = {
@@ -91,10 +93,34 @@ function dateLabel(value) {
   });
 }
 
-function ClipCard({ clip, onOpen, onDelete, deleting = false }) {
+function ClipCard({
+  clip,
+  onOpen,
+  onDelete,
+  deleting = false,
+  disabled = false,
+  selected = false,
+  onSelect,
+}) {
   return (
-    <article className="clip-card">
-      <button className="clip-open" onClick={() => onOpen(clip.id)}>
+    <article
+      className={`clip-card ${selected ? 'is-selected' : ''}`}
+      data-clip-id={clip.id}
+      aria-busy={deleting}
+    >
+      {onSelect && (
+        <label className={`clip-select ${disabled ? 'is-disabled' : ''}`}>
+          <input
+            type="checkbox"
+            checked={selected}
+            disabled={disabled}
+            onChange={() => onSelect(clip.id)}
+            aria-label={`Selecionar highlight ${clip.label || 'Highlight'} de ${dateLabel(clip.createdAt)}`}
+          />
+          <span>{selected ? 'Selecionado' : 'Selecionar'}</span>
+        </label>
+      )}
+      <button className="clip-open" disabled={disabled || deleting} onClick={() => onOpen(clip.id)}>
         <div className={`clip-cover ${clip.game}`}>
           <GameMark game={clip.game} />
           <span className="clip-play">
@@ -112,7 +138,7 @@ function ClipCard({ clip, onOpen, onDelete, deleting = false }) {
       </button>
       <button
         className="clip-delete"
-        disabled={deleting || !onDelete}
+        disabled={disabled || deleting || !onDelete}
         onClick={() => onDelete?.(clip.id)}
         aria-label={`Excluir highlight ${clip.label || 'Highlight'}`}
       >
@@ -609,6 +635,9 @@ export default function App({ controller }) {
     encoding = null,
     bufferSeconds = 0,
     clips = [],
+    clipsRefreshing = false,
+    deletingClipIds = [],
+    deletingClipId = '',
     events = [],
     error = '',
     notice = '',
@@ -617,8 +646,29 @@ export default function App({ controller }) {
   } = state;
   const [page, setPage] = useState('capture');
   const [showSetup, setShowSetup] = useState(false);
+  const [selectedClipIds, setSelectedClipIds] = useState([]);
+  const clipIds = new Set(clips.map((clip) => clip.id));
+  const selectedIds = selectedClipIds.filter((id) => clipIds.has(id));
+  const selectedIdSet = new Set(selectedIds);
+  const pendingDeleteIds = new Set(deletingClipIds);
+  if (deletingClipId) pendingDeleteIds.add(deletingClipId);
+  const libraryBusy = clipsRefreshing || pendingDeleteIds.size > 0;
   const selectedSource = sources.find((source) => source.id === sourceId);
   const currentClips = clips.filter((clip) => clip.game === game);
+  const currentEvents = events.filter((event) => event.game === game);
+  const gameDetection = describeGameDetection(gsi, recording);
+  const detectionReady =
+    gsi.connected && !gsi.rejectionReason && ['ready', 'baseline'].includes(gsi.detectionStatus);
+  const signalAge = Number.isFinite(gsi.lastAcceptedAt) ? Date.now() - gsi.lastAcceptedAt : null;
+  const connectedWithoutWindow =
+    game === 'cs2' &&
+    sourceStatus === 'empty' &&
+    state.gameInstallation?.found &&
+    gsi.listening &&
+    !gsi.rejectionReason &&
+    signalAge !== null &&
+    signalAge >= 0 &&
+    signalAge <= INTEGRATION_TIMEOUT_MS;
   const bufferPercent = Math.min(100, (bufferSeconds / Math.max(1, preSeconds)) * 100);
 
   useEffect(() => {
@@ -627,6 +677,21 @@ export default function App({ controller }) {
       void actions.setPreviewEnabled?.(false);
     };
   }, [page]);
+
+  useEffect(() => {
+    const availableIds = new Set(clips.map((clip) => clip.id));
+    setSelectedClipIds((selected) => {
+      const remaining = selected.filter((id) => availableIds.has(id));
+      return remaining.length === selected.length ? selected : remaining;
+    });
+  }, [clips]);
+
+  function toggleClipSelection(id) {
+    if (libraryBusy || !clipIds.has(id)) return;
+    setSelectedClipIds((selected) =>
+      selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id],
+    );
+  }
 
   function openSetup() {
     setPage('capture');
@@ -648,10 +713,11 @@ export default function App({ controller }) {
         <li>
           <span>1</span>
           <div>
-            <strong>Exporte a configuração do jogo</strong>
+            <strong>Instale a integração pelo aplicativo</strong>
             <p>
-              O arquivo é salvo no seu PC. Depois, copie-o para a pasta abaixo na sua instalação do
-              Steam.
+              No painel Integração, clique em Conectar jogo ou Reparar configuração. O app procura
+              as bibliotecas do Steam e instala o arquivo na pasta correta. Se o jogo não aparecer,
+              use Localizar executável. Você também pode exportar e copiar o arquivo manualmente.
             </p>
             <code>{gameFolders[game]}</code>
           </div>
@@ -673,8 +739,8 @@ export default function App({ controller }) {
           <div>
             <strong>Abra o jogo e entre em uma partida</strong>
             <p>
-              A conexão aparece aqui quando o jogo começar a enviar eventos. A exportação não
-              instala o arquivo automaticamente.
+              Depois de instalar, reabra o jogo. O painel só confirma a integração quando recebe
+              dados autenticados e os abates do jogador. Inicie a captura para salvar os multikills.
             </p>
           </div>
         </li>
@@ -810,6 +876,10 @@ export default function App({ controller }) {
             </button>
           </div>
 
+          {page !== 'library' && (
+            <IntegrationStatus state={state} actions={actions} onOpenSetup={openSetup} />
+          )}
+
           {error && (
             <div role="alert" className="message error-message">
               <CircleHelp size={17} />
@@ -827,7 +897,7 @@ export default function App({ controller }) {
           )}
 
           {page === 'library' ? (
-            <section className="library-panel panel">
+            <section className="library-panel panel" aria-busy={libraryBusy}>
               <div className="section-heading">
                 <div>
                   <h2>Biblioteca</h2>
@@ -836,20 +906,75 @@ export default function App({ controller }) {
                     computador
                   </p>
                 </div>
-                <span className="section-badge">Todos os jogos</span>
+                <div className="library-heading-actions">
+                  <span className="section-badge">Todos os jogos</span>
+                  <button
+                    className="button library-refresh-button"
+                    disabled={libraryBusy || !actions.refreshClips}
+                    onClick={actions.refreshClips}
+                    aria-label="Atualizar biblioteca"
+                    title="Conferir os vídeos salvos na pasta"
+                  >
+                    <RefreshCw size={14} className={clipsRefreshing ? 'spin' : ''} />
+                    {clipsRefreshing ? 'Atualizando…' : 'Atualizar biblioteca'}
+                  </button>
+                </div>
               </div>
               {clips.length ? (
-                <div className="clips-grid">
-                  {clips.map((clip) => (
-                    <ClipCard
-                      key={clip.id}
-                      clip={clip}
-                      onOpen={actions.openClip}
-                      onDelete={actions.deleteClip}
-                      deleting={state.deletingClipId === clip.id}
-                    />
-                  ))}
-                </div>
+                <>
+                  <div
+                    className="library-selection-bar"
+                    role="group"
+                    aria-label="Seleção de highlights"
+                  >
+                    <div className="library-selection-actions">
+                      <button
+                        className="text-button"
+                        disabled={libraryBusy || selectedIds.length === clips.length}
+                        onClick={() => setSelectedClipIds(clips.map((clip) => clip.id))}
+                      >
+                        Selecionar todos
+                      </button>
+                      <button
+                        className="text-button"
+                        disabled={libraryBusy || !selectedIds.length}
+                        onClick={() => setSelectedClipIds([])}
+                      >
+                        Limpar seleção
+                      </button>
+                    </div>
+                    <span className="library-selection-count" role="status">
+                      {selectedIds.length}{' '}
+                      {selectedIds.length === 1 ? 'selecionado' : 'selecionados'}
+                    </span>
+                    <button
+                      className="button library-delete-selected"
+                      disabled={libraryBusy || !selectedIds.length || !actions.deleteClips}
+                      onClick={() => actions.deleteClips(selectedIds)}
+                    >
+                      {pendingDeleteIds.size ? (
+                        <LoaderCircle size={14} className="spin" />
+                      ) : (
+                        <Trash2 size={14} />
+                      )}
+                      Excluir selecionados ({selectedIds.length})
+                    </button>
+                  </div>
+                  <div className="clips-grid">
+                    {clips.map((clip) => (
+                      <ClipCard
+                        key={clip.id}
+                        clip={clip}
+                        onOpen={actions.openClip}
+                        onDelete={actions.deleteClip}
+                        deleting={pendingDeleteIds.has(clip.id)}
+                        disabled={libraryBusy}
+                        selected={selectedIdSet.has(clip.id)}
+                        onSelect={toggleClipSelection}
+                      />
+                    ))}
+                  </div>
+                </>
               ) : (
                 <div className="library-empty">
                   <span className="empty-icon">
@@ -959,7 +1084,10 @@ export default function App({ controller }) {
                           </button>
                           <button
                             className={`button ${recording ? 'stop-button' : 'primary'}`}
-                            disabled={busy || (!recording && (!sourceId || sourcesBusy))}
+                            disabled={
+                              busy ||
+                              (!recording && (!sourceId || sourcesBusy || state.integrationBusy))
+                            }
                             onClick={recording ? actions.stop : actions.start}
                           >
                             {busy ? (
@@ -1023,8 +1151,8 @@ export default function App({ controller }) {
                         <div>
                           <span>Eventos do jogo</span>
                           <strong className="connection-value">
-                            {describeGameDetection(gsi).label}
-                            <span className={`tiny-dot ${gsi.connected ? 'connected' : ''}`} />
+                            {gameDetection.label}
+                            <span className={`tiny-dot ${detectionReady ? 'connected' : ''}`} />
                           </strong>
                         </div>
                       </div>
@@ -1036,9 +1164,21 @@ export default function App({ controller }) {
                           <h2>Últimos highlights</h2>
                           <span className="count-pill">{clips.length}</span>
                         </div>
-                        <button className="text-button" onClick={() => setPage('library')}>
-                          Ver biblioteca <ArrowUpRight size={15} />
-                        </button>
+                        <div className="recent-library-actions">
+                          <button
+                            className="text-button"
+                            disabled={libraryBusy || !actions.refreshClips}
+                            onClick={actions.refreshClips}
+                            aria-label="Atualizar biblioteca"
+                            title="Conferir os vídeos salvos na pasta"
+                          >
+                            <RefreshCw size={13} className={clipsRefreshing ? 'spin' : ''} />
+                            {clipsRefreshing ? 'Atualizando…' : 'Atualizar'}
+                          </button>
+                          <button className="text-button" onClick={() => setPage('library')}>
+                            Ver biblioteca <ArrowUpRight size={15} />
+                          </button>
+                        </div>
                       </div>
                       {clips.length ? (
                         <div className="clips-grid recent-clips">
@@ -1048,7 +1188,8 @@ export default function App({ controller }) {
                               clip={clip}
                               onOpen={actions.openClip}
                               onDelete={actions.deleteClip}
-                              deleting={state.deletingClipId === clip.id}
+                              deleting={pendingDeleteIds.has(clip.id)}
+                              disabled={libraryBusy}
                             />
                           ))}
                         </div>
@@ -1077,9 +1218,9 @@ export default function App({ controller }) {
                         </div>
                         <span className="section-meta">Em tempo real</span>
                       </div>
-                      {events.length ? (
+                      {currentEvents.length ? (
                         <div className="events-list">
-                          {events.slice(0, 5).map((event) => (
+                          {currentEvents.slice(0, 5).map((event) => (
                             <div className="event-row" key={event.id}>
                               <span className="event-icon">
                                 <Sparkles size={14} />
@@ -1094,9 +1235,9 @@ export default function App({ controller }) {
                         <div className="empty-events">
                           <span className="event-wait-dot" />
                           <p>
-                            {gsi.connected
+                            {detectionReady
                               ? 'Aguardando novos abates. A atividade começa na próxima eliminação.'
-                              : describeGameDetection(gsi).detail}
+                              : gameDetection.detail}
                           </p>
                           <button onClick={openSetup}>
                             Conectar jogo <ArrowUpRight size={13} />
@@ -1142,7 +1283,7 @@ export default function App({ controller }) {
                       {['dota2', 'cs2'].map((item) => (
                         <button
                           key={item}
-                          disabled={recording || busy}
+                          disabled={recording || busy || state.integrationBusy}
                           onClick={() => actions.setGame(item)}
                           className={`game-option ${game === item ? 'selected' : ''}`}
                         >
@@ -1198,9 +1339,20 @@ export default function App({ controller }) {
                     </div>
                     <p className="field-help">
                       {sourceStatus === 'empty'
-                        ? 'Abra o jogo em janela sem bordas e clique em Atualizar. Janelas minimizadas podem ficar fora da lista.'
+                        ? `${state.gameInstallation?.found ? 'Executável localizado. ' : ''}Abra o jogo em janela sem bordas e clique em Atualizar. Esta lista mostra janelas abertas; janelas minimizadas podem ficar fora dela.`
                         : 'Somente a janela escolhida entra no vídeo.'}
                     </p>
+                    {connectedWithoutWindow && (
+                      <div className="message error-message" role="status">
+                        <span>
+                          <strong>CS2 conectado, mas sem janela capturável.</strong>
+                          <br />
+                          No CS2: Configurações → Vídeo → Modo de exibição → Tela cheia em janela.
+                          Volte ao Clutch sem minimizar o jogo. A lista se atualiza ao retornar;
+                          você também pode clicar em Atualizar.
+                        </span>
+                      </div>
+                    )}
                   </div>
                   <AudioSettings state={state} actions={actions} />
                   <CameraSettings state={state} actions={actions} />
@@ -1354,24 +1506,24 @@ export default function App({ controller }) {
                     </p>
                   </div>
                 </section>
-                <section className={`integration-card ${gsi.connected ? 'is-connected' : ''}`}>
+                <section className={`integration-card ${detectionReady ? 'is-connected' : ''}`}>
                   <div className="integration-top">
                     <span className="integration-icon">
                       <Radio size={18} />
                     </span>
-                    <span className={`integration-status ${gsi.connected ? 'connected' : ''}`}>
+                    <span className={`integration-status ${detectionReady ? 'connected' : ''}`}>
                       <span className="status-dot" />
-                      {describeGameDetection(gsi).label}
+                      {gameDetection.label}
                     </span>
                   </div>
                   <h3>
-                    {gsi.connected
+                    {detectionReady
                       ? `${gsi.playerName || 'Jogo'} conectado`
                       : 'A jogada acontece. O clipe vem.'}
                   </h3>
-                  <p>{describeGameDetection(gsi, recording).detail}</p>
+                  <p>{gameDetection.detail}</p>
                   <button onClick={openSetup}>
-                    {gsi.connected ? 'Ver configuração' : 'Conectar meu jogo'}
+                    {detectionReady ? 'Ver configuração' : 'Conectar meu jogo'}
                     <ArrowUpRight size={15} />
                   </button>
                 </section>
@@ -1383,7 +1535,8 @@ export default function App({ controller }) {
               <ShieldCheck size={12} /> Seus momentos. No seu computador.
             </span>
             <span>
-              CLUTCH CAPTURE <span className="footer-dot">•</span> DESKTOP BETA
+              CLUTCH CAPTURE <span className="footer-dot">•</span> DESKTOP BETA{' '}
+              {state.appVersion ? `v${state.appVersion}` : ''}
             </span>
           </footer>
         </div>
