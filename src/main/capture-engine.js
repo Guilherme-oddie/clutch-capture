@@ -32,6 +32,17 @@ function boundedNumber(value, fallback, minimum, maximum) {
   return number;
 }
 
+function groupRecord(pending, completed = false) {
+  return {
+    token: pending.token,
+    id: pending.id,
+    acceptedTier: pending.tier,
+    closed: pending.closed,
+    closureReason: pending.closureReason,
+    completed,
+  };
+}
+
 // Only engine-generated relative names are accepted, even if a list is damaged.
 export function parseSegmentList(csv) {
   const segments = [];
@@ -353,9 +364,22 @@ export class CaptureEngine {
       tier && typeof sequenceId === 'string' && sequenceId.length > 0
         ? `${eventGame}:${sequenceId.slice(0, 200)}`
         : null;
-    const group = groupKey ? session.groups.get(groupKey) : null;
-    if (group?.completed) return { id: group.id, status: 'saved' };
-    const existing = group ? session.pending.get(group.token) : null;
+    let group = groupKey ? session.groups.get(groupKey) : null;
+    const previous = group ? session.pending.get(group.token) : null;
+    if (group && !group.completed && !previous) {
+      session.groups.delete(groupKey);
+      group = null;
+    }
+    // An export cannot be rewritten. Keep it and queue only a strictly higher
+    // late CS2 tier; Dota retains its existing single-clip consolidation.
+    const lateCS2Upgrade = Boolean(
+      eventGame === 'cs2' &&
+      group &&
+      (group.completed || previous?.exporting) &&
+      tier > group.acceptedTier,
+    );
+    if (group?.completed && !lateCS2Upgrade) return { id: group.id, status: 'saved' };
+    const existing = lateCS2Upgrade ? null : previous;
     if (existing?.exporting || (existing && tier <= existing.tier)) {
       return this.pendingResult(existing);
     }
@@ -375,6 +399,7 @@ export class CaptureEngine {
       : Number.isFinite(requestedExpiry)
         ? Math.max(actualTime, requestedExpiry)
         : actualTime + DOTA_SEQUENCE_WINDOW_MS;
+    const previousWindow = existing || (lateCS2Upgrade ? previous || group : null);
     const values = {
       id: String(id).slice(0, 200),
       label: String(label).slice(0, 200),
@@ -390,14 +415,20 @@ export class CaptureEngine {
         : null,
       settleAt: expiry,
       waitForClose,
-      closed: Boolean(existing?.closed || sequenceClosed || tier === 5),
+      closed: Boolean(
+        previousWindow?.closed ||
+        (lateCS2Upgrade && group.completed) ||
+        sequenceClosed ||
+        tier === 5,
+      ),
       closureReason:
         tier === 5
           ? 'max-tier'
-          : existing?.closureReason || (sequenceClosed ? 'sequence-ended' : null),
+          : previousWindow?.closureReason || (sequenceClosed ? 'sequence-ended' : null),
     };
     if (existing) {
       Object.assign(existing, values);
+      if (groupKey) session.groups.set(groupKey, groupRecord(existing));
       this.processPending(session);
       this.emitStatus();
       return this.pendingResult(existing);
@@ -409,7 +440,7 @@ export class CaptureEngine {
       exporting: false,
     };
     session.pending.set(token, pending);
-    if (groupKey) session.groups.set(groupKey, { token, completed: false });
+    if (groupKey) session.groups.set(groupKey, groupRecord(pending));
     this.processPending(session);
     this.emitStatus();
     return this.pendingResult(pending);
@@ -555,6 +586,8 @@ export class CaptureEngine {
       const selected = segments.filter((segment) => segment.end > start && segment.start < end);
       if (!selected.length || end - start < 0.05) {
         session.pending.delete(pending.token);
+        if (pending.groupKey && session.groups.get(pending.groupKey)?.token === pending.token)
+          session.groups.delete(pending.groupKey);
         this.reportError(new Error(`There is no buffered video for “${pending.label}”.`));
         continue;
       }
@@ -566,12 +599,8 @@ export class CaptureEngine {
         .finally(() => {
           for (const segment of selected) segment.users -= 1;
           session.pending.delete(pending.token);
-          if (pending.groupKey) {
-            session.groups.set(pending.groupKey, {
-              token: pending.token,
-              id: pending.id,
-              completed: true,
-            });
+          if (pending.groupKey && session.groups.get(pending.groupKey)?.token === pending.token) {
+            session.groups.set(pending.groupKey, groupRecord(pending, true));
             // Keep recent tombstones to reject late duplicate snapshots without
             // retaining an unbounded map over many hours of play.
             if (session.groups.size > 512) {

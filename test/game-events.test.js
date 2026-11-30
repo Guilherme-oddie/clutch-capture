@@ -171,7 +171,8 @@ test('CS2 ignores spectated players, stale packets and wrong game payloads', () 
     detector.ingest(cs(4, { player: { steamid: OTHER, state: { round_kills: 4 } } })),
     [],
   );
-  assert.deepEqual(detector.ingest(cs(4)), []);
+  assert.deepEqual(detector.ingest(cs(0)), [], 'a spectated counter cannot advance own kills');
+  assert.equal(detector.ingest(cs(4))[0].type, 'ultra-kill');
   assert.deepEqual(
     detector.ingest(cs(5, { provider: { appid: 730, steamid: LOCAL, timestamp: 9 } })),
     [],
@@ -575,4 +576,324 @@ test('a final CS2 kill in the round-over snapshot is marked closed with its high
   assert.equal(triple.sequenceId, double.sequenceId);
   assert.equal(triple.sequenceClosed, true);
   assert.equal(closed.length, 1);
+});
+
+test('CS2 retains the ending logical round when its final snapshot increments map.round', () => {
+  const closed = [];
+  const detector = new GameEventDetector({
+    game: 'cs2',
+    onSequenceClosed: (event) => closed.push(event),
+  });
+  detector.ingest(cs(0));
+  const [double] = detector.ingest(cs(2));
+  const ending = (kills, round = 3) =>
+    cs(kills, {
+      map: { name: 'de_dust2', round, phase: 'live' },
+      round: { phase: 'over' },
+    });
+  const [triple] = detector.ingest(ending(3));
+  assert.equal(triple?.type, 'triple-kill');
+  assert.equal(triple.sequenceId, double.sequenceId);
+  assert.equal(triple.sequenceClosed, true);
+  assert.deepEqual(detector.ingest(ending(3)), []);
+  const [ultra] = detector.ingest(ending(4));
+  const [ace] = detector.ingest(ending(5));
+  assert.equal(ultra.type, 'ultra-kill');
+  assert.equal(ace.type, 'ace');
+  assert.equal(ace.sequenceId, double.sequenceId);
+  assert.equal(closed.length, 1, 'late upgrades do not close an already closed group again');
+  assert.equal(closed[0].reason, 'round-ended');
+  assert.deepEqual(detector.ingest(ending(5)), []);
+  assert.deepEqual(detector.ingest(ending(5, 4)), [], 'the terminal increment is latched once');
+});
+
+test('CS2 accepts a late higher round-over counter without replaying the closed tier', () => {
+  const closed = [];
+  const detector = new GameEventDetector({
+    game: 'cs2',
+    onSequenceClosed: (event) => closed.push(event),
+  });
+  detector.ingest(cs(0));
+  const [double] = detector.ingest(cs(2, { round: { phase: 'over' } }));
+  for (const [kills, type] of [
+    [3, 'triple-kill'],
+    [4, 'ultra-kill'],
+    [5, 'ace'],
+  ]) {
+    const [event] = detector.ingest(cs(kills, { round: { phase: 'over' } }));
+    assert.equal(event?.type, type);
+    assert.equal(event.sequenceId, double.sequenceId);
+    assert.equal(event.sequenceClosed, true);
+    assert.deepEqual(detector.ingest(cs(kills, { round: { phase: 'over' } })), []);
+  }
+  assert.deepEqual(detector.ingest(cs(6, { round: { phase: 'over' } })), []);
+  assert.equal(closed.length, 1);
+});
+
+test('CS2 recovers its own round counter after temporary incomplete or unavailable snapshots', () => {
+  const unavailable = [
+    ['missing player', { player: undefined }],
+    ['missing state', { player: { steamid: LOCAL, activity: 'playing' } }],
+    ['missing activity', { player: { steamid: LOCAL, state: { round_kills: 99 } } }],
+    ['missing map', { map: undefined }],
+    ['missing round ID', { map: { name: 'de_dust2', phase: 'live' } }],
+    ['missing round phase', { round: undefined }],
+    ['menu', { player: { steamid: LOCAL, activity: 'menu', state: { round_kills: 99 } } }],
+    ['spectator', { player: { steamid: OTHER, activity: 'playing', state: { round_kills: 99 } } }],
+  ];
+  for (const [label, overrides] of unavailable) {
+    let time = 0;
+    const closed = [];
+    const activity = [];
+    const detector = new GameEventDetector({
+      game: 'cs2',
+      now: () => time,
+      onSequenceClosed: (event) => closed.push(event),
+      onPlayerActivity: (event) => activity.push(event),
+    });
+    detector.ingest(cs(0));
+    time = 1000;
+    const [double] = detector.ingest(cs(2));
+    time = 2000;
+    assert.deepEqual(detector.ingest(cs(99, overrides)), [], label);
+    assert.equal(detector.getStatus().killsCounter, null, label);
+    assert.equal(detector.getStatus().sequenceKills, 0, label);
+    assert.equal(closed.length, 1, label);
+    assert.equal(activity.length, 0, 'unproven counters never become display activity');
+    time = 3000;
+    assert.deepEqual(detector.ingest(cs(2)), [], 'unchanged own kills cannot replay');
+    const [triple] = detector.ingest(cs(3));
+    assert.equal(triple?.type, 'triple-kill', label);
+    assert.equal(triple.sequenceId, double.sequenceId, label);
+    assert.equal(triple.sequenceClosed, true, label);
+    assert.equal(closed.length, 1, label);
+  }
+});
+
+test('CS2 map identity remains stable when optional match IDs appear or disappear', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  detector.ingest(cs(0));
+  const [double] = detector.ingest(cs(2));
+  const withMatch = (kills, matchid) =>
+    cs(kills, { map: { name: 'de_dust2', round: 2, phase: 'live', matchid } });
+  const [triple] = detector.ingest(withMatch(3, 'optional-match'));
+  assert.equal(triple?.type, 'triple-kill');
+  assert.equal(triple.sequenceId, double.sequenceId);
+  const [ultra] = detector.ingest(cs(4));
+  assert.equal(ultra.sequenceId, double.sequenceId);
+  assert.deepEqual(detector.ingest(withMatch(5, 'different-match')), []);
+  assert.equal(detector.getStatus().detectionStatus, 'baseline');
+});
+
+test('CS2 treats zero optional match IDs as unknown while enriching its stable map context', () => {
+  for (const matchid of [0, '0', '000', undefined]) {
+    const detector = new GameEventDetector({ game: 'cs2' });
+    const snapshot = (kills, id) =>
+      cs(kills, {
+        map: { name: 'de_dust2', round: 2, phase: 'live', matchid: id },
+      });
+    detector.ingest(snapshot(0, matchid));
+    const [double] = detector.ingest(snapshot(2, matchid));
+    const [triple] = detector.ingest(snapshot(3, 'optional-match'));
+    assert.equal(triple?.type, 'triple-kill');
+    assert.equal(triple.sequenceId, double.sequenceId);
+    const [ultra] = detector.ingest(snapshot(4, matchid));
+    assert.equal(ultra.sequenceId, double.sequenceId);
+    assert.deepEqual(detector.ingest(snapshot(5, 'different-match')), []);
+  }
+});
+
+test('CS2 recovery expires from the last trusted snapshot even when unavailable packets continue', () => {
+  for (const duration of [30_000, 30_001]) {
+    let time = 0;
+    const detector = new GameEventDetector({ game: 'cs2', now: () => time });
+    detector.ingest(cs(0));
+    const [double] = detector.ingest(cs(2));
+    for (time = 10_000; time < duration; time += 10_000) {
+      assert.deepEqual(detector.ingest(cs(99, { player: undefined })), []);
+    }
+    time = duration;
+    const events = detector.ingest(cs(3));
+    if (duration === 30_000) {
+      assert.equal(events[0]?.type, 'triple-kill');
+      assert.equal(events[0].sequenceId, double.sequenceId);
+    } else {
+      assert.deepEqual(events, [], 'continued invalid heartbeats cannot extend recovery');
+      assert.equal(detector.getStatus().detectionStatus, 'baseline');
+      const [next] = detector.ingest(cs(4));
+      assert.notEqual(next.sequenceId, double.sequenceId);
+    }
+  }
+});
+
+test('CS2 stale packets cannot reset the logical round, identity, phase or counter baseline', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  detector.ingest(cs(0));
+  const [double] = detector.ingest(cs(2));
+  const stale = { appid: 730, steamid: LOCAL, timestamp: 9 };
+  for (const overrides of [
+    { map: { name: 'de_other', round: 10, phase: 'live' } },
+    { round: { phase: 'freezetime' } },
+    { player: undefined },
+    {
+      provider: { ...stale, steamid: OTHER },
+      player: { steamid: OTHER, activity: 'playing', state: { round_kills: 0 } },
+    },
+  ]) {
+    assert.deepEqual(detector.ingest(cs(0, { provider: stale, ...overrides })), []);
+    assert.equal(detector.getStatus().detectionStatus, 'stale-packet');
+  }
+  const [triple] = detector.ingest(cs(3));
+  assert.equal(triple?.type, 'triple-kill');
+  assert.equal(triple.sequenceId, double.sequenceId);
+});
+
+test('CS2 new contexts and counter resets cannot revive a quarantined round', () => {
+  const boundaries = [
+    ['new map', cs(3, { map: { name: 'de_other', round: 2, phase: 'live' } })],
+    ['new live round', cs(3, { map: { name: 'de_dust2', round: 3, phase: 'live' } })],
+    [
+      'round jump',
+      cs(3, { map: { name: 'de_dust2', round: 4, phase: 'live' }, round: { phase: 'over' } }),
+    ],
+    [
+      'backward round',
+      cs(3, { map: { name: 'de_dust2', round: 1, phase: 'live' }, round: { phase: 'over' } }),
+    ],
+    ['counter decrease', cs(0)],
+    [
+      'new local identity',
+      cs(3, {
+        provider: { appid: 730, steamid: OTHER, timestamp: 10 },
+        player: { steamid: OTHER, activity: 'playing', state: { round_kills: 3 } },
+      }),
+    ],
+  ];
+  for (const [label, boundary] of boundaries) {
+    const detector = new GameEventDetector({ game: 'cs2' });
+    detector.ingest(cs(0));
+    detector.ingest(cs(2));
+    detector.ingest(cs(99, { player: undefined }));
+    assert.deepEqual(detector.ingest(boundary), [], label);
+    assert.equal(detector.getStatus().detectionStatus, 'baseline', label);
+  }
+  for (const phase of ['freezetime', 'warmup']) {
+    const detector = new GameEventDetector({ game: 'cs2' });
+    detector.ingest(cs(0));
+    detector.ingest(cs(2));
+    assert.deepEqual(detector.ingest(cs(3, { round: { phase } })), []);
+    assert.deepEqual(detector.ingest(cs(3)), [], `${phase} starts a fresh baseline`);
+  }
+});
+
+test('CS2 recovery requires a complete proven local playing snapshot and bounded counter', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  detector.ingest(cs(0));
+  const [double] = detector.ingest(cs(2));
+  detector.ingest(cs(2, { player: undefined }));
+  for (const overrides of [
+    { provider: { appid: 730, timestamp: 10 } },
+    { player: { steamid: LOCAL, activity: 'menu', state: { round_kills: 3 } } },
+    { map: { round: 2, phase: 'live' } },
+    { map: { name: 'de_dust2', round: 2 } },
+  ]) {
+    assert.deepEqual(detector.ingest(cs(3, overrides)), []);
+    assert.equal(detector.getStatus().killsCounter, null);
+  }
+  assert.deepEqual(detector.ingest(cs(99)), [], 'an implausible recovery cannot produce an Ace');
+  const [triple] = detector.ingest(cs(3));
+  assert.equal(triple?.type, 'triple-kill');
+  assert.equal(triple.sequenceId, double.sequenceId);
+});
+
+test('a terminal CS2 round transitions to the next live round without replaying old kills', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  detector.ingest(cs(0));
+  const [double] = detector.ingest(cs(2));
+  const nextRound = { name: 'de_dust2', round: 3, phase: 'live' };
+  const [triple] = detector.ingest(cs(3, { map: nextRound, round: { phase: 'over' } }));
+  assert.equal(triple?.sequenceId, double.sequenceId);
+  assert.deepEqual(detector.ingest(cs(3, { map: nextRound })), [], 'live starts a new baseline');
+  const [ultra] = detector.ingest(cs(4, { map: nextRound }));
+  assert.notEqual(ultra.sequenceId, double.sequenceId);
+});
+
+test('CS2 cannot join more than one terminal round increment to an old sequence', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  detector.ingest(cs(0));
+  const [double] = detector.ingest(cs(2));
+  const ending = (kills, round) =>
+    cs(kills, {
+      map: { name: 'de_dust2', round, phase: 'live' },
+      round: { phase: 'over' },
+    });
+  const [triple] = detector.ingest(ending(3, 3));
+  assert.equal(triple.sequenceId, double.sequenceId);
+  assert.deepEqual(detector.ingest(ending(4, 4)), []);
+  assert.equal(detector.getStatus().detectionStatus, 'baseline');
+  const [ace] = detector.ingest(ending(5, 4));
+  assert.notEqual(ace.sequenceId, double.sequenceId);
+});
+
+test('CS2 can prove a terminal round increment after temporary player loss', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  detector.ingest(cs(0));
+  const [double] = detector.ingest(cs(2));
+  const ending = {
+    map: { name: 'de_dust2', round: 3, phase: 'live' },
+    round: { phase: 'over' },
+  };
+  assert.deepEqual(detector.ingest(cs(99, { ...ending, player: undefined })), []);
+  const [triple] = detector.ingest(cs(3, ending));
+  assert.equal(triple?.type, 'triple-kill');
+  assert.equal(triple.sequenceId, double.sequenceId);
+});
+
+test('CS2 never establishes a baseline from an unknown or spectated player', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  assert.deepEqual(
+    detector.ingest(
+      cs(99, {
+        player: { steamid: OTHER, activity: 'playing', state: { round_kills: 99 } },
+      }),
+    ),
+    [],
+  );
+  assert.deepEqual(detector.ingest(cs(3)), [], 'the first proven own counter is only a baseline');
+  assert.equal(detector.ingest(cs(4))[0].type, 'ultra-kill');
+});
+
+test('CS2 packets without a valid provider timestamp cannot change a trusted context', () => {
+  for (const timestamp of [undefined, null, '10', false, []]) {
+    const detector = new GameEventDetector({ game: 'cs2' });
+    detector.ingest(cs(0));
+    const [double] = detector.ingest(cs(2));
+    assert.deepEqual(
+      detector.ingest(
+        cs(99, {
+          provider: { appid: 730, steamid: OTHER, timestamp },
+          map: { name: 'de_other', round: 10, phase: 'warmup' },
+        }),
+      ),
+      [],
+    );
+    assert.equal(detector.getStatus().killsCounter, null);
+    const [triple] = detector.ingest(cs(3));
+    assert.equal(triple?.type, 'triple-kill');
+    assert.equal(triple.sequenceId, double.sequenceId);
+  }
+});
+
+test('CS2 confirmed identity changes and new live phases discard old recovery state', () => {
+  for (const transition of [
+    cs(99, { provider: { appid: 730, steamid: OTHER, timestamp: 10 } }),
+    cs(99, { player: undefined }),
+  ]) {
+    const detector = new GameEventDetector({ game: 'cs2', steamId: LOCAL });
+    detector.ingest(cs(0));
+    detector.ingest(cs(2, { round: { phase: 'over' } }));
+    assert.deepEqual(detector.ingest(transition), []);
+    assert.deepEqual(detector.ingest(cs(3, { round: { phase: 'over' } })), []);
+    assert.equal(detector.getStatus().detectionStatus, 'baseline');
+  }
 });

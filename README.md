@@ -94,11 +94,13 @@ Choose your headset microphone explicitly under **MICROPHONE**. An explicit sele
 
 System capture was checked with a HyperX output and audio present in the exported file. The user confirmed good camera/audio after version 0.4 in their environment. Subjective quality and echo still require listening under the actual routing/device configuration; these checks do not certify other setups.
 
-## One highlight per sequence
+## Automatic multikill highlights
 
 Double → triple → ultra → rampage produces **one Rampage highlight**, with the default 20 seconds before and 10 seconds after the final tier. Dota waits up to 18 seconds without a new kill to finalize a lower tier; Rampage closes the sequence immediately. A kill after Rampage starts a fresh group, including uninterrupted hero-demo kills, without counting the preceding five again.
 
-CS2 consolidates the highest result at round end or Ace. Stopping capture or losing integration finalizes pending sequences with available context. Manual marks remain independent. Intermediate events appear in activity but do not create separate files for the same sequence. One export runs at a time.
+CS2 counts local-player kills in the same round, without a short multikill timer. While a highlight is still waiting, a higher tier updates that request. If a lower tier is already exporting or saved, a later valid higher tier creates another clip: a saved Double kill no longer blocks a Triple kill from the same round. Duplicate snapshots do not create duplicate clips. Briefly unavailable player data and the final round transition are handled without treating the next valid local counter as unrelated history.
+
+Each follow-up uses the configured before/after window around the newer kill. Earlier kills may be outside that window if they were far apart. Stopping capture or losing integration finalizes pending sequences with available context. Manual marks remain independent, and only one export runs at a time.
 
 ## Managing highlights
 
@@ -110,7 +112,7 @@ After deleting videos directly in the folder, click **Refresh library** in **My 
 
 ## Current release and limitations
 
-Version **0.6.7** paces highlight export while capture is active, reading its input at up to twice real time to reduce bursts of decoding and encoding work. Recording settings, timestamps, quality, and clip boundaries are preserved. A 30-second clip may take roughly 15 seconds plus overhead to finish saving. An export already running remains paced after Stop; later jobs and retries run unrestricted. This is an export-workload change, not a verified fix for sustained CS2 FPS or webcam composition. It retains version 0.6.6's encoder preparation before live capture, version 0.6.5's English interface and documentation, batch deletion/disk refresh, bounded resolution/UI work, and precise frame timestamps.
+Version **0.6.8** preserves late CS2 multikill upgrades, including a final kill reported during the round transition and a higher tier arriving after an earlier clip starts exporting. It retains version 0.6.7's paced exports and the existing recording quality/settings. A 30-second clip may take roughly 15 seconds plus overhead to finish saving during capture. An export already running remains paced after Stop; later jobs and retries run unrestricted. The earlier English interface, batch deletion/disk refresh, bounded resolution/UI work, and precise frame timestamps are retained.
 
 The dashboard sleeps while hidden/minimized and catches up when restored. Library/activity collections are sent only when changed; the overlay receives a small capture summary. Export decoding uses two threads and requests below-normal CPU priority. Temporary MP4 segments skip progressive-playback index relocation; final clips keep it.
 
@@ -120,7 +122,7 @@ The dashboard sleeps while hidden/minimized and catches up when restored. Librar
 - Capture requests up to 1080p60; Windows, the game, hardware, and load determine actual frames. NVENC is tested at runtime; dedicated AMF/Quick Sync selection is not implemented.
 - The overlay appears on the primary monitor and uses Windows capture exclusion. Exclusive-fullscreen visibility and exclusion across every capture API are not certified.
 - Minimized/exclusive-fullscreen game windows may freeze or turn black depending on the game and driver.
-- GSI snapshots can group kills or miss transitions. Each sequence is consolidated at its highest received tier.
+- GSI snapshots can group kills or miss transitions. Only valid local-player data generates events; late higher CS2 tiers may create an additional clip after an earlier tier is already processing or saved.
 - Clips are shorter if the buffer has not warmed up or capture stops before the requested post-event period ends.
 
 ## Development
