@@ -618,6 +618,8 @@ export class CaptureEngine {
           // output setting and does not bound CPU work while reading H.264.
           '-threads:v',
           '2',
+          // Pace input against wall time during live capture without changing media clocks.
+          ...(session.recording && !session.stopping ? ['-readrate', '2'] : []),
           '-i',
           listPath,
           '-ss',

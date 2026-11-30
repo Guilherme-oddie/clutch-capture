@@ -51,6 +51,10 @@ The queue accepts at most 12 pending requests. `HIGHLIGHT_QUEUE_FULL` rejects a 
 
 An event defines a pre/post-event window. A higher tier from the same sequence updates that request, including its reference time. The exporter waits for the sequence to close and for the necessary post-event segments; it concatenates complete files and re-encodes the exact trim into one MP4. Manual marks are not grouped. Only one export runs at a time.
 
+While capture is active, each new export reads its concat input at up to twice real time (`-readrate 2`). This spreads decoding and encoding work over time instead of exporting at unrestricted speed. It does not change recording resolution, frame-rate preferences, source timestamps, encoder quality, or trim boundaries. A typical 30-second clip therefore needs roughly 15 seconds plus overhead to export, retaining its source segments and export slot longer. This reduces export bursts; it does not address the base cost of window capture or webcam composition.
+
+The pacing condition is evaluated for each encoder attempt. Jobs and software retries started after shutdown begins run without input pacing. An export already running keeps its existing pacing until it finishes, including after Stop is clicked. The live replay-buffer process is never paced, and pending-request limits and cleanup remain unchanged.
+
 `video-encoder.js` tests NVENC with a small real synthetic encode, with a timeout, and caches the result per FFmpeg executable path. Exports use NVENC when this test passes and retry with x264 if NVENC fails. Selecting software skips the probe. Export preserves the source's variable cadence, avoiding artificial padding of a VFR MP4 with duplicate frames at the container's nominal rate. `-enc_time_base:v -1` preserves the precision of the input clock; `-fps_mode vfr` alone still rounded fine timestamps to the encoder's nominal rate. Final audio remains AAC.
 
 Active status and clip metadata record `captureCodec`, `captureMode` and `exportEncoder` under `encoding`. A copy-based buffer does not imply that the final trim is also copied; trimming remains precise.

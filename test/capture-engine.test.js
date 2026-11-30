@@ -786,7 +786,7 @@ test(
   'real detector upgrades produce exactly one Rampage MP4 and JSON while recording continues',
   {
     skip: !ffmpegPath,
-    timeout: 30000,
+    timeout: 60000,
   },
   async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'clutch single rampage '));
@@ -839,7 +839,11 @@ test(
       }
       assert.equal(engine.getStatus().pendingCount, 1);
       await engine.writeChunk(source);
-      await waitFor(() => clips.length === 1 || errors.length, 'the single final Rampage file');
+      await waitFor(
+        () => clips.length === 1 || errors.length,
+        'the single final Rampage file with live export pacing',
+        30000,
+      );
       assert.deepEqual(errors, []);
       assert.equal(engine.getStatus().recording, true);
       assert.equal(clips.length, 1);
