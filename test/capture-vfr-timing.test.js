@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { CaptureEngine } from '../src/main/capture-engine.js';
 import { selectVideoEncoder } from '../src/main/video-encoder.js';
 
@@ -60,9 +61,11 @@ async function inspect(file) {
   };
 }
 
-for (const preference of ['software', 'auto']) {
+for (const { preference, liveExport } of ['software', 'auto'].flatMap((preference) =>
+  [false, true].map((liveExport) => ({ preference, liveExport })),
+)) {
   test(
-    `a trimmed VFR highlight preserves sub-frame timing and AAC with ${preference}`,
+    `a trimmed VFR highlight preserves sub-frame timing and AAC with ${preference} ${liveExport ? 'during capture' : 'after stopping'}`,
     { timeout: 30_000 },
     async (t) => {
       const root = await mkdtemp(path.join(os.tmpdir(), 'clutch-vfr-timing-'));
@@ -143,9 +146,18 @@ for (const preference of ['software', 'auto']) {
           systemAudioEnabled: true,
           micEnabled: false,
         });
+        // Keep this case on the shutdown path regardless of machine speed.
+        if (!liveExport) clearInterval(engine.session.timer);
         now += 3000;
         engine.trigger({ game: 'cs2', timestamp: now, label: 'Synthetic VFR timing regression' });
         await engine.writeChunk(await readFile(source));
+        if (liveExport) {
+          const deadline = Date.now() + 20_000;
+          while (!clips.length && !errors.length && Date.now() < deadline) await delay(25);
+          assert.deepEqual(errors, []);
+          assert.equal(clips.length, 1, 'the paced export completes while capture is still active');
+          assert.equal(engine.getStatus().recording, true);
+        }
         await engine.stop();
         assert.deepEqual(errors, []);
         assert.equal(clips.length, 1);

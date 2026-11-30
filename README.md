@@ -110,7 +110,7 @@ After deleting videos directly in the folder, click **Refresh library** in **My 
 
 ## Current release and limitations
 
-Version **0.6.6** prepares the cached FFmpeg encoder before live media sources and MediaRecorder start, avoiding overlap with the initial NVENC probe. This preserves the selected video and webcam quality; sustained CS2 FPS still requires a controlled gameplay comparison. It retains version 0.6.5's English interface and repository documentation, version 0.6.4's batch deletion and disk refresh, version 0.6.3's bounded resolution/UI/export work, and version 0.6.2's preservation of frame timestamps.
+Version **0.6.7** paces highlight export while capture is active, reading its input at up to twice real time to reduce bursts of decoding and encoding work. Recording settings, timestamps, quality, and clip boundaries are preserved. A 30-second clip may take roughly 15 seconds plus overhead to finish saving. An export already running remains paced after Stop; later jobs and retries run unrestricted. This is an export-workload change, not a verified fix for sustained CS2 FPS or webcam composition. It retains version 0.6.6's encoder preparation before live capture, version 0.6.5's English interface and documentation, batch deletion/disk refresh, bounded resolution/UI work, and precise frame timestamps.
 
 The dashboard sleeps while hidden/minimized and catches up when restored. Library/activity collections are sent only when changed; the overlay receives a small capture summary. Export decoding uses two threads and requests below-normal CPU priority. Temporary MP4 segments skip progressive-playback index relocation; final clips keep it.
 
