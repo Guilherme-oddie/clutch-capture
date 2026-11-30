@@ -172,7 +172,8 @@ test('stale sessions are ignored; malformed packets and native/processor errors 
     f.emit({ ...f.packet(), sessionId: 'old' });
     assert.equal(f.nodes[0].sent.length, 0);
     if (failure === 'packet') f.emit({ ...f.packet(), pcm: new Uint8Array(7688), frames: 961 });
-    if (failure === 'native') f.error({ sessionId: 'capture-one', message: 'Saída desconectada.' });
+    if (failure === 'native')
+      f.error({ sessionId: 'capture-one', message: 'Output disconnected.' });
     if (failure === 'processor') f.nodes[0].onprocessorerror();
     await flush();
     assert.equal(f.errors.length, 1);

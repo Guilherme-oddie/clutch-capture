@@ -1,125 +1,129 @@
 # Clutch Capture
 
-App desktop para Windows feito em **JavaScript, Electron e React**. Guarda highlights de Dota 2 e Counter-Strike 2 em MP4, com áudio do computador, microfone e webcam opcional.
+A Windows desktop app built with **JavaScript, Electron, and React**. Save Dota 2 and Counter-Strike 2 highlights as MP4 files with system audio, a microphone, and an optional webcam.
 
-## Começar
+Clutch Capture keeps a rolling replay buffer, detects supported multikills through authenticated Game State Integration (GSI), and lets you mark a highlight with a global shortcut. Videos and settings stay on your computer.
 
-Requer Node.js 24 LTS ou superior compatível e Windows 10/11 de 64 bits.
+## Getting started
+
+Requires a compatible Node.js 24 LTS or newer installation and 64-bit Windows 10/11.
 
 ```powershell
 npm install
 npm run dev
 ```
 
-Para abrir a versão compilada:
+To run the compiled interface:
 
 ```powershell
 npm run build
 npm start
 ```
 
-`npm run dev:ui` abre somente a interface no navegador; captura, atalhos e integração com os jogos dependem do aplicativo Electron.
+`npm run dev:ui` opens only the browser preview. Recording, global shortcuts, and game integration require the Electron application.
 
-## Primeira configuração
+## First-time setup
 
-1. Escolha Dota 2 ou CS2. No painel **Integração**, clique **Verificar integração**. O app encontra as bibliotecas Steam e o executável, inclusive em outros discos; se necessário, use **Localizar executável**.
-2. Clique **Conectar jogo** ou **Reparar configuração** para instalar somente `gamestate_integration_clutch_capture.cfg`. A exportação manual continua disponível em **Ver configuração**, com os destinos:
+1. Select Dota 2 or CS2. In **Integration**, click **Check integration**. The app locates Steam libraries and the game executable, including installations on other drives. Use the executable picker if needed.
+2. Click **Connect game** or **Repair configuration** to install only `gamestate_integration_clutch_capture.cfg`. **View configuration** also lets you export a copy manually:
    - Dota 2: `game/dota/cfg/gamestate_integration/`.
    - CS2: `game/csgo/cfg/`.
-3. Para Dota 2, adicione `-gamestateintegration` nas opções de inicialização do jogo no Steam.
-4. Reinicie o jogo e use **janela sem bordas**. Em **JANELA DO JOGO**, clique **Atualizar**, escolha a janela e clique **Iniciar captura**.
-5. Confira o painel: **Automático ativo** exige dados autenticados recentes, abates do jogador e captura ativa. Espere o buffer acumular contexto. Multikills recebidas do jogo geram clipes automaticamente; `Ctrl+Shift+F8` marca uma jogada manualmente.
+3. For Dota 2, add `-gamestateintegration` to the game's Steam launch options.
+4. Restart the game and use **borderless windowed** mode. Under **GAME WINDOW**, click **Refresh**, select its window, and click **Start capture**.
+5. **Automatic highlights active** requires recent authenticated game data, local-player kills, and active recording. Let the buffer accumulate context. Supported multikills then create highlights automatically; `Ctrl+Shift+F8` marks a play manually.
 
-A instalação pelo painel escreve o arquivo na instalação verificada; a opção de exportar apenas salva uma cópia onde você escolher. Reabra o jogo depois de instalar ou reparar. Os endpoints usam `127.0.0.1:27654` para Dota e `127.0.0.1:27655` para CS2. O arquivo inclui um token local: não o publique nem envie ao GitHub.
+Installing through the panel writes the configuration into the verified game installation. Exporting saves a copy to a location you choose. Restart the game after installing or repairing it. The local endpoints are `127.0.0.1:27654` for Dota and `127.0.0.1:27655` for CS2. Configuration files contain a local authentication token; do not publish them.
 
-Se a lista estiver vazia, confira o jogo selecionado e deixe sua janela aberta, sem minimizar. Nesta versão, a tela cheia exclusiva pode retirar o jogo da lista ao alternar para o app. A busca lista janelas sem capturar miniaturas e informa quando está carregando ou quando não encontrou uma janela.
+If the window list is empty, check the selected game and keep its window open rather than minimized. Exclusive fullscreen can remove a window from the list when you switch to the app. Window enumeration does not capture thumbnails and reports its loading/empty state.
 
-No CS2, use **Configurações → Vídeo → Modo de exibição → Tela cheia em janela**. Em **Tela cheia**, o jogo pode se minimizar ao voltar ao Clutch e ficar fora da lista. A lista atualiza ao retornar ao app; eventos simultâneos de foco/visibilidade compartilham a mesma busca. Durante captura, preparação ou teste de câmera, a enumeração fica suspensa. Se há dados do CS2 chegando e nenhuma janela encontrada, o app destaca esse ajuste de vídeo.
+In CS2, choose **Settings → Video → Display Mode → Fullscreen Windowed**. Exclusive fullscreen may minimize the game when you switch to Clutch Capture. The list refreshes when the app regains focus; simultaneous focus/visibility events share one request. Enumeration pauses during capture, preparation, and camera tests. If authenticated CS2 data arrives without a capturable window, the panel explains the display-mode setting.
 
-O executável instalado e a janela aberta são verificações diferentes. Encontrar `cs2.exe` confirma a instalação; a janela precisa estar aberta para entrar na lista de captura. O painel separa configuração instalada, dados autenticados, abates locais, buffer e salvamento. Mostra os horários do último sinal, evento e clipe automático; clipes manuais ou de outra sessão não comprovam o automático da captura atual. Falhas de autenticação, fila cheia e falhas de exportação ficam visíveis. A confirmação depende dos dados reais enviados pelo jogo, sem leitura de memória ou injeção.
+An installed executable and a capturable window are separate checks. Finding `cs2.exe` verifies the installation; its window must also be open. The integration panel distinguishes installed configuration, authenticated data, local kills, buffer readiness, and delivery of an automatic highlight. Manual clips and clips from previous sessions do not prove that automatic highlights work in the current session. Authentication failures, a full queue, and export errors are visible. Detection uses game-provided data without reading game memory or injecting code.
 
-## Preferências iniciais
+## Default settings
 
-| Opção                   | Padrão                                                          |
-| ----------------------- | --------------------------------------------------------------- |
-| Vídeo                   | Somente a janela do jogo, até 1920 × 1080, 60 FPS solicitados   |
-| Áudio                   | Saída do PC selecionável + microfone, com volumes separados     |
-| Microfone               | Redução de eco/ruído ligada; ganho automático desligado         |
-| Webcam                  | Modo Fluidez até 640 × 480/30 FPS, quatro cantos e espelhamento |
-| Highlight               | 20 segundos antes + 10 depois do evento                         |
-| Formato                 | MP4 / H.264 / AAC                                               |
-| Codificador             | Automático; modo de compatibilidade por CPU disponível          |
-| Salvar manualmente      | `Ctrl+Shift+F8`                                                 |
-| Mostrar/ocultar overlay | `Ctrl+Shift+F9`                                                 |
-| Destino                 | Pasta Vídeos do Windows → `Clutch Capture`                      |
+| Setting          | Default                                                                |
+| ---------------- | ---------------------------------------------------------------------- |
+| Video            | Selected game window only, up to 1920 × 1080, requested 60 FPS         |
+| Audio            | Selectable system output and microphone, with separate volume controls |
+| Microphone       | Echo cancellation/noise reduction on; automatic gain control off       |
+| Webcam           | Smooth mode, up to 640 × 480/30 FPS, four corners and mirroring        |
+| Highlight        | 20 seconds before and 10 seconds after the event                       |
+| Format           | MP4 / H.264 / AAC                                                      |
+| Encoder          | Automatic, with an explicit CPU compatibility mode                     |
+| Manual highlight | `Ctrl+Shift+F8`                                                        |
+| Toggle overlay   | `Ctrl+Shift+F9`                                                        |
+| Destination      | Windows Videos folder → `Clutch Capture`                               |
 
-O app acessa imagem do jogo e áudio ao iniciar a captura. A webcam liga ao iniciar uma captura com câmera habilitada ou ao clicar **Testar câmera**. Os clipes ficam localmente. O buffer de vídeo usa arquivos temporários rotativos; a sessão apaga seus temporários ao encerrar normalmente. Sessões interrompidas à força podem deixar temporários no diretório temporário do Windows. Os arquivos permanentes são apenas os clipes marcados e seus metadados JSON.
+The app accesses game video and audio when recording starts. The webcam opens only when starting a recording with it enabled or clicking **Test camera**. Video buffering uses rotating temporary files, cleaned up after a normal stop. Forced termination may leave temporary session files in the Windows temporary directory. Permanent files are the selected highlights and their JSON metadata.
 
-## Câmera no highlight
+## Webcam in highlights
 
-1. Ative **Câmera no vídeo** e escolha a webcam ou use a câmera padrão do Windows.
-2. Clique **Testar câmera** para conferir a imagem. **Fechar prévia** libera o dispositivo sem iniciar uma gravação.
-3. Escolha um dos quatro cantos, ajuste o tamanho de 10 a 35% da largura do vídeo e selecione se deseja espelhar a câmera.
-4. Inicie a captura. A prévia principal mostra amostras da composição que será gravada no MP4.
+1. Enable the webcam option and select a device, or use the Windows default.
+2. Click **Test camera**. Closing the preview releases the device without recording.
+3. Pick a corner, choose a size from 10–35% of the video width, and set mirroring.
+4. Start capture. The main preview samples the composition recorded in the MP4.
 
-A webcam usa **Fluidez**, até 640 × 480/30 FPS, por padrão. **HD** solicita até 1280 × 720/30 FPS. Ambos são recortados para 16:9 no canto do jogo. O app mostra a resolução/FPS informados pela câmera e, durante a captura, a taxa de quadros recebidos. Uma solicitação de 30 FPS não garante que o dispositivo os entregue em todas as condições: iluminação e autoexposição podem influenciar a taxa, que variou entre aproximadamente 15 e 30 FPS nos testes com a C270. O vídeo do jogo mantém a configuração de 30/60 FPS.
+**Smooth** requests up to 640 × 480/30 FPS; **HD** requests up to 1280 × 720/30 FPS. Both are cropped to 16:9 in the selected corner. The app displays the camera's reported dimensions/frame rate and the rate of frames actually received during capture.
 
-Os ajustes de câmera ficam bloqueados durante a captura. Para alterar posição, tamanho ou qualidade, pare e inicie outra captura. Se a câmera ou uma fonte de áudio for desconectada, a captura é finalizada para preservar o contexto disponível.
+Requesting 30 FPS does not guarantee that every device delivers it under every condition. Lighting and automatic exposure affected the C270, which delivered approximately 15–30 FPS in physical-device tests. The game video keeps the selected 30/60 FPS request.
 
-A câmera fica desligada por padrão em configurações novas. Nenhuma imagem é enviada para serviços externos pelo app.
+Camera controls are locked during recording. Stop and restart capture to change position, size, or quality. Disconnecting the camera or an audio source ends capture while preserving available context. The webcam is off by default in new settings. Images are not uploaded to external services.
 
-## Captura e desempenho
+## Capture and performance
 
-A gravação roda em um processo de captura separado da interface. A prévia principal recebe JPEGs em **720p, até 12 FPS**, e pausa quando a janela perde o foco, fica minimizada ou é ocultada. Essa taxa é somente da prévia: o arquivo continua solicitando os **30/60 FPS** escolhidos. Câmera, jogo e saída têm contadores próprios; a taxa recebida pela webcam pode ser diferente da taxa do vídeo final.
+Recording runs in a separate capture process. The dashboard receives **720p JPEG previews at up to 12 FPS**, paused when its window loses focus, is minimized, or is hidden. Preview FPS does not change the recording's requested **30/60 FPS**. Camera input, game input, composition, and encoded output are distinct measurements.
 
-Em **QUALIDADE DO VÍDEO**, escolha **720p · menor carga** e **30 FPS** para priorizar o FPS do jogo. A resolução e os FPS só mudam quando você os escolhe; as preferências existentes de 1080p60 são preservadas. O limite de 720p também é aplicado pelo compositor se a fonte do Windows enviar uma imagem maior. Isso reduz o trabalho de composição e codificação, mas não garante uma quantidade específica de FPS recuperados no Dota.
+Choose **720p** and **30 FPS** under video quality to reduce recording load. Existing 1080p60 preferences are preserved. The compositor enforces the selected 720p/1080p ceiling if Windows provides a larger image, including recordings without a webcam. Smaller sources are not enlarged. This reduces unnecessary composition/encoding work but does not promise a particular increase in game FPS.
 
-No modo **Automático**, o app prefere MediaRecorder H.264/AAC em MP4 fragmentado quando disponível. O FFmpeg copia essas trilhas para o buffer, evitando uma segunda codificação contínua. Na exportação do highlight, faz o recorte preciso com NVENC se um pequeno teste real do driver funcionar; usa x264 por software se o teste falhar ou se a exportação NVENC precisar de fallback.
+**Automatic** prefers MediaRecorder H.264/AAC in fragmented MP4 when available. FFmpeg copies those tracks into the buffer, avoiding a second continuous encode. Highlight export trims precisely with NVENC if a small real driver test succeeds, with x264 as the software fallback.
 
-O suporte a um MIME H.264, sozinho, não comprova aceleração por hardware. Nesta máquina com RTX 5060 Ti, um diagnóstico adicional do Chromium confirmou o caminho `H264Hw`; outras máquinas podem escolher outro caminho. O modo explícito **Compatibilidade por CPU** força VP8 no MediaRecorder e x264 no FFmpeg. O mesmo caminho VP8 permanece como alternativa quando MP4/H.264 não está disponível.
+MIME support alone does not prove hardware acceleration. Additional Chromium diagnostics confirmed `H264Hw` on the tested RTX 5060 Ti system; other systems may choose a different path. **CPU compatibility** forces VP8 in MediaRecorder and x264 in FFmpeg. VP8/WebM is also the fallback if MP4/H.264 is unavailable.
 
-O compositor padrão usa **WebGL**, com duas texturas reutilizadas para jogo e câmera. Lê diretamente os frames com `MediaStreamTrackProcessor` quando disponível, mantém somente o último de cada fonte e fecha o anterior. Atualiza as texturas e redesenha somente quando chega um frame novo, sem depender dos callbacks de exibição de um vídeo oculto. O shader limita os cálculos da câmera à região onde ela aparece. Ao parar, libera dispositivos, frames, compositor e prévia antes de finalizar os clipes; depois destrói o processo de captura. Isso libera os recursos daquela sessão, mas não implica que os caches do Chromium ou do driver voltem imediatamente ao valor inicial.
+The default **WebGL** compositor reuses game/camera textures. When available, `MediaStreamTrackProcessor` supplies frames directly; only the latest frame from each source is retained, and superseded frames are closed. Textures are updated and the canvas redrawn only when input changes. GPU work is limited to two pending draws, and camera sampling is restricted to its visible region.
 
-Uma comparação local pelo pipeline completo reproduziu o crescimento de memória da composição anterior e manteve o WebGL estável. A rodada final durou dois minutos, alternou a prévia e exportou um highlight com NVENC. Usou uma **janela sintética capturada por WGC**, câmera C270 e áudio reais. Isso valida esse cenário controlado; a medição de FPS com Dota em primeiro plano continua pendente.
+Stopping releases devices, frames, compositor, and preview before finalizing clips, then destroys the capture renderer. Chromium/driver caches may outlive a session, so process memory need not return immediately to its initial level.
 
-1080p60 é uma solicitação, não uma garantia de fluidez ou de FPS do jogo. Resolução, composição, fontes, driver, modo de tela e carga do computador continuam influenciando o resultado. Consulte os testes e seus limites em [validação](docs/validation.md).
+Full-pipeline comparisons reproduced the previous Canvas2D memory growth and observed stable WebGL memory in the controlled scenario. The final two-minute run alternated preview visibility and exported an NVENC highlight using a **synthetic WGC-captured window**, a physical C270, and real audio devices. These results do not measure foreground Dota FPS or certify long matches. See the measurements and limitations in [Validation](docs/validation.md).
 
-## Áudio e eco
+## Audio and echo
 
-Escolha o microfone do headset em **MICROFONE**; uma seleção explícita não troca silenciosamente para outro dispositivo. Os volumes do PC e microfone são independentes, com medidores durante a captura. Redução de eco e ruído atuam somente no microfone. O mix não é reproduzido pelo aplicativo.
+Choose your headset microphone explicitly under **MICROPHONE**. An explicit selection does not silently switch to another device. System/microphone volume controls and meters are independent; echo cancellation and noise reduction apply only to the microphone. The application does not audibly monitor the mixed output.
 
-O microfone foi confirmado pelo usuário como bom. Na versão 0.5, **SAÍDA DE ÁUDIO DO PC** permite escolher o headset ou outra saída conectada. A captura WASAPI grava os sons enviados a essa saída; o microfone continua separado, com os mesmos filtros e ganho. O modo **Saída padrão do Windows · automático** mantém o caminho anterior do Electron. Se a saída escolhida desaparecer, o app informa o erro e encerra a captura, sem trocar silenciosamente para outro dispositivo.
+**SYSTEM AUDIO OUTPUT** selects the headset or another playback endpoint. WASAPI captures sound sent to that endpoint while the microphone keeps its separate processing path. The automatic Windows-default option uses Electron's loopback path. If a selected output disappears, the app reports the error and stops capture instead of changing devices.
 
-A nova captura do PC foi verificada com HyperX conectado e áudio presente no arquivo. A avaliação subjetiva de eco/qualidade ainda depende de ouvir o clipe no ambiente do usuário. Nenhuma reprodução de monitoramento foi acrescentada ao app.
+System capture was checked with a HyperX output and audio present in the exported file. The user confirmed good camera/audio after version 0.4 in their environment. Subjective quality and echo still require listening under the actual routing/device configuration; these checks do not certify other setups.
 
-## Um vídeo por sequência
+## One highlight per sequence
 
-Double → triple → ultra → rampage produz **um único Rampage**, com 20 segundos antes e 10 depois do último tier, nas preferências iniciais. Dota aguarda até 18 segundos sem novo kill para confirmar um resultado inferior; Rampage já encerra a evolução da sequência. O próximo abate após Rampage inicia um novo grupo, mesmo na demonstração de herói sem pausas: os cinco abates anteriores não entram novamente na contagem. No CS2, o maior resultado é consolidado no fim da rodada ou ao alcançar Ace. Encerrar a captura ou perder a integração também finaliza o que estiver pendente com o contexto disponível.
+Double → triple → ultra → rampage produces **one Rampage highlight**, with the default 20 seconds before and 10 seconds after the final tier. Dota waits up to 18 seconds without a new kill to finalize a lower tier; Rampage closes the sequence immediately. A kill after Rampage starts a fresh group, including uninterrupted hero-demo kills, without counting the preceding five again.
 
-Marcações manuais são independentes. Os eventos intermediários continuam aparecendo na atividade do jogo, mas não geram arquivos separados dentro da mesma sequência. Uma única exportação roda por vez.
+CS2 consolidates the highest result at round end or Ace. Stopping capture or losing integration finalizes pending sequences with available context. Manual marks remain independent. Intermediate events appear in activity but do not create separate files for the same sequence. One export runs at a time.
 
-## Excluir highlights
+## Managing highlights
 
-Use **Excluir** no card, na visão geral ou em **Meus highlights**. O app pede confirmação e move o MP4 e seus metadados para a Lixeira do Windows. Cancelar mantém o clipe; erros ao mover o vídeo preservam sua entrada na biblioteca.
+Click **Delete** on a card in Overview or **My highlights**. After confirmation, the MP4 and its metadata move to the Windows **Recycle Bin**. Canceling preserves the clip; a video deletion failure keeps its library entry.
 
-Para excluir vários de uma vez, abra **Meus highlights**, marque os cards ou use **Selecionar todos** e clique em **Excluir selecionados (N)**. Uma única confirmação informa a quantidade. Se algum arquivo estiver ocupado, o app mantém esse replay selecionado para tentar novamente e informa os que foram excluídos.
+To delete several clips, open **My highlights**, check the cards or choose **Select all**, then click **Delete selected (N)**. One confirmation lists the count. Files that cannot be deleted remain selected for another attempt; successful deletions are reported separately.
 
-Se você apagar vídeos diretamente na pasta, clique em **Atualizar biblioteca**, em **Meus highlights**, ou em **Atualizar**, ao lado de **Últimos highlights** na visão geral. O app confere a pasta, retira da lista os replays cujos vídeos não existem mais e carrega os clipes válidos encontrados. Essa atualização não apaga arquivos da pasta.
+After deleting videos directly in the folder, click **Refresh library** in **My highlights**, or **Refresh** beside **Latest highlights** in Overview. The app rereads the folder, removes entries whose videos are missing, and loads valid clip pairs it finds. Refreshing does not delete files from disk.
 
-## Estado desta versão
+## Current release and limitations
 
-Versão 0.6.4: seleção múltipla para exclusão com uma confirmação por lote e atualização da biblioteca para refletir arquivos removidos manualmente. Preserva as otimizações da 0.6.3: o limite escolhido de 720p/1080p também é aplicado sem webcam quando a fonte do Windows envia uma imagem maior. O dashboard deixa de receber estados periódicos quando minimizado ou oculto e recupera o estado atual ao voltar. A biblioteca e a atividade só são reenviadas quando mudam; o overlay recebe apenas seu resumo de captura. Exportações usam prioridade de CPU abaixo da normal, quando permitida pelo sistema, e duas threads de decodificação. Segmentos temporários dispensam a reorganização de MP4 usada para reprodução progressiva; os clipes finais mantêm esse recurso. Essas mudanças preservam os tempos dos quadros corrigidos na 0.6.2, a captura em processo separado e o limite de duas imagens em processamento. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da fonte e da carga do PC.
+Version **0.6.5** standardizes the interface, messages, documentation, and repository guidance in English. It retains version 0.6.4's batch deletion and disk refresh, version 0.6.3's bounded resolution/UI/export work, and version 0.6.2's preservation of frame timestamps.
 
-- Dota: inferência de double/triple/ultra/rampage pelo aumento de eliminações em uma janela de 18 segundos. É uma heurística e pode diferir do anúncio oficial.
-- CS2: double/triple/4K/ace a partir das eliminações do jogador local na rodada.
-- Jogadas bonitas: atalho manual. Reconhecimento visual e regras de clutch ainda não foram implementados.
-- A captura solicita até 1080p60; o jogo, o Windows e o hardware determinam os quadros realmente disponíveis. NVENC é testado em tempo de execução; AMF e Quick Sync ainda não possuem seleção dedicada no app.
-- Overlay no monitor principal, excluído da captura via mecanismo do Windows. Em tela cheia exclusiva ele pode não aparecer; não houve validação em partida real ou em todos os modos de captura.
-- Janelas minimizadas ou tela cheia exclusiva podem produzir imagem congelada/preta dependendo do jogo e driver. Os testes sintéticos não certificam esses modos.
-- Eventos GSI são snapshots, portanto podem agrupar eliminações ou perder transições. Os níveis da mesma sequência são consolidados no maior resultado recebido.
-- Ao parar antes dos segundos seguintes terminarem, o app salva o contexto disponível. Antes de completar o buffer inicial, o clipe também será menor.
+The dashboard sleeps while hidden/minimized and catches up when restored. Library/activity collections are sent only when changed; the overlay receives a small capture summary. Export decoding uses two threads and requests below-normal CPU priority. Temporary MP4 segments skip progressive-playback index relocation; final clips keep it.
 
-## Desenvolvimento
+- Dota multikills are inferred from kill-count increases in an 18-second window. This heuristic may differ from the game's official announcement.
+- CS2 detects double/triple/4K/Ace from local-player kills in the current round.
+- Other notable plays require the manual shortcut. Visual recognition and clutch-specific rules are not implemented.
+- Capture requests up to 1080p60; Windows, the game, hardware, and load determine actual frames. NVENC is tested at runtime; dedicated AMF/Quick Sync selection is not implemented.
+- The overlay appears on the primary monitor and uses Windows capture exclusion. Exclusive-fullscreen visibility and exclusion across every capture API are not certified.
+- Minimized/exclusive-fullscreen game windows may freeze or turn black depending on the game and driver.
+- GSI snapshots can group kills or miss transitions. Each sequence is consolidated at its highest received tier.
+- Clips are shorter if the buffer has not warmed up or capture stops before the requested post-event period ends.
+
+## Development
 
 ```powershell
 npm run check
@@ -127,27 +131,34 @@ npm test
 npm run test:desktop
 npm run test:capture
 npm run test:webcam
+npm run test:worker
 npm run build
 npm run pack:win
 ```
 
-`pack:win` gera a pasta executável em `release/win-unpacked`. O binário não tem assinatura de código nesta etapa.
+`pack:win` creates the Windows executable directory at `release/win-unpacked`. The application is not code-signed at this stage.
 
-Para reproduzir o benchmark histórico do Canvas2D com fontes inteiramente sintéticas: `node scripts/profile-capture.mjs --variant=current --seconds=60 --sample=10`. Esse script não mede o compositor WebGL padrão nem o app completo. O relatório separa memória privada comprometida e working set; a soma de working sets inclui páginas compartilhadas e não representa RAM física exclusiva. O teste não abre câmera/microfone, não captura um jogo e não inclui FFmpeg.
+The historical Canvas2D benchmark uses fully synthetic sources:
 
-Os testes usam `node:test`: detector de eventos, GSI autenticado, ciclo de vida do processo de captura, frames com descarte controlado e FFmpeg real com vídeo sintético. Os testes do motor cobrem MP4 fragmentado com AAC, buffer por cópia, recorte preciso, cadência variável, agrupamento do maior multikill e alternativas por software. O teste NVENC usa o driver disponível e o caminho de software permite execução sem GPU NVIDIA.
+```powershell
+node scripts/profile-capture.mjs --variant=current --seconds=60 --sample=10
+```
 
-`test:desktop` verifica a abertura do Electron e a ponte IPC. `test:capture` abre por alguns segundos uma janela sintética própria, captura somente essa janela sem áudio e valida o MP4 resultante. `test:webcam` compõe jogo, câmera e áudio sintéticos pelo pipeline real, exporta MP4 e inspeciona pixels, espelho e movimento com o app minimizado. Os testes usam dados temporários isolados; não abrem webcam ou microfone físicos. Veja [a validação desta versão](docs/validation.md).
+It does not measure the default WebGL compositor or the complete application. Private committed memory and working set are reported separately; adding working sets double-counts shared pages and does not measure exclusive physical RAM. The benchmark opens no physical camera/microphone, captures no game, and excludes FFmpeg.
 
-Veja [arquitetura](docs/architecture.md) e [próximas etapas](docs/roadmap.md).
+The `node:test` suite covers event detection, authenticated GSI, capture-host lifecycle, bounded/disposed frames, library reconciliation/deletion, and real FFmpeg with synthetic video. Encoder tests cover fragmented MP4/AAC, copy buffering, precise cuts, variable cadence, multikill consolidation, and software fallback. NVENC tests use the available driver; software tests work without an NVIDIA GPU.
 
-## Referências técnicas
+`test:desktop` checks Electron startup and IPC. `test:capture` records only an app-owned synthetic window, without audio, and validates its MP4. `test:webcam` composes synthetic game/camera/audio sources, exports an MP4, and checks pixels, mirroring, and movement while minimized. `test:worker` exercises the separate capture process and real UI/IPC, including library actions with isolated fixtures and a fake Recycle Bin. Tests use separate temporary data and do not open physical input devices.
 
-- [Captura desktop no Electron](https://www.electronjs.org/docs/latest/api/desktop-capturer)
-- [Áudio loopback e autorização de captura](https://www.electronjs.org/docs/latest/api/session#sessetdisplaymediarequesthandlerhandler-opts)
-- [Proteção de conteúdo do overlay](https://www.electronjs.org/docs/latest/api/browser-window#winsetcontentprotectionenable)
-- [Segmentação de vídeo no FFmpeg](https://ffmpeg.org/ffmpeg-formats.html#segment_002c-stream_005fsegment_002c-ssegment)
-- [Formato de GSI do CS](https://developer.valvesoftware.com/wiki/Counter-Strike:_Global_Offensive_Game_State_Integration)
-- [GSI de Dota 2](https://github.com/antonpup/Dota2GSI) e [CS2](https://github.com/antonpup/CounterStrike2GSI)
+See [Architecture](docs/architecture.md), [Validation](docs/validation.md), and [Roadmap](docs/roadmap.md).
 
-Todo o código do app está em JavaScript/JSX; o processamento de mídia usa o executável FFmpeg distribuído pela dependência `ffmpeg-static`.
+## Technical references
+
+- [Electron desktop capture](https://www.electronjs.org/docs/latest/api/desktop-capturer)
+- [Loopback audio and capture authorization](https://www.electronjs.org/docs/latest/api/session#sessetdisplaymediarequesthandlerhandler-opts)
+- [Overlay content protection](https://www.electronjs.org/docs/latest/api/browser-window#winsetcontentprotectionenable)
+- [FFmpeg segmentation](https://ffmpeg.org/ffmpeg-formats.html#segment_002c-stream_005fsegment_002c-ssegment)
+- [Counter-Strike GSI format](https://developer.valvesoftware.com/wiki/Counter-Strike:_Global_Offensive_Game_State_Integration)
+- [Dota 2 GSI](https://github.com/antonpup/Dota2GSI) and [CS2 GSI](https://github.com/antonpup/CounterStrike2GSI)
+
+Application code remains JavaScript/JSX. Media processing uses the FFmpeg executable distributed by `ffmpeg-static`.

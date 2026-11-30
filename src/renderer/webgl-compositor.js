@@ -101,7 +101,7 @@ export async function createWebGLCompositor(
   } = {},
 ) {
   if (!Number.isFinite(fps) || fps <= 0 || fps > 60) {
-    throw new RangeError('A composição deve usar entre 1 e 60 quadros por segundo.');
+    throw new RangeError('Composition must use between 1 and 60 frames per second.');
   }
   const canvas = createCanvas();
   const preparing = new AbortController();
@@ -193,7 +193,7 @@ export async function createWebGLCompositor(
   };
   const lost = (event) => {
     event.preventDefault();
-    fail(new Error('O contexto WebGL da composição foi interrompido.'));
+    fail(new Error("The compositor's WebGL context was interrupted."));
   };
   const source = async (stream, label, assign) => {
     const frameSource = await createFrameSource({
@@ -204,35 +204,33 @@ export async function createWebGLCompositor(
     });
     if (stopped) {
       frameSource.stop();
-      throw new DOMException('A composição foi cancelada.', 'AbortError');
+      throw new DOMException('Composition was canceled.', 'AbortError');
     }
     assign(frameSource);
   };
   const compile = (type, text) => {
     const shader = gl.createShader(type);
-    if (!shader) throw new Error('Não foi possível preparar o shader WebGL.');
+    if (!shader) throw new Error('Could not prepare the WebGL shader.');
     shaders.push(shader);
     gl.shaderSource(shader, text);
     gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      throw new Error(
-        `O shader WebGL falhou: ${gl.getShaderInfoLog(shader) || 'erro desconhecido'}`,
-      );
+      throw new Error(`The WebGL shader failed: ${gl.getShaderInfoLog(shader) || 'unknown error'}`);
     }
     return shader;
   };
 
   try {
     await Promise.all([
-      source(gameStream, 'jogo', (value) => {
+      source(gameStream, 'game', (value) => {
         gameSource = value;
       }),
       cameraStream &&
-        source(cameraStream, 'câmera', (value) => {
+        source(cameraStream, 'camera', (value) => {
           cameraSource = value;
         }),
     ]);
-    if (stopped) throw new Error(errorMessage || 'A composição foi cancelada.');
+    if (stopped) throw new Error(errorMessage || 'Composition was canceled.');
     const contextOptions = {
       alpha: false,
       antialias: false,
@@ -245,22 +243,22 @@ export async function createWebGLCompositor(
     gl = canvas.getContext('webgl2', contextOptions);
     const webgl2 = Boolean(gl);
     if (!gl) gl = canvas.getContext('webgl', contextOptions);
-    if (!gl) throw new Error('WebGL não está disponível para compor o vídeo.');
+    if (!gl) throw new Error('WebGL is unavailable for video composition.');
     canvas.addEventListener('webglcontextlost', lost);
     const code = shaderSources(webgl2);
     program = gl.createProgram();
-    if (!program) throw new Error('Não foi possível preparar o programa WebGL.');
+    if (!program) throw new Error('Could not prepare the WebGL program.');
     gl.attachShader(program, compile(gl.VERTEX_SHADER, code.vertex));
     gl.attachShader(program, compile(gl.FRAGMENT_SHADER, code.fragment));
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       throw new Error(
-        `A composição WebGL falhou: ${gl.getProgramInfoLog(program) || 'erro desconhecido'}`,
+        `WebGL composition failed: ${gl.getProgramInfoLog(program) || 'unknown error'}`,
       );
     }
     gl.useProgram(program);
     vertices = gl.createBuffer();
-    if (!vertices) throw new Error('Não foi possível preparar os vértices WebGL.');
+    if (!vertices) throw new Error('Could not prepare the WebGL vertices.');
     gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const attribute = gl.getAttribLocation(program, 'a_position');
@@ -285,7 +283,7 @@ export async function createWebGLCompositor(
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     for (let index = 0; index < 2; index++) {
       const texture = gl.createTexture();
-      if (!texture) throw new Error('Não foi possível preparar as texturas WebGL.');
+      if (!texture) throw new Error('Could not prepare the WebGL textures.');
       textures.push(texture);
       gl.activeTexture(gl.TEXTURE0 + index);
       gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -387,7 +385,7 @@ export async function createWebGLCompositor(
         const status = gl.clientWaitSync(gpuFences[0], 0, 0);
         if (status === gl.TIMEOUT_EXPIRED) break;
         if (status !== gl.ALREADY_SIGNALED && status !== gl.CONDITION_SATISFIED)
-          throw new Error('A GPU interrompeu a composição do vídeo.');
+          throw new Error('The GPU interrupted video composition.');
         gl.deleteSync(gpuFences.shift());
       }
       // Two frames overlap CPU submission and GPU work without growing a queue
@@ -417,10 +415,10 @@ export async function createWebGLCompositor(
       );
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       if (!draws && gl.getError() !== gl.NO_ERROR)
-        throw new Error('Não foi possível enviar os frames para WebGL.');
+        throw new Error('Could not submit frames to WebGL.');
       if (webgl2) {
         const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-        if (!fence) throw new Error('Não foi possível acompanhar a composição na GPU.');
+        if (!fence) throw new Error('Could not track composition on the GPU.');
         gpuFences.push(fence);
       }
       // This hidden renderer uses a timer instead of requestAnimationFrame;
@@ -441,7 +439,7 @@ export async function createWebGLCompositor(
     draw();
     outputStream = canvas.captureStream(fps);
     outputTrack = outputStream.getVideoTracks()[0];
-    if (!outputTrack) throw new Error('Não foi possível iniciar a saída WebGL.');
+    if (!outputTrack) throw new Error('Could not start WebGL output.');
     const period = 1000 / fps;
     let nextAt = now() + period;
     const tick = () => {

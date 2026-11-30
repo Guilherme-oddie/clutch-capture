@@ -95,7 +95,7 @@ test('batch deletion deduplicates IDs, confirms once and preserves partial failu
     },
     trashClip: async (item) => {
       trashed.push(item.id);
-      if (item.id === '2') throw new Error('O vídeo está bloqueado.');
+      if (item.id === '2') throw new Error('The video is locked.');
       return { deleted: true, warning: item.id === '3' ? 'Metadados bloqueados.' : '' };
     },
   });
@@ -106,8 +106,8 @@ test('batch deletion deduplicates IDs, confirms once and preserves partial failu
   assert.deepEqual(result, {
     deletedIds: ['1', '3'],
     failed: [
-      { id: 'missing', message: 'O highlight não foi encontrado.' },
-      { id: '2', message: 'O vídeo está bloqueado.' },
+      { id: 'missing', message: 'The highlight was not found.' },
+      { id: '2', message: 'The video is locked.' },
     ],
     warnings: ['“Clip 3”: Metadados bloqueados.'],
     cancelled: false,
@@ -149,11 +149,11 @@ test('invalid IDs reject the entire batch and empty or unknown selections need n
   });
   library.add(clip('1'));
   for (const ids of [null, '1', {}, ['1', null], [''], [' 1'], ['x'.repeat(257)]]) {
-    await assert.rejects(library.deleteMany(ids), /IDs de highlights válidos/);
+    await assert.rejects(library.deleteMany(ids), /valid highlight IDs/);
   }
   assert.equal((await library.deleteMany([])).cancelled, false);
   const unknown = await library.deleteMany(['missing', 'missing']);
-  assert.deepEqual(unknown.failed, [{ id: 'missing', message: 'O highlight não foi encontrado.' }]);
+  assert.deepEqual(unknown.failed, [{ id: 'missing', message: 'The highlight was not found.' }]);
   assert.equal(library.getClips().length, 1);
 });
 
@@ -175,7 +175,7 @@ test('single deletion preserves its contract and suppresses concurrent duplicate
   confirmation.resolve(true);
   assert.deepEqual(await first, { deleted: true, warning: 'Metadata warning' });
   assert.equal(confirmCount, 1);
-  await assert.rejects(library.deleteOne('missing'), /não foi encontrado/);
+  await assert.rejects(library.deleteOne('missing'), /was not found/);
   assert.deepEqual(await library.deleteOne(null), { deleted: false });
 });
 
@@ -286,5 +286,5 @@ test('overlapping deletion batches never confirm or trash the same clip twice', 
   assert.equal(confirmations, 1);
   assert.equal(moves, 1);
   assert.deepEqual(results[0].deletedIds, ['1']);
-  assert.deepEqual(results[1].failed, [{ id: '1', message: 'O highlight não foi encontrado.' }]);
+  assert.deepEqual(results[1].failed, [{ id: '1', message: 'The highlight was not found.' }]);
 });

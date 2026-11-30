@@ -108,8 +108,8 @@ export function isGameWindow(game, name) {
 }
 
 export function buildGsiConfig(game, token) {
-  if (!GAME_INFO[game]) throw new Error('Jogo inválido.');
-  if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Token inválido.');
+  if (!GAME_INFO[game]) throw new Error('Invalid game.');
+  if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid token.');
   const fields =
     game === 'dota2'
       ? ['provider', 'map', 'player', 'hero']

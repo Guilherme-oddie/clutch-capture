@@ -37,8 +37,8 @@ export function resolveOutputDevice(devices, key) {
     (device) => device.outputChannels > 0 && outputDeviceKey(device) === key,
   );
   if (matches.length > 1)
-    throw new Error('Há saídas de áudio com o mesmo nome. Renomeie uma delas antes de selecionar.');
+    throw new Error('Some audio outputs have the same name. Rename one before selecting it.');
   if (!matches.length)
-    throw new Error('A saída de áudio escolhida não está disponível. Selecione outra saída.');
+    throw new Error('The selected audio output is unavailable. Select another output.');
   return matches[0];
 }

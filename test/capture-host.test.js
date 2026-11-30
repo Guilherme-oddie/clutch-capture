@@ -87,7 +87,7 @@ test('host lazily starts one worker and stops it before allowing a fresh worker'
   assert.ok(windows[0].calls.includes(`window.clutchCaptureHost.start(${JSON.stringify(config)})`));
   assert.ok(windows[0].calls.includes('window.clutchCaptureHost.setPreviewEnabled(false)'));
   assert.equal(host.getPhase(), 'running');
-  await assert.rejects(host.start({}), /já está ativa/);
+  await assert.rejects(host.start({}), /already active/);
   await host.stop();
   assert.equal(windows[0].destroyCalls, 1);
   assert.equal(host.getWindow(), null);
@@ -121,7 +121,7 @@ test('concurrent starts cannot create a second loading worker', async () => {
   const { host, windows } = fixture({ load: () => load.promise });
   const first = host.start({});
   const rejected = assert.rejects(first, { name: 'AbortError' });
-  await assert.rejects(host.start({}), /já está ativa/);
+  await assert.rejects(host.start({}), /already active/);
   assert.equal(windows.length, 1);
   await host.stop();
   await rejected;
@@ -148,7 +148,7 @@ test('stop is sent while start is pending, waits for finalization, and blocks re
   assert.equal(host.getPhase(), 'stopping');
   assert.equal(windows[0].destroyCalls, 0);
   assert.equal(host.stop(), stopping);
-  await assert.rejects(host.start({}), /já está ativa/);
+  await assert.rejects(host.start({}), /already active/);
   pendingStop.resolve();
   await stopping;
   await rejected;
@@ -177,7 +177,7 @@ test('cleanup keeps ownership until the old window has actually closed', async (
   const stopping = host.stop();
   await until(() => windows[0].destroyCalls === 1);
   assert.equal(host.getPhase(), 'stopping');
-  await assert.rejects(host.start({}), /já está ativa/);
+  await assert.rejects(host.start({}), /already active/);
   assert.equal(windows.length, 1);
   finishDestroy();
   await stopping;
@@ -195,7 +195,7 @@ test('a failed native destroy cannot release ownership of a still-live worker', 
   await assert.rejects(host.stop(), /native close failed/);
   assert.equal(host.getWindow(), windows[0]);
   assert.equal(host.getPhase(), 'stopping');
-  await assert.rejects(host.start({}), /já está ativa/);
+  await assert.rejects(host.start({}), /already active/);
   windows[0].closeUnexpectedly();
   assert.equal(host.getWindow(), null);
   assert.equal(host.getPhase(), 'idle');
@@ -227,7 +227,7 @@ test('destroy is idempotent, cancels loading, and permanently prevents new start
   await rejected;
   assert.equal(windows[0].destroyCalls, 1);
   assert.equal(host.getPhase(), 'destroyed');
-  await assert.rejects(host.start({}), /foi encerrado/);
+  await assert.rejects(host.start({}), /was shut down/);
   assert.deepEqual(notifications, []);
   load.resolve();
 });
@@ -236,7 +236,7 @@ test('unexpected close while loading rejects start and reports exactly once', as
   const load = deferred();
   const { host, windows, notifications } = fixture({ load: () => load.promise });
   const starting = host.start({});
-  const rejected = assert.rejects(starting, /foi fechada/);
+  const rejected = assert.rejects(starting, /was closed/);
   windows[0].closeUnexpectedly();
   windows[0].webContents.emit('render-process-gone', {}, { reason: 'crashed' });
   await rejected;
@@ -281,7 +281,7 @@ test('a stuck load is bounded by readiness timeout without opening a second work
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { host, windows, notifications } = fixture({ load: () => new Promise(() => {}) });
   const starting = host.start({});
-  const rejected = assert.rejects(starting, /não ficou pronta em 10 segundos/);
+  const rejected = assert.rejects(starting, /did not become ready within 10 seconds/);
   t.mock.timers.tick(10_000);
   await rejected;
   assert.equal(windows[0].destroyCalls, 1);
@@ -311,7 +311,7 @@ test('stop allows long exports and bounds a hung worker at 180 seconds', async (
   const { host, windows } = fixture({ stop: () => new Promise(() => {}) });
   await host.start({});
   const stopping = host.stop();
-  const rejected = assert.rejects(stopping, /180 segundos/);
+  const rejected = assert.rejects(stopping, /180 seconds/);
   t.mock.timers.tick(120_000);
   await Promise.resolve();
   assert.equal(windows[0].destroyCalls, 0);

@@ -121,7 +121,7 @@ function installVideoEnvironment(t, { failCamera = false, processor = true } = {
           if (first) {
             first = false;
             if (failCamera && processors.indexOf(entry) === 1)
-              return Promise.reject(new Error('câmera indisponível'));
+              return Promise.reject(new Error('camera unavailable'));
             const frame = {
               displayWidth: 1920,
               displayHeight: 1080,
@@ -271,7 +271,7 @@ test('compositor cleans preparation failures without stopping the caller streams
   const fixture = installVideoEnvironment(t, { failCamera: true });
   const game = fixture.makeStream();
   const camera = fixture.makeStream();
-  await assert.rejects(createVideoCompositor({ gameStream: game, cameraStream: camera }), /câmera/);
+  await assert.rejects(createVideoCompositor({ gameStream: game, cameraStream: camera }), /camera/);
   assert.equal(fixture.timers.size, 0);
   assert.ok(fixture.clones.every((track) => track.readyState === 'ended'));
   assert.equal(game.track.readyState, 'live');

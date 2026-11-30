@@ -115,7 +115,7 @@ export function createCaptureSession(api) {
         fail(
           session,
           new Error(
-            'O computador não acompanhou a gravação. A captura será finalizada para preservar os clipes.',
+            'Your computer could not keep up with recording. Capture will stop to preserve your clips.',
           ),
         );
         return;
@@ -134,7 +134,7 @@ export function createCaptureSession(api) {
         .catch((error) => fail(session, error));
     });
     recorder.addEventListener('error', (event) =>
-      fail(session, event.error || new Error('A gravação foi interrompida.')),
+      fail(session, event.error || new Error('Recording was interrupted.')),
     );
     recorder.addEventListener('stop', () => {
       if (!session.stopping)
@@ -142,15 +142,15 @@ export function createCaptureSession(api) {
           session,
           new Error(
             session.pipeline?.getStats()?.video?.sourceError ||
-              'O codificador de vídeo interrompeu a gravação.',
+              'The video encoder stopped recording.',
           ),
         );
     });
   }
 
   async function start(config) {
-    if (active) throw new Error('Uma captura já está ativa ou sendo preparada.');
-    if (!config?.sourceId) throw new Error('Selecione a janela do jogo.');
+    if (active) throw new Error('A capture is already active or being prepared.');
+    if (!config?.sourceId) throw new Error('Select the game window.');
     lastError = '';
     lastNotice = '';
     const session = {
@@ -164,7 +164,7 @@ export function createCaptureSession(api) {
     active = session;
     const assertActive = () => {
       if (active !== session || session.stopping)
-        throw new DOMException('A captura foi cancelada.', 'AbortError');
+        throw new DOMException('Capture was canceled.', 'AbortError');
     };
     const acquire = async (promise, key) => {
       const stream = await promise;
@@ -177,7 +177,7 @@ export function createCaptureSession(api) {
         fail(
           session,
           new Error(
-            'Uma fonte de vídeo ou áudio foi desconectada. A captura será finalizada para preservar os clipes.',
+            'A video or audio source was disconnected. Capture will stop to preserve your clips.',
           ),
         );
       stream.getTracks().forEach((track) => track.addEventListener('ended', ended, { once: true }));
@@ -219,7 +219,7 @@ export function createCaptureSession(api) {
         } catch (error) {
           if (error.name === 'AbortError') throw error;
           throw new Error(
-            'Não foi possível abrir o microfone escolhido. Confira a permissão do Windows e selecione um dispositivo conectado.',
+            'Could not open the selected microphone. Check Windows permissions and select a connected device.',
             { cause: error },
           );
         }
@@ -233,7 +233,7 @@ export function createCaptureSession(api) {
         } catch (error) {
           if (error.name === 'AbortError') throw error;
           throw new Error(
-            'Não foi possível abrir a câmera escolhida. Confira a permissão do Windows, o dispositivo selecionado e se outro aplicativo está usando a câmera.',
+            'Could not open the selected camera. Check Windows permissions, your selected device, and whether another app is using the camera.',
             { cause: error },
           );
         }

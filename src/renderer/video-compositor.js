@@ -39,7 +39,7 @@ export async function createVideoCompositor({
   onError,
 }) {
   if (!Number.isFinite(fps) || fps <= 0 || fps > 60)
-    throw new RangeError('A composição deve usar entre 1 e 60 quadros por segundo.');
+    throw new RangeError('Composition must use between 1 and 60 frames per second.');
   const canvas = document.createElement('canvas');
   const preparing = new AbortController();
   let gameSource, cameraSource, outputStream, outputTrack, timer, outputMeter;
@@ -97,22 +97,22 @@ export async function createVideoCompositor({
     const [game, camera] = await Promise.all([
       createVideoFrameSource({
         stream: gameStream,
-        label: 'jogo',
+        label: 'game',
         signal: preparing.signal,
         onError: failed,
       }),
       createVideoFrameSource({
         stream: cameraStream,
-        label: 'câmera',
+        label: 'camera',
         signal: preparing.signal,
         onError: failed,
       }),
     ]);
     gameSource = game;
     cameraSource = camera;
-    if (stopped) throw new Error(sourceError || 'A composição foi cancelada.');
+    if (stopped) throw new Error(sourceError || 'Composition was canceled.');
     const context = canvas.getContext('2d', { alpha: false, desynchronized: true });
-    if (!context) throw new Error('Não foi possível preparar o vídeo com a câmera.');
+    if (!context) throw new Error('Could not prepare video with the camera.');
     outputMeter = createOutputMeter(performance.now());
     let gameWidth = 0,
       gameHeight = 0,
@@ -194,7 +194,7 @@ export async function createVideoCompositor({
     drawFrame();
     outputStream = canvas.captureStream(fps);
     outputTrack = outputStream.getVideoTracks()[0];
-    if (!outputTrack) throw new Error('Não foi possível iniciar o vídeo com a câmera.');
+    if (!outputTrack) throw new Error('Could not start video with the camera.');
     outputMeter.note(performance.now());
     const period = 1000 / fps;
     let nextFrameAt = performance.now() + period;

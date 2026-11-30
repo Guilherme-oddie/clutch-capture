@@ -40,7 +40,7 @@ export function CapturePreview({ recording, placeholder, children }) {
   return (
     <div className={`video-stage ${image ? 'has-stream' : ''}`}>
       {image ? (
-        <img src={image} className="capture-preview" alt="Prévia da janela capturada" />
+        <img src={image} className="capture-preview" alt="Captured window preview" />
       ) : (
         placeholder
       )}

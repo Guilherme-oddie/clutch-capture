@@ -182,7 +182,7 @@ test('end-of-source after startup closes frames and reports an explicit error', 
   const start = createVideoFrameSource({
     stream: fixtureState.stream,
     Processor: fixtureState.Processor,
-    label: 'câmera',
+    label: 'camera',
     onError: (error) => {
       reported = error;
     },
@@ -192,8 +192,8 @@ test('end-of-source after startup closes frames and reports an explicit error', 
   const source = await start;
   fixtureState.push(undefined, true);
   await flush();
-  assert.match(reported.message, /câmera.*interrompida/);
-  assert.match(source.getStats().sourceError, /câmera/);
+  assert.match(reported.message, /camera.*interrupted/);
+  assert.match(source.getStats().sourceError, /camera/);
   assert.equal(first.closed, 1);
   assert.equal(fixtureState.input.stopped, 0);
 });
@@ -224,7 +224,7 @@ test('a cloned track ending reports disconnection and cancels its pending read',
   const start = createVideoFrameSource({
     stream: fixtureState.stream,
     Processor: fixtureState.Processor,
-    label: 'câmera',
+    label: 'camera',
     onError: (error) => {
       reported = error;
     },
@@ -234,8 +234,8 @@ test('a cloned track ending reports disconnection and cancels its pending read',
   const source = await start;
   fixtureState.input.clones[0].dispatchEvent(new Event('ended'));
   await flush();
-  assert.match(reported.message, /desconectada/);
-  assert.match(source.getStats().sourceError, /câmera/);
+  assert.match(reported.message, /disconnected/);
+  assert.match(source.getStats().sourceError, /camera/);
   assert.equal(first.closed, 1);
   assert.equal(fixtureState.cancelled, 1);
   assert.equal(fixtureState.input.stopped, 0);
@@ -249,7 +249,7 @@ test('timeout and constructor failures stop the clone without silently using vid
       Processor: fixtureState.Processor,
       timeoutMs: 5,
     }),
-    /Não chegou/,
+    /No image/,
   );
   assert.equal(fixtureState.input.clones[0].stopped, 1);
   class BadProcessor {

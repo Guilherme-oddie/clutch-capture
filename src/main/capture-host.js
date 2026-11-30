@@ -3,7 +3,7 @@ const STOP_TIMEOUT_MS = 180_000;
 const READY_POLL_MS = 100;
 
 function cancelled() {
-  const error = new Error('A preparação da captura foi cancelada.');
+  const error = new Error('Capture preparation was cancelled.');
   error.name = 'AbortError';
   return error;
 }
@@ -30,14 +30,14 @@ function waitFor(promise, signal, timeoutMs, timeoutMessage) {
     signal.addEventListener('abort', aborted, { once: true });
     Promise.resolve(promise).then(
       (value) => finish(null, value),
-      (error) => finish(error || new Error('O processo da captura falhou.')),
+      (error) => finish(error || new Error('The capture process failed.')),
     );
     if (signal.aborted) aborted();
     else if (timeoutMs) {
       timer = setTimeout(
         () =>
           finish(
-            new Error(timeoutMessage || 'O processo da captura não respondeu em 10 segundos.'),
+            new Error(timeoutMessage || 'The capture process did not respond within 10 seconds.'),
           ),
         timeoutMs,
       );
@@ -48,7 +48,7 @@ function waitFor(promise, signal, timeoutMs, timeoutMessage) {
 /** Own one disposable capture renderer independently of the visible application UI. */
 export function createCaptureHost({ createWindow, url, onUnexpectedClose = () => {} }) {
   if (typeof createWindow !== 'function' || typeof url !== 'string' || !url)
-    throw new TypeError('A janela e o endereço do processo de captura são obrigatórios.');
+    throw new TypeError('The capture process window and URL are required.');
 
   let worker = null;
   let destroyRequested = false;
@@ -83,7 +83,7 @@ export function createCaptureHost({ createWindow, url, onUnexpectedClose = () =>
               entry.contents.executeJavaScript('window.clutchCaptureHost?.stop()'),
               entry.endAbort.signal,
               STOP_TIMEOUT_MS,
-              'A finalização da captura não respondeu em 180 segundos.',
+              'Capture shutdown did not respond within 180 seconds.',
             );
           }
         } finally {
@@ -136,15 +136,15 @@ export function createCaptureHost({ createWindow, url, onUnexpectedClose = () =>
 
   function start(config = {}) {
     if (destroyRequested)
-      return observe(Promise.reject(new Error('O processo de captura foi encerrado.')));
+      return observe(Promise.reject(new Error('The capture process was shut down.')));
     if (worker)
-      return observe(Promise.reject(new Error('Uma captura já está ativa ou sendo finalizada.')));
+      return observe(Promise.reject(new Error('A capture is already active or shutting down.')));
 
     let serialized;
     let window;
     try {
       serialized = JSON.stringify(config);
-      if (serialized === undefined) throw new TypeError('Configuração de captura inválida.');
+      if (serialized === undefined) throw new TypeError('Invalid capture configuration.');
       window = createWindow();
     } catch (error) {
       return observe(Promise.reject(error));
@@ -171,7 +171,7 @@ export function createCaptureHost({ createWindow, url, onUnexpectedClose = () =>
       if (entry.closed) return;
       entry.closed = true;
       entry.resolveClosed();
-      const error = new Error('A janela do processo de captura foi fechada.');
+      const error = new Error('The capture process window was closed.');
       entry.startAbort.abort(error);
       entry.endAbort.abort(error);
       unexpected(entry, error);
@@ -179,7 +179,7 @@ export function createCaptureHost({ createWindow, url, onUnexpectedClose = () =>
     };
     entry.onGone = (_event, details) => {
       const reason = details?.reason ? ` (${details.reason})` : '';
-      const error = new Error(`O processo da captura foi interrompido${reason}.`);
+      const error = new Error(`The capture process was interrupted${reason}.`);
       entry.startAbort.abort(error);
       entry.endAbort.abort(error);
       unexpected(entry, error);
@@ -188,7 +188,7 @@ export function createCaptureHost({ createWindow, url, onUnexpectedClose = () =>
     window.on('closed', entry.onClosed);
     entry.contents.on('render-process-gone', entry.onGone);
     entry.readyTimer = setTimeout(
-      () => entry.startAbort.abort(new Error('A captura não ficou pronta em 10 segundos.')),
+      () => entry.startAbort.abort(new Error('Capture did not become ready within 10 seconds.')),
       CONTROL_TIMEOUT_MS,
     );
 

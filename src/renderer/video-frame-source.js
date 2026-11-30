@@ -39,7 +39,7 @@ function createFrameCounter(now) {
 /** Own one cloned track and at most one decoded frame; never stop the caller's track. */
 export async function createVideoFrameSource({
   stream,
-  label = 'vídeo',
+  label = 'video',
   signal,
   timeoutMs = 10_000,
   onError,
@@ -47,8 +47,8 @@ export async function createVideoFrameSource({
   now = () => performance.now(),
 }) {
   const input = stream?.getVideoTracks?.().find((track) => track.readyState === 'live');
-  if (!input) throw new Error(`A fonte de ${label} não possui uma imagem ativa.`);
-  if (signal?.aborted) throw new DOMException('A captura foi cancelada.', 'AbortError');
+  if (!input) throw new Error(`The ${label} source has no active image.`);
+  if (signal?.aborted) throw new DOMException('Capture was canceled.', 'AbortError');
   const track = input.clone();
   const counter = createFrameCounter(now);
   const mode = typeof Processor === 'function' ? 'track-processor' : 'video-element';
@@ -67,7 +67,7 @@ export async function createVideoFrameSource({
     resolveFirst = resolve;
     rejectFirst = reject;
   });
-  const abortError = () => new DOMException('A captura foi cancelada.', 'AbortError');
+  const abortError = () => new DOMException('Capture was canceled.', 'AbortError');
   const settleFirst = (error) => {
     if (firstSettled) return;
     firstSettled = true;
@@ -111,12 +111,12 @@ export async function createVideoFrameSource({
       } catch {}
     }
   };
-  const ended = () => failed(new Error(`A fonte de ${label} foi desconectada ou interrompida.`));
+  const ended = () => failed(new Error(`The ${label} source was disconnected or interrupted.`));
   const aborted = () => {
     settleFirst(abortError());
     stop();
   };
-  const videoFailed = () => failed(new Error(`Não foi possível decodificar a imagem de ${label}.`));
+  const videoFailed = () => failed(new Error(`Could not decode the image from ${label}.`));
   const sampleVideo = () => {
     if (!video || stopped) return;
     const total = video.getVideoPlaybackQuality?.().totalVideoFrames;
@@ -132,8 +132,7 @@ export async function createVideoFrameSource({
   track.addEventListener('ended', ended, { once: true });
   signal?.addEventListener('abort', aborted, { once: true });
   timeout = setTimeout(
-    () =>
-      failed(new Error(`Não chegou uma imagem de ${label}. Confira a fonte e tente novamente.`)),
+    () => failed(new Error(`No image arrived from ${label}. Check the source and try again.`)),
     timeoutMs,
   );
   try {
@@ -168,7 +167,7 @@ export async function createVideoFrameSource({
           }
         } catch (error) {
           if (!stopped)
-            failed(new Error(`A leitura da fonte de ${label} falhou: ${error?.message || error}`));
+            failed(new Error(`Reading the ${label} source failed: ${error?.message || error}`));
         } finally {
           try {
             reader.releaseLock();

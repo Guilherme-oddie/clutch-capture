@@ -61,7 +61,7 @@ test('paths outside the library and non-highlight files never reach the trash ad
     for (const file of [path.join(root, 'outside.mp4'), path.join(clipsDir, 'important.mp4')]) {
       await assert.rejects(
         trashHighlight({ ...clip, path: file }, { clipsDir, trashItem }),
-        /não pertence/,
+        /does not belong/,
       );
     }
     assert.equal(moved.length, 0);
@@ -71,7 +71,7 @@ test('paths outside the library and non-highlight files never reach the trash ad
 test('mismatched metadata cannot redirect deletion to another clip', async () => {
   await fixture(async ({ clipsDir, clip, metadata, trashItem, moved }) => {
     await writeFile(metadata, JSON.stringify({ ...clip, id: 'other-clip' }));
-    await assert.rejects(trashHighlight(clip, { clipsDir, trashItem }), /não correspondem/);
+    await assert.rejects(trashHighlight(clip, { clipsDir, trashItem }), /does not match/);
     assert.equal(moved.length, 0);
   });
 });
@@ -85,7 +85,7 @@ test('metadata failure after a trashed video returns a partial-success warning',
       },
     });
     assert.equal(result.deleted, true);
-    assert.match(result.warning, /metadados/);
+    assert.match(result.warning, /metadata/);
     await assert.rejects(access(clip.path));
   });
 });

@@ -18,14 +18,14 @@ function fail(code, message) {
 }
 
 function gameInfo(game) {
-  if (!Object.hasOwn(INSTALLATIONS, game)) throw new RangeError('Jogo inválido.');
+  if (!Object.hasOwn(INSTALLATIONS, game)) throw new RangeError('Invalid game.');
   return INSTALLATIONS[game];
 }
 
 /** Small bounded parser for Steam KeyValues: quoted strings, objects and // comments. */
 export function parseSteamKeyValues(text) {
   if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_TEXT_BYTES)
-    throw new TypeError('Arquivo de configuração inválido.');
+    throw new TypeError('Invalid configuration file.');
   let cursor = 0;
   let tokens = 0;
   const next = () => {
@@ -36,7 +36,7 @@ export function parseSteamKeyValues(text) {
       } else break;
     }
     if (cursor === text.length) return null;
-    if (++tokens > 100000) throw new TypeError('Configuração muito extensa.');
+    if (++tokens > 100000) throw new TypeError('The configuration is too large.');
     const character = text[cursor++];
     if (character === '{' || character === '}') return { punctuation: character };
     if (character === '"') {
@@ -52,28 +52,28 @@ export function parseSteamKeyValues(text) {
           value += Object.hasOwn(escapes, escaped) ? escapes[escaped] : `\\${escaped}`;
         }
       }
-      throw new TypeError('String incompleta na configuração.');
+      throw new TypeError('Unterminated string in configuration.');
     }
     let value = character;
     while (cursor < text.length && !/[\s{}]/.test(text[cursor])) value += text[cursor++];
     return { value };
   };
   const object = (nested, depth = 0) => {
-    if (depth > 20) throw new TypeError('Configuração muito aninhada.');
+    if (depth > 20) throw new TypeError('The configuration is nested too deeply.');
     const result = Object.create(null);
     while (true) {
       const key = next();
       if (!key) {
-        if (nested) throw new TypeError('Objeto incompleto na configuração.');
+        if (nested) throw new TypeError('Incomplete object in configuration.');
         return result;
       }
       if (key.punctuation === '}') {
-        if (!nested) throw new TypeError('Objeto inesperado na configuração.');
+        if (!nested) throw new TypeError('Unexpected object in configuration.');
         return result;
       }
-      if (key.punctuation) throw new TypeError('Chave inválida na configuração.');
+      if (key.punctuation) throw new TypeError('Invalid key in configuration.');
       const value = next();
-      if (!value || value.punctuation === '}') throw new TypeError('Valor incompleto.');
+      if (!value || value.punctuation === '}') throw new TypeError('Incomplete value.');
       result[key.value] = value.punctuation === '{' ? object(true, depth + 1) : value.value;
     }
   };
@@ -98,10 +98,10 @@ function within(root, target) {
 
 async function readText(fs, file) {
   const details = await fs.stat(file);
-  if (!details.isFile() || details.size > MAX_TEXT_BYTES) throw new TypeError('Arquivo inválido.');
+  if (!details.isFile() || details.size > MAX_TEXT_BYTES) throw new TypeError('Invalid file.');
   const text = await fs.readFile(file, 'utf8');
   if (Buffer.byteLength(text, 'utf8') > MAX_TEXT_BYTES)
-    throw new TypeError('Arquivo muito extenso.');
+    throw new TypeError('The file is too large.');
   return text;
 }
 
@@ -138,7 +138,7 @@ async function libraryPaths({ fs, steamRoots, environment, platform, readSteamPa
     for (const key of ['ProgramFiles(x86)', 'ProgramFiles'])
       if (environment[key]) roots.push(path.join(environment[key], 'Steam'));
   }
-  if (!Array.isArray(roots)) throw new TypeError('Bibliotecas Steam inválidas.');
+  if (!Array.isArray(roots)) throw new TypeError('Invalid Steam libraries.');
   const libraries = uniquePaths(roots);
   for (const root of [...libraries]) {
     try {
@@ -246,13 +246,16 @@ async function findInstallation(game, options) {
 
 async function safeConfigDirectory(fs, root, directory, create = false) {
   if (!within(root, directory))
-    throw fail('UNSAFE_GAME_PATH', 'A pasta de configuração não pertence ao jogo.');
+    throw fail('UNSAFE_GAME_PATH', 'The configuration folder does not belong to the game.');
   let existing = directory;
   while (true) {
     try {
       const resolved = await fs.realpath(existing);
       if (!within(root, resolved) || !(await fs.stat(resolved)).isDirectory())
-        throw fail('UNSAFE_GAME_PATH', 'A pasta de configuração aponta para fora do jogo.');
+        throw fail(
+          'UNSAFE_GAME_PATH',
+          'The configuration folder points outside the game installation.',
+        );
       break;
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -264,7 +267,10 @@ async function safeConfigDirectory(fs, root, directory, create = false) {
   if (create) {
     await fs.mkdir(directory, { recursive: true });
     if (!within(root, await fs.realpath(directory)))
-      throw fail('UNSAFE_GAME_PATH', 'A pasta de configuração aponta para fora do jogo.');
+      throw fail(
+        'UNSAFE_GAME_PATH',
+        'The configuration folder points outside the game installation.',
+      );
   }
 }
 
@@ -380,12 +386,15 @@ export async function installGameIntegration(game, token, options = {}) {
   if (!found)
     throw fail(
       'GAME_NOT_FOUND',
-      'O jogo não foi encontrado. Escolha a pasta ou o executável correto.',
+      'The game was not found. Choose the correct folder or executable.',
     );
   await safeConfigDirectory(deps.fs, found.installationPath, found.configPath, true);
   try {
     if ((await deps.fs.lstat(found.configFile)).isSymbolicLink())
-      throw fail('UNSAFE_GAME_PATH', 'O arquivo de configuração é um atalho e não será alterado.');
+      throw fail(
+        'UNSAFE_GAME_PATH',
+        'The configuration file is a symbolic link and will not be changed.',
+      );
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }

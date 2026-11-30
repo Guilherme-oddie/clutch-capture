@@ -27,13 +27,13 @@ async function run(executable, args, timeoutMs = 45_000) {
     };
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      finish(new Error('A validação do vídeo sintético excedeu seu limite de tempo.'));
+      finish(new Error('Synthetic video validation timed out.'));
     }, timeoutMs);
     child.stdout.on('data', (data) => {
       bytes += data.length;
       if (bytes > 8 * 1024 * 1024) {
         child.kill('SIGKILL');
-        finish(new Error('A saída da validação sintética excedeu seu limite.'));
+        finish(new Error('Synthetic validation output exceeded its limit.'));
       } else chunks.push(data);
     });
     child.stderr.on('data', (data) => {
@@ -41,7 +41,7 @@ async function run(executable, args, timeoutMs = 45_000) {
     });
     child.once('error', (error) => finish(error));
     child.once('close', (code) =>
-      finish(code === 0 ? null : new Error(stderr || `Processo de validação: ${code}.`), {
+      finish(code === 0 ? null : new Error(stderr || `Validation process: ${code}.`), {
         stdout: Buffer.concat(chunks),
         stderr,
       }),
@@ -64,12 +64,12 @@ function cameraPixels(frame) {
   const right = pixel(box.x + box.width * 0.8, box.y + box.height * 0.5);
   assert(
     left[2] > 120 && left[2] > left[0] * 2 && right[0] > 120 && right[0] > right[2] * 2,
-    'O MP4 não preservou a câmera sintética espelhada.',
+    'The MP4 did not preserve the mirrored synthetic camera.',
   );
   const background = pixel(20, 35);
   assert(
     background[1] > background[0] && background[1] > background[2],
-    'O MP4 não preservou o fundo do jogo sintético.',
+    'The MP4 did not preserve the synthetic game background.',
   );
   let count = 0;
   let sumX = 0;
@@ -79,7 +79,7 @@ function cameraPixels(frame) {
         count++;
         sumX += x;
       }
-  assert(count >= 2, 'O marcador móvel da câmera não foi encontrado no MP4.');
+  assert(count >= 2, 'The moving camera marker was not found in the MP4.');
   return sumX / count;
 }
 
@@ -99,9 +99,9 @@ function toneAmplitude(pcm, frequency) {
 async function validateClip(ffmpegPath, clip) {
   assert(
     clip.durationSeconds >= 9.5 && clip.durationSeconds <= 10.5,
-    'O highlight sintético não contém 10 segundos.',
+    'The synthetic highlight is not 10 seconds long.',
   );
-  assert((await stat(clip.path)).size > 1000, 'O MP4 sintético está vazio.');
+  assert((await stat(clip.path)).size > 1000, 'The synthetic MP4 is empty.');
   const decoded = await run(ffmpegPath, [
     '-hide_banner',
     '-nostats',
@@ -118,12 +118,12 @@ async function validateClip(ffmpegPath, clip) {
   const input = decoded.stderr.split('Output #')[0];
   assert(
     /Input #0, mov,mp4/.test(input) && /Video: h264[^\r\n]*\b1920x1080\b/.test(input),
-    'O worker não exportou um MP4 H.264 em 1920×1080.',
+    'The worker did not export a 1920×1080 H.264 MP4.',
   );
-  assert(/Audio: aac\b/.test(input), 'O MP4 do worker não contém áudio AAC.');
+  assert(/Audio: aac\b/.test(input), 'The worker MP4 does not contain AAC audio.');
   const time = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(input);
   const duration = time && Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]);
-  assert(duration >= 9.5 && duration <= 10.5, `Duração inesperada no arquivo MP4: ${duration}.`);
+  assert(duration >= 9.5 && duration <= 10.5, `Unexpected MP4 duration: ${duration}.`);
   let probeTool = 'ffmpeg-decode-and-metadata';
   let probe;
   const sibling = path.join(
@@ -153,15 +153,15 @@ async function validateClip(ffmpegPath, clip) {
       probe.streams.some(
         (stream) => stream.codec_name === 'h264' && stream.width === 1920 && stream.height === 1080,
       ),
-      'ffprobe não confirmou o vídeo H.264 1080p.',
+      'ffprobe did not confirm 1080p H.264 video.',
     );
     assert(
       probe.streams.some((stream) => stream.codec_name === 'aac'),
-      'ffprobe não confirmou o áudio AAC.',
+      'ffprobe did not confirm AAC audio.',
     );
     assert(
       Number(probe.format.duration) >= 9.5 && Number(probe.format.duration) <= 10.5,
-      'ffprobe não confirmou a duração do highlight.',
+      'ffprobe did not confirm the highlight duration.',
     );
   }
   const markers = [];
@@ -183,13 +183,13 @@ async function validateClip(ffmpegPath, clip) {
       'rawvideo',
       'pipe:1',
     ]);
-    assert(
-      frame.stdout.length === 320 * 180 * 3,
-      'Não foi possível decodificar o quadro sintético.',
-    );
+    assert(frame.stdout.length === 320 * 180 * 3, 'The synthetic frame could not be decoded.');
     markers.push(cameraPixels(frame.stdout));
   }
-  assert(Math.abs(markers[0] - markers[1]) > 2, 'A câmera sintética congelou no vídeo exportado.');
+  assert(
+    Math.abs(markers[0] - markers[1]) > 2,
+    'The synthetic camera froze in the exported video.',
+  );
   const audio = await run(ffmpegPath, [
     '-v',
     'error',
@@ -213,7 +213,7 @@ async function validateClip(ffmpegPath, clip) {
   const microphone880 = toneAmplitude(audio.stdout, 880);
   assert(
     system440 > 0.01 && microphone880 > 0.01,
-    'O AAC exportado não preservou os dois tons independentes de PC e microfone.',
+    'The exported AAC did not preserve both independent system and microphone tones.',
   );
   return {
     probeTool,
@@ -242,7 +242,7 @@ async function waitForProcessExit(pid) {
   while (Date.now() < deadline && processExists(pid)) await wait(50);
   assert(
     !processExists(pid),
-    `O processo antigo do worker (${pid}) permaneceu ativo após a parada.`,
+    `The previous worker process (${pid}) remained active after stopping.`,
   );
 }
 
@@ -353,7 +353,7 @@ export async function runWorkerSmoke({
         sourceState.sourceCount === expectedSources &&
           sourceState.liveTracks === 0 &&
           sourceState.releasedSources === expectedSources,
-        'O worker chamou a finalização do backend antes de liberar todas as fontes sintéticas solicitadas.',
+        'The worker finalized the backend before releasing all requested synthetic sources.',
       );
     }
     return originalStop.apply(engine, args);
@@ -405,7 +405,7 @@ export async function runWorkerSmoke({
     assert(
       csInstalled.gameInstallation?.found &&
         csInstalled.gameInstallation.executablePath.endsWith('cs2.exe'),
-      'A seleção manual de cs2.exe não foi localizada pela ponte real.',
+      'The manually selected cs2.exe was not found through the real bridge.',
     );
     await mainWindow.webContents.executeJavaScript('window.clutch.installIntegration()');
     const csConfigured = await mainWindow.webContents.executeJavaScript(
@@ -413,7 +413,7 @@ export async function runWorkerSmoke({
     );
     assert(
       csConfigured.gameInstallation?.configured && !csConfigured.integrationBusy,
-      'A configuração CS2 de teste não foi instalada ou deixou a interface ocupada.',
+      'The test CS2 configuration was not installed or left the interface busy.',
     );
     await mainWindow.webContents.executeJavaScript("window.clutch.saveSettings({game:'dota2'})");
     const dotaConfigured = await mainWindow.webContents.executeJavaScript(
@@ -421,7 +421,7 @@ export async function runWorkerSmoke({
     );
     assert(
       dotaConfigured.gameInstallation?.configured && !dotaConfigured.integrationBusy,
-      'A configuração Dota de teste não foi instalada ou deixou a interface ocupada.',
+      'The test Dota configuration was not installed or left the interface busy.',
     );
     checks.push(
       'cs2-executable-found-via-ipc',
@@ -434,26 +434,26 @@ export async function runWorkerSmoke({
     const result = await captureHost.start(config);
     assert(
       result.recording && result.recordingFormat === 'mp4-h264',
-      'O smoke exige o caminho MediaRecorder MP4/H.264 + AAC.',
+      'The smoke test requires the MediaRecorder MP4/H.264 + AAC path.',
     );
     const worker = captureHost.getWindow();
     const workerPid = worker.webContents.getOSProcessId();
     assert(
       workerPid > 0 && workerPid !== uiPid && worker.webContents !== mainWindow.webContents,
-      'A captura não está em um processo renderer separado da interface.',
+      'Capture is not running in a separate renderer process.',
     );
     const input = await worker.webContents.executeJavaScript(
       'window.clutchSyntheticCapture.getStatus()',
     );
     assert(
       input.synthetic && input.hardwareRequests === 0 && input.liveTracks === 4,
-      'As quatro fontes sintéticas não estão ativas.',
+      'The four synthetic sources are not active.',
     );
     assert(
       input.tracks.some(
         (track) => track.source === 'game' && track.width === 1920 && track.height === 1080,
       ),
-      'A fonte do jogo sintético não está em 1080p.',
+      'The synthetic game source is not 1080p.',
     );
     checks.push(
       'separate-renderer-pid',
@@ -464,14 +464,14 @@ export async function runWorkerSmoke({
     stage = 'recording';
     assert(
       typeof sendGamePayload === 'function',
-      'O smoke automático exige o receptor GSI real de teste.',
+      'The automatic smoke test requires the actual test GSI receiver.',
     );
     const payload = (kills) => ({
       provider: { appid: 570 },
       map: { matchid: '0', game_state: 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS' },
       player: {
         steamid: '76561198000000001',
-        name: 'Jogador sintético',
+        name: 'Synthetic player',
         activity: 'playing',
         kills,
       },
@@ -487,19 +487,22 @@ export async function runWorkerSmoke({
         await wait(100);
       }
       throw new Error(
-        `O painel não mostrou o estado de integração esperado: ${await integrationCode()}.`,
+        `The panel did not show the expected integration state: ${await integrationCode()}.`,
       );
     };
-    assert((await sendGamePayload(payload(0))) === 200, 'O GSI de teste não autenticou o jogo.');
+    assert(
+      (await sendGamePayload(payload(0))) === 200,
+      'The test GSI receiver did not authenticate the game.',
+    );
     await waitIntegration(['buffering', 'automatic-ready']);
     assert(
       (await sendGamePayload(payload(99), false)) === 401,
-      'O receptor aceitou uma credencial inválida.',
+      'The receiver accepted an invalid credential.',
     );
     await waitIntegration(['request-rejected']);
     assert(
       (await sendGamePayload(payload(0))) === 200,
-      'O receptor não recuperou após uma rejeição.',
+      'The receiver did not recover after a rejection.',
     );
     await waitIntegration(['buffering', 'automatic-ready']);
     checks.push(
@@ -516,23 +519,23 @@ export async function runWorkerSmoke({
     const previewBytesPerSecond = activePreview.previewBytes / previewSeconds;
     assert(
       previewSeconds > 3 && previewFPS >= 6 && previewFPS <= CAPTURE_PREVIEW_FPS * 1.25,
-      `A prévia não manteve uma taxa fluida e limitada: ${previewFPS} FPS.`,
+      `The preview did not maintain a smooth, bounded frame rate: ${previewFPS} FPS.`,
     );
     assert(
       previewBytesPerSecond <= CAPTURE_PREVIEW_MAX_BYTES * CAPTURE_PREVIEW_FPS * 1.25,
-      `O tráfego da prévia excedeu seu limite: ${previewBytesPerSecond} bytes/s.`,
+      `Preview traffic exceeded its limit: ${previewBytesPerSecond} bytes/s.`,
     );
     const previewQuality = activePreview.previewQuality;
     assert(
       previewQuality?.width === 1280 && previewQuality.height === 720,
-      `A prévia exibida não manteve resolução 720p: ${JSON.stringify(previewQuality)} ${activePreview.previewQualityError}`,
+      `The displayed preview did not preserve 720p resolution: ${JSON.stringify(previewQuality)} ${activePreview.previewQualityError}`,
     );
     const legibleBars = previewQuality.samples.filter((luma, index) =>
       index % 2 ? luma >= 180 : luma <= 75,
     ).length;
     assert(
       legibleBars >= 30,
-      `O JPEG exibido perdeu os detalhes finos do HUD: ${JSON.stringify(previewQuality.samples)}.`,
+      `The displayed JPEG lost fine HUD detail: ${JSON.stringify(previewQuality.samples)}.`,
     );
     await mainWindow.webContents.executeJavaScript('window.clutch.setCapturePreviewEnabled(false)');
     await wait(200);
@@ -545,7 +548,7 @@ export async function runWorkerSmoke({
     );
     assert(
       pausedPreview.previewFrames === stillPaused.previewFrames && engine.getStatus().recording,
-      'Pausar a prévia não suspendeu seus JPEGs ou interrompeu a gravação.',
+      'Pausing the preview did not stop its JPEGs or interrupted recording.',
     );
     await mainWindow.webContents.executeJavaScript('window.clutch.setCapturePreviewEnabled(true)');
     await wait(400);
@@ -554,7 +557,7 @@ export async function runWorkerSmoke({
     );
     assert(
       resumedPreview.previewFrames > stillPaused.previewFrames,
-      'A prévia não retomou após ser reativada.',
+      'The preview did not resume after being re-enabled.',
     );
     previewPerformance = {
       fps: previewFPS,
@@ -590,7 +593,7 @@ export async function runWorkerSmoke({
       mainWindow.showInactive();
       mainWindow.minimize();
       for (let attempt = 0; attempt < 20 && !mainWindow.isMinimized(); attempt++) await wait(50);
-      assert(mainWindow.isMinimized(), 'O dashboard não entrou no estado nativo minimizado.');
+      assert(mainWindow.isMinimized(), 'The dashboard did not enter its native minimized state.');
       await wait(200);
       const asleepUi = await mainWindow.webContents.executeJavaScript(
         'window.__clutchWorkerSmokeUi.read()',
@@ -612,26 +615,26 @@ export async function runWorkerSmoke({
           captureHost.getPhase() === 'running' &&
           captureHost.getWindow() === worker &&
           worker.webContents.getOSProcessId() === workerPid,
-        'Minimizar o dashboard interrompeu ou substituiu o worker da captura.',
+        'Minimizing the dashboard stopped or replaced the capture worker.',
       );
       const beforeVideo = beforeMinimize.captureDiagnostics?.video;
       const duringVideo = duringMinimize.captureDiagnostics?.video;
       assert(
         duringVideo?.gameFrames > beforeVideo?.gameFrames &&
           duringVideo?.cameraFrames > beforeVideo?.cameraFrames,
-        'Os quadros do jogo/câmera não avançaram pelo IPC enquanto o dashboard estava minimizado.',
+        'Game/camera frames did not advance through IPC while the dashboard was minimized.',
       );
       assert(
         duringSegmentEnd > beforeSegmentEnd,
-        'O FFmpeg não acrescentou um segmento ao buffer enquanto o dashboard estava minimizado.',
+        'FFmpeg did not append a buffer segment while the dashboard was minimized.',
       );
       assert(
         minimizedUi.previewFrames === beforeMinimizeUi.previewFrames,
-        'A prévia continuou enviando JPEGs durante a pausa do dashboard.',
+        'The preview continued sending JPEGs while the dashboard was paused.',
       );
       assert(
         minimizedUi.stateUpdates === asleepUi.stateUpdates,
-        'O dashboard minimizado continuou recebendo estados periódicos pelo IPC.',
+        'The minimized dashboard continued receiving periodic IPC state updates.',
       );
       dashboardMinimization = {
         minimizedMs: Date.now() - minimizedAt,
@@ -671,7 +674,7 @@ export async function runWorkerSmoke({
         restoredUi.previewDecoded > beforeMinimizeUi.previewDecoded &&
         restoredUi.diagnostics > beforeMinimizeUi.diagnostics &&
         restoredUi.latestGameFrames > beforeMinimize.captureDiagnostics.video.gameFrames,
-      'A prévia, o JPEG decodificado ou o IPC não retomaram após restaurar o dashboard.',
+      'Preview, decoded JPEGs, or IPC did not resume after restoring the dashboard.',
     );
     dashboardMinimization.resumedPreviewFrames =
       restoredUi.previewFrames - beforeMinimizeUi.previewFrames;
@@ -680,7 +683,7 @@ export async function runWorkerSmoke({
     for (let kills = 1; kills <= 5; kills++) {
       assert(
         (await sendGamePayload(payload(kills))) === 200,
-        'Um abate sintético não foi aceito pelo GSI.',
+        'A synthetic kill was not accepted by GSI.',
       );
       await wait(50);
     }
@@ -692,7 +695,7 @@ export async function runWorkerSmoke({
     );
     assert(
       event && detected.pendingCount === 1,
-      'Os cinco abates não formaram um único pedido de Rampage.',
+      'The five kills did not form one Rampage request.',
     );
     await waitIntegration(['highlight-pending']);
     await writeFile(
@@ -706,11 +709,11 @@ export async function runWorkerSmoke({
       await wait(100);
     assert(
       engine.getStatus().recording && clips.some((entry) => entry.id === event.id),
-      'O Rampage automático não foi salvo enquanto a captura continuava ativa.',
+      'The automatic Rampage was not saved while capture remained active.',
     );
     assert(
       clips.filter((entry) => entry.sequenceKind === 'dota-multikill').length === 1,
-      'Foram criados clipes intermediários para a mesma sequência.',
+      'Intermediate clips were created for the same sequence.',
     );
     const savedState = await mainWindow.webContents.executeJavaScript(
       'window.clutch.getInitialState()',
@@ -718,18 +721,18 @@ export async function runWorkerSmoke({
     assert(
       savedState.automaticHighlights?.lastSavedAt &&
         savedState.automaticHighlights?.lastEventType === 'rampage',
-      'O salvamento automático não chegou aos diagnósticos da interface.',
+      'The automatic save did not reach the interface diagnostics.',
     );
     checks.push('automatic-rampage-saved-while-recording', 'automatic-save-receipt-in-ui');
     stage = 'stop-export';
     const stopped = await captureHost.stop();
     assert(
       !stopped?.recording && !stopped?.error && !engine.isBusy(),
-      `O worker não terminou sua captura: ${stopped?.error || ''}`,
+      `The worker did not finish its capture: ${stopped?.error || ''}`,
     );
     assert(
       captureHost.getWindow() === null && captureHost.getPhase() === 'idle',
-      'A janela do worker não foi descartada.',
+      'The worker window was not destroyed.',
     );
     await waitForProcessExit(workerPid);
     checks.push(
@@ -738,7 +741,7 @@ export async function runWorkerSmoke({
       'worker-process-exited',
     );
     const clip = clips.find((entry) => entry.id === event.id);
-    assert(clip, 'O worker não produziu o highlight solicitado pelos eventos do GSI.');
+    assert(clip, 'The worker did not produce the highlight requested by GSI events.');
     stage = 'validate-clip';
     const media = await validateClip(ffmpegPath, clip);
     checks.push(
@@ -757,13 +760,13 @@ export async function runWorkerSmoke({
     const secondPid = captureHost.getWindow().webContents.getOSProcessId();
     assert(
       restarted.recording && secondPid !== uiPid && secondPid !== workerPid,
-      'O segundo início não criou um novo worker isolado.',
+      'The second start did not create a new isolated worker.',
     );
     assert(
       restarted.videoInfo?.width === 1280 &&
         restarted.videoInfo?.height === 720 &&
         restarted.videoInfo?.frameRate <= 30,
-      `O modo leve não produziu uma trilha 1280×720/30: ${JSON.stringify(restarted.videoInfo)}.`,
+      `The lower-load mode did not produce a 1280×720/30 track: ${JSON.stringify(restarted.videoInfo)}.`,
     );
     const lighterSources = await captureHost
       .getWindow()
@@ -773,7 +776,7 @@ export async function runWorkerSmoke({
       lighterDisplay?.constraints?.video?.width?.max === 1280 &&
         lighterDisplay?.constraints?.video?.height?.max === 720 &&
         lighterDisplay?.constraints?.video?.frameRate?.max === 30,
-      'O modo leve não limitou a solicitação de captura ao Windows.',
+      'The lower-load mode did not bound the Windows capture request.',
     );
     checks.push('720p30-output-track', '720p30-capture-constraints');
     await wait(3000);
@@ -781,10 +784,10 @@ export async function runWorkerSmoke({
     const secondStop = await captureHost.stop();
     assert(
       !secondStop?.recording && !secondStop?.error && !engine.isBusy(),
-      'A captura reiniciada não terminou corretamente.',
+      'The restarted capture did not finish correctly.',
     );
     await waitForProcessExit(secondPid);
-    assert(releases.length >= 2, 'Faltam auditorias de liberação das duas sessões.');
+    assert(releases.length >= 2, 'Release audits are missing for the two sessions.');
     checks.push('restart-new-worker-pid', 'restart-inputs-released', 'restart-process-exited');
     stage = '720p-without-camera';
     await mainWindow.webContents.executeJavaScript(
@@ -800,31 +803,31 @@ export async function runWorkerSmoke({
         resizedOnly.videoInfo?.width === 1280 &&
         resizedOnly.videoInfo?.height === 720 &&
         !resizedSources.requests.some((entry) => entry.api === 'camera'),
-      'A captura 720p sem câmera não limitou a imagem ou abriu uma câmera indevidamente.',
+      '720p capture without a camera did not bound the image or opened a camera unexpectedly.',
     );
     await wait(1000);
     const resizedStop = await captureHost.stop();
-    assert(!resizedStop?.error && !engine.isBusy(), 'A captura sem câmera não terminou.');
+    assert(!resizedStop?.error && !engine.isBusy(), 'Capture without a camera did not finish.');
     await waitForProcessExit(resizedPid);
-    assert(releases.length >= 3, 'Falta a auditoria de liberação da captura sem câmera.');
+    assert(releases.length >= 3, 'The release audit for capture without a camera is missing.');
     checks.push('720p-output-without-camera', '720p-without-camera-process-exited');
     stage = 'library';
     const library = await runLibrarySmoke({ mainWindow, sourceClip: clip });
     checks.push(...library.checks);
     stage = 'complete';
     await sample();
-    assert(!monitorError, monitorError?.message || 'A observação da interface falhou.');
+    assert(!monitorError, monitorError?.message || 'Interface monitoring failed.');
     assert(
       heartbeat.ticks >= (heartbeat.elapsedMs / 50) * 0.35 && heartbeat.maxGapMs < 2000,
-      `A interface não manteve seu heartbeat: ${JSON.stringify(heartbeat)}.`,
+      `The interface did not maintain its heartbeat: ${JSON.stringify(heartbeat)}.`,
     );
     assert(
       heartbeat.previewFrames > 0 && heartbeat.diagnostics > 0,
-      'Os IPCs reais de preview e diagnóstico não chegaram à interface.',
+      'The actual preview and diagnostics IPC messages did not reach the interface.',
     );
     assert(
       heartbeat.previewDecoded > 0,
-      'O JPEG da prévia não carregou na interface; confira a CSP e o Blob URL.',
+      'The preview JPEG did not load in the interface; check the CSP and Blob URL.',
     );
     checks.push(
       'ui-heartbeat-during-capture-and-export',

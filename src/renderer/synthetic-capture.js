@@ -2,7 +2,7 @@
 export async function installSyntheticCapture() {
   const query = new URLSearchParams(window.location.search);
   if (query.get('capture-worker') !== '1' || query.get('synthetic-capture') !== '1')
-    throw new Error('A captura sintética exige as duas opções explícitas de teste do worker.');
+    throw new Error('Synthetic capture requires both explicit worker test options.');
   if (window.clutchSyntheticCapture?.installed) return window.clutchSyntheticCapture;
 
   const sources = [];
@@ -39,7 +39,7 @@ export async function installSyntheticCapture() {
     canvas.width = camera ? 640 : 1920;
     canvas.height = camera ? 480 : 1080;
     const context = canvas.getContext('2d', { alpha: false });
-    if (!context) throw new Error('Não foi possível criar o vídeo sintético.');
+    if (!context) throw new Error('Could not create synthetic video.');
     const createdAt = performance.now();
     const fps = camera ? 30 : 60;
     let timer;
@@ -58,13 +58,9 @@ export async function installSyntheticCapture() {
         context.fillRect(0, 0, 1920, 1080);
         context.fillStyle = '#d9f68e';
         context.font = 'bold 48px sans-serif';
-        context.fillText('CLUTCH / WORKER SINTÉTICO', 60, 100);
+        context.fillText('CLUTCH / SYNTHETIC WORKER', 60, 100);
         context.font = '30px sans-serif';
-        context.fillText(
-          `${(elapsed / 1000).toFixed(1)} s · nenhuma captura de dispositivo real`,
-          60,
-          155,
-        );
+        context.fillText(`${(elapsed / 1000).toFixed(1)} s · no real device capture`, 60, 155);
         // A decoded preview must retain this fine HUD-like detail. At 720p,
         // each three-pixel source bar is two pixels wide; a 216p thumbnail loses it.
         for (let index = 0; index < 32; index++) {
@@ -144,7 +140,7 @@ export async function installSyntheticCapture() {
       requests.push({ api: 'microphone', at: performance.now() - startedAt });
       return audio('microphone', 880);
     }
-    throw new Error('A fixture sintética bloqueou uma solicitação de mídia inesperada.');
+    throw new Error('The synthetic fixture blocked an unexpected media request.');
   };
   Object.defineProperties(navigator.mediaDevices, {
     getDisplayMedia: { configurable: true, value: getDisplayMedia },

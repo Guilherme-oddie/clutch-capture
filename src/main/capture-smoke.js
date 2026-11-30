@@ -208,9 +208,9 @@ async function runWindowCaptureSmoke({ mainWindow, ffmpegPath }) {
       <canvas id="c" width="640" height="360"></canvas><script>
       const c=document.getElementById('c'),ctx=c.getContext('2d');
       function paint(t){ctx.fillStyle='#112018';ctx.fillRect(0,0,640,360);ctx.fillStyle='#b4fa70';
-      ctx.font='bold 25px sans-serif';ctx.fillText('CLUTCH CAPTURE / TESTE',30,65);
-      ctx.font='17px sans-serif';ctx.fillText('Janela sintética. Sem captura de áudio.',30,100);
-      ctx.fillText((t/1000).toFixed(1)+' segundos',30,135);ctx.fillRect((t/8)%590,220,45,45);requestAnimationFrame(paint)}
+      ctx.font='bold 25px sans-serif';ctx.fillText('CLUTCH CAPTURE / TEST',30,65);
+      ctx.font='17px sans-serif';ctx.fillText('Synthetic window. No audio capture.',30,100);
+      ctx.fillText((t/1000).toFixed(1)+' seconds',30,135);ctx.fillRect((t/8)%590,220,45,45);requestAnimationFrame(paint)}
       requestAnimationFrame(paint);</script></body></html>`),
     );
     fixture.showInactive();

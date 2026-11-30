@@ -26,7 +26,7 @@ export async function createSystemAudioSource({
   let offPCM;
   let offError;
   let stopPromise;
-  const aborted = () => new DOMException('A captura foi cancelada.', 'AbortError');
+  const aborted = () => new DOMException('Capture was canceled.', 'AbortError');
   const check = () => {
     if (closed || signal?.aborted) throw aborted();
   };
@@ -79,7 +79,7 @@ export async function createSystemAudioSource({
       packet.frames !== bytes.byteLength / 8 ||
       !Number.isSafeInteger(packet.sequence)
     )
-      return fail(new Error('O dispositivo enviou um bloco de áudio inválido.'));
+      return fail(new Error('The device sent an invalid audio block.'));
     const copy = bytes.slice();
     const pcm = new Float32Array(copy.buffer, copy.byteOffset, copy.byteLength / 4);
     node.port.postMessage(
@@ -99,13 +99,13 @@ export async function createSystemAudioSource({
       !api.ackSystemAudio ||
       !api.stopSystemAudio
     )
-      throw new Error('A captura da saída de áudio não está disponível nesta versão.');
+      throw new Error('Audio output capture is unavailable in this version.');
     signal?.addEventListener('abort', abort, { once: true });
     context = new AudioContextClass({ sampleRate: SYSTEM_AUDIO_SAMPLE_RATE });
     await context.resume();
     check();
     if (context.sampleRate !== SYSTEM_AUDIO_SAMPLE_RATE)
-      throw new Error('A saída de áudio não pôde ser preparada em 48 kHz.');
+      throw new Error('The audio output could not be prepared at 48 kHz.');
     await context.audioWorklet.addModule(workletURL.href || String(workletURL));
     check();
     node = new AudioWorkletNodeClass(context, 'clutch-system-audio', {
@@ -121,13 +121,11 @@ export async function createSystemAudioSource({
       if (data?.type === 'accepted' && data.sessionId === metadata?.sessionId)
         Promise.resolve(api.ackSystemAudio({ sessionId: data.sessionId, sequence: data.sequence }))
           .then((accepted) => {
-            if (accepted === false)
-              fail(new Error('A captura da saída de áudio foi interrompida.'));
+            if (accepted === false) fail(new Error('Audio output capture was interrupted.'));
           })
-          .catch(() => fail(new Error('A captura da saída de áudio foi interrompida.')));
+          .catch(() => fail(new Error('Audio output capture was interrupted.')));
     };
-    node.onprocessorerror = () =>
-      fail(new Error('O processamento da saída de áudio foi interrompido.'));
+    node.onprocessorerror = () => fail(new Error('Audio output processing was interrupted.'));
     offPCM = api.onSystemAudioPCM(accept);
     offError = api.onSystemAudioError((value) => {
       if (!metadata) {
@@ -146,7 +144,7 @@ export async function createSystemAudioSource({
       metadata.sampleRate !== SYSTEM_AUDIO_SAMPLE_RATE ||
       metadata.channels !== SYSTEM_AUDIO_CHANNELS
     )
-      throw new Error('A saída de áudio não iniciou no formato esperado.');
+      throw new Error('The audio output did not start in the expected format.');
     if (
       waitingError &&
       (!waitingError.sessionId || waitingError.sessionId === metadata.sessionId)

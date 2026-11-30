@@ -25,11 +25,11 @@ export function Overlay() {
         </strong>
         <span>
           {state.pendingCount
-            ? `Salvando ${state.pendingCount} highlight${state.pendingCount > 1 ? 's' : ''}…`
-            : `${Math.floor(state.bufferSeconds || 0)}s de contexto · ${state.game === 'cs2' ? 'CS2' : 'DOTA 2'}`}
+            ? `Saving ${state.pendingCount} highlight${state.pendingCount > 1 ? 's' : ''}…`
+            : `${Math.floor(state.bufferSeconds || 0)}s of context · ${state.game === 'cs2' ? 'CS2' : 'DOTA 2'}`}
         </span>
         <small>
-          CTRL + SHIFT + F8 <b>Salvar jogada</b>
+          CTRL + SHIFT + F8 <b>Save play</b>
         </small>
       </div>
     </div>

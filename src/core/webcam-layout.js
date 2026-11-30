@@ -7,7 +7,7 @@ export const WEBCAM_POSITIONS = Object.freeze([
 
 function positiveDimension(value) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)
-    throw new RangeError('As dimensões do vídeo devem ser números positivos.');
+    throw new RangeError('Video dimensions must be positive numbers.');
   return value;
 }
 

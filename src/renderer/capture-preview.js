@@ -85,7 +85,12 @@ export function createCapturePreview({
       return false;
     }
     try {
-      source = await createSource({ stream, label: 'prévia', signal: abort.signal, onError: stop });
+      source = await createSource({
+        stream,
+        label: 'preview',
+        signal: abort.signal,
+        onError: stop,
+      });
       if (closed) {
         source.stop();
         return false;

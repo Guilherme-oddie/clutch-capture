@@ -25,14 +25,12 @@ export async function createRecordingStream({
   };
   try {
     if (!displayStream?.getVideoTracks().some((track) => track.readyState === 'live')) {
-      throw new Error(
-        'A janela do jogo não possui uma imagem ativa. Selecione a janela novamente.',
-      );
+      throw new Error('The game window has no active image. Select the window again.');
     }
     if (settings.webcamEnabled) {
       if (!cameraStream?.getVideoTracks().some((track) => track.readyState === 'live')) {
         throw new Error(
-          'A câmera não está disponível. Selecione outra câmera ou desative a câmera no vídeo.',
+          'The camera is unavailable. Select another camera or turn off the camera in video.',
         );
       }
     }
@@ -65,20 +63,18 @@ export async function createRecordingStream({
     const inputs = [];
     if (settings.systemAudioEnabled) {
       if (settings.systemAudioDeviceKey && !systemAudioStream)
-        throw new Error('A saída de áudio escolhida não foi aberta. Selecione-a novamente.');
+        throw new Error('The selected audio output was not opened. Select it again.');
       const computerStream = systemAudioStream || displayStream;
       if (!computerStream.getAudioTracks().some((track) => track.readyState === 'live')) {
         throw new Error(
-          'O áudio do PC não está disponível. Confira a saída de áudio do Windows ou desative essa opção.',
+          'PC audio is unavailable. Check your Windows audio output or turn this option off.',
         );
       }
       inputs.push({ stream: computerStream, key: 'system', volume: settings.systemAudioVolume });
     }
     if (settings.micEnabled) {
       if (!microphoneStream?.getAudioTracks().some((track) => track.readyState === 'live')) {
-        throw new Error(
-          'O microfone não está disponível. Confira o dispositivo de áudio do Windows.',
-        );
+        throw new Error('The microphone is unavailable. Check your Windows audio device.');
       }
       inputs.push({ stream: microphoneStream, key: 'microphone', volume: settings.micVolume });
     }
