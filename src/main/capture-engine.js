@@ -143,6 +143,10 @@ export class CaptureEngine {
     return Boolean(this.session || this.starting);
   }
 
+  prepareEncoder({ videoEncoder = 'auto' } = {}) {
+    return selectVideoEncoder(this.ffmpegPath, { videoEncoder });
+  }
+
   async start({
     game,
     preSeconds = 20,
@@ -191,7 +195,7 @@ export class CaptureEngine {
         mkdir(this.tempDir, { recursive: true }),
       ]);
       runDir = await mkdtemp(path.join(this.tempDir, 'capture-'));
-      const encoder = await selectVideoEncoder(this.ffmpegPath, { videoEncoder });
+      const encoder = await this.prepareEncoder({ videoEncoder });
       if (startup.cancelled) {
         const error = new Error('Capture startup was cancelled.');
         error.name = 'AbortError';
