@@ -102,9 +102,13 @@ Marcações manuais são independentes. Os eventos intermediários continuam apa
 
 Use **Excluir** no card, na visão geral ou em **Meus highlights**. O app pede confirmação e move o MP4 e seus metadados para a Lixeira do Windows. Cancelar mantém o clipe; erros ao mover o vídeo preservam sua entrada na biblioteca.
 
+Para excluir vários de uma vez, abra **Meus highlights**, marque os cards ou use **Selecionar todos** e clique em **Excluir selecionados (N)**. Uma única confirmação informa a quantidade. Se algum arquivo estiver ocupado, o app mantém esse replay selecionado para tentar novamente e informa os que foram excluídos.
+
+Se você apagar vídeos diretamente na pasta, clique em **Atualizar biblioteca**, em **Meus highlights**, ou em **Atualizar**, ao lado de **Últimos highlights** na visão geral. O app confere a pasta, retira da lista os replays cujos vídeos não existem mais e carrega os clipes válidos encontrados. Essa atualização não apaga arquivos da pasta.
+
 ## Estado desta versão
 
-Versão 0.6.2: preservação dos tempos originais dos quadros na exportação e redução de trabalho da interface quando minimizada ou oculta. A captura continua em seu processo separado, sem throttling e com o mesmo limite de duas imagens em processamento. Conserva a resolução escolhida, áudio, câmera e as melhorias de integração da 0.6.1. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da fonte e da carga do PC.
+Versão 0.6.4: seleção múltipla para exclusão com uma confirmação por lote e atualização da biblioteca para refletir arquivos removidos manualmente. Preserva as otimizações da 0.6.3: o limite escolhido de 720p/1080p também é aplicado sem webcam quando a fonte do Windows envia uma imagem maior. O dashboard deixa de receber estados periódicos quando minimizado ou oculto e recupera o estado atual ao voltar. A biblioteca e a atividade só são reenviadas quando mudam; o overlay recebe apenas seu resumo de captura. Exportações usam prioridade de CPU abaixo da normal, quando permitida pelo sistema, e duas threads de decodificação. Segmentos temporários dispensam a reorganização de MP4 usada para reprodução progressiva; os clipes finais mantêm esse recurso. Essas mudanças preservam os tempos dos quadros corrigidos na 0.6.2, a captura em processo separado e o limite de duas imagens em processamento. Vídeo de até 1080p60 é solicitado; a taxa efetiva depende da fonte e da carga do PC.
 
 - Dota: inferência de double/triple/ultra/rampage pelo aumento de eliminações em uma janela de 18 segundos. É uma heurística e pode diferir do anúncio oficial.
 - CS2: double/triple/4K/ace a partir das eliminações do jogador local na rodada.

@@ -76,6 +76,17 @@ async function makeVideo(root, seconds) {
   return readFile(sourcePath);
 }
 
+function mp4BoxTypes(bytes) {
+  const types = [];
+  for (let offset = 0; offset + 8 <= bytes.length;) {
+    const size = bytes.readUInt32BE(offset);
+    assert.ok(size >= 8 && offset + size <= bytes.length, 'complete top-level MP4 box');
+    types.push(bytes.toString('ascii', offset + 4, offset + 8));
+    offset += size;
+  }
+  return types;
+}
+
 // Exercise grouping and scheduling with a closed media timeline, without any
 // devices or encoder process. Real FFmpeg coverage below checks the saved file.
 function schedulingEngine(game = 'dota2') {
@@ -980,6 +991,20 @@ for (const preference of ['software', 'auto']) {
         assert.ok(
           list.slice(1).every((segment) => Math.abs(segment.end - segment.start - 2) < 0.1),
           'the source two-second keyframes define the copied segments',
+        );
+        const segmentBoxes = mp4BoxTypes(
+          await readFile(path.join(tempDir, directory, list[1].name)),
+        );
+        assert.deepEqual(
+          segmentBoxes.filter((type) => ['mdat', 'moov'].includes(type)),
+          ['mdat', 'moov'],
+          'temporary segments keep their metadata at the end without a faststart rewrite',
+        );
+        const clipBoxes = mp4BoxTypes(await readFile(clips[0].path));
+        assert.deepEqual(
+          clipBoxes.filter((type) => ['mdat', 'moov'].includes(type)),
+          ['moov', 'mdat'],
+          'the exported multi-segment trim retains faststart for playback and sharing',
         );
         const decoded = await run(['-hide_banner', '-i', clips[0].path, '-f', 'null', '-'], root);
         assert.match(decoded, /Video: h264/);

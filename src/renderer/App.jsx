@@ -93,10 +93,34 @@ function dateLabel(value) {
   });
 }
 
-function ClipCard({ clip, onOpen, onDelete, deleting = false }) {
+function ClipCard({
+  clip,
+  onOpen,
+  onDelete,
+  deleting = false,
+  disabled = false,
+  selected = false,
+  onSelect,
+}) {
   return (
-    <article className="clip-card">
-      <button className="clip-open" onClick={() => onOpen(clip.id)}>
+    <article
+      className={`clip-card ${selected ? 'is-selected' : ''}`}
+      data-clip-id={clip.id}
+      aria-busy={deleting}
+    >
+      {onSelect && (
+        <label className={`clip-select ${disabled ? 'is-disabled' : ''}`}>
+          <input
+            type="checkbox"
+            checked={selected}
+            disabled={disabled}
+            onChange={() => onSelect(clip.id)}
+            aria-label={`Selecionar highlight ${clip.label || 'Highlight'} de ${dateLabel(clip.createdAt)}`}
+          />
+          <span>{selected ? 'Selecionado' : 'Selecionar'}</span>
+        </label>
+      )}
+      <button className="clip-open" disabled={disabled || deleting} onClick={() => onOpen(clip.id)}>
         <div className={`clip-cover ${clip.game}`}>
           <GameMark game={clip.game} />
           <span className="clip-play">
@@ -114,7 +138,7 @@ function ClipCard({ clip, onOpen, onDelete, deleting = false }) {
       </button>
       <button
         className="clip-delete"
-        disabled={deleting || !onDelete}
+        disabled={disabled || deleting || !onDelete}
         onClick={() => onDelete?.(clip.id)}
         aria-label={`Excluir highlight ${clip.label || 'Highlight'}`}
       >
@@ -611,6 +635,9 @@ export default function App({ controller }) {
     encoding = null,
     bufferSeconds = 0,
     clips = [],
+    clipsRefreshing = false,
+    deletingClipIds = [],
+    deletingClipId = '',
     events = [],
     error = '',
     notice = '',
@@ -619,6 +646,13 @@ export default function App({ controller }) {
   } = state;
   const [page, setPage] = useState('capture');
   const [showSetup, setShowSetup] = useState(false);
+  const [selectedClipIds, setSelectedClipIds] = useState([]);
+  const clipIds = new Set(clips.map((clip) => clip.id));
+  const selectedIds = selectedClipIds.filter((id) => clipIds.has(id));
+  const selectedIdSet = new Set(selectedIds);
+  const pendingDeleteIds = new Set(deletingClipIds);
+  if (deletingClipId) pendingDeleteIds.add(deletingClipId);
+  const libraryBusy = clipsRefreshing || pendingDeleteIds.size > 0;
   const selectedSource = sources.find((source) => source.id === sourceId);
   const currentClips = clips.filter((clip) => clip.game === game);
   const currentEvents = events.filter((event) => event.game === game);
@@ -643,6 +677,21 @@ export default function App({ controller }) {
       void actions.setPreviewEnabled?.(false);
     };
   }, [page]);
+
+  useEffect(() => {
+    const availableIds = new Set(clips.map((clip) => clip.id));
+    setSelectedClipIds((selected) => {
+      const remaining = selected.filter((id) => availableIds.has(id));
+      return remaining.length === selected.length ? selected : remaining;
+    });
+  }, [clips]);
+
+  function toggleClipSelection(id) {
+    if (libraryBusy || !clipIds.has(id)) return;
+    setSelectedClipIds((selected) =>
+      selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id],
+    );
+  }
 
   function openSetup() {
     setPage('capture');
@@ -848,7 +897,7 @@ export default function App({ controller }) {
           )}
 
           {page === 'library' ? (
-            <section className="library-panel panel">
+            <section className="library-panel panel" aria-busy={libraryBusy}>
               <div className="section-heading">
                 <div>
                   <h2>Biblioteca</h2>
@@ -857,20 +906,75 @@ export default function App({ controller }) {
                     computador
                   </p>
                 </div>
-                <span className="section-badge">Todos os jogos</span>
+                <div className="library-heading-actions">
+                  <span className="section-badge">Todos os jogos</span>
+                  <button
+                    className="button library-refresh-button"
+                    disabled={libraryBusy || !actions.refreshClips}
+                    onClick={actions.refreshClips}
+                    aria-label="Atualizar biblioteca"
+                    title="Conferir os vídeos salvos na pasta"
+                  >
+                    <RefreshCw size={14} className={clipsRefreshing ? 'spin' : ''} />
+                    {clipsRefreshing ? 'Atualizando…' : 'Atualizar biblioteca'}
+                  </button>
+                </div>
               </div>
               {clips.length ? (
-                <div className="clips-grid">
-                  {clips.map((clip) => (
-                    <ClipCard
-                      key={clip.id}
-                      clip={clip}
-                      onOpen={actions.openClip}
-                      onDelete={actions.deleteClip}
-                      deleting={state.deletingClipId === clip.id}
-                    />
-                  ))}
-                </div>
+                <>
+                  <div
+                    className="library-selection-bar"
+                    role="group"
+                    aria-label="Seleção de highlights"
+                  >
+                    <div className="library-selection-actions">
+                      <button
+                        className="text-button"
+                        disabled={libraryBusy || selectedIds.length === clips.length}
+                        onClick={() => setSelectedClipIds(clips.map((clip) => clip.id))}
+                      >
+                        Selecionar todos
+                      </button>
+                      <button
+                        className="text-button"
+                        disabled={libraryBusy || !selectedIds.length}
+                        onClick={() => setSelectedClipIds([])}
+                      >
+                        Limpar seleção
+                      </button>
+                    </div>
+                    <span className="library-selection-count" role="status">
+                      {selectedIds.length}{' '}
+                      {selectedIds.length === 1 ? 'selecionado' : 'selecionados'}
+                    </span>
+                    <button
+                      className="button library-delete-selected"
+                      disabled={libraryBusy || !selectedIds.length || !actions.deleteClips}
+                      onClick={() => actions.deleteClips(selectedIds)}
+                    >
+                      {pendingDeleteIds.size ? (
+                        <LoaderCircle size={14} className="spin" />
+                      ) : (
+                        <Trash2 size={14} />
+                      )}
+                      Excluir selecionados ({selectedIds.length})
+                    </button>
+                  </div>
+                  <div className="clips-grid">
+                    {clips.map((clip) => (
+                      <ClipCard
+                        key={clip.id}
+                        clip={clip}
+                        onOpen={actions.openClip}
+                        onDelete={actions.deleteClip}
+                        deleting={pendingDeleteIds.has(clip.id)}
+                        disabled={libraryBusy}
+                        selected={selectedIdSet.has(clip.id)}
+                        onSelect={toggleClipSelection}
+                      />
+                    ))}
+                  </div>
+                </>
               ) : (
                 <div className="library-empty">
                   <span className="empty-icon">
@@ -1060,9 +1164,21 @@ export default function App({ controller }) {
                           <h2>Últimos highlights</h2>
                           <span className="count-pill">{clips.length}</span>
                         </div>
-                        <button className="text-button" onClick={() => setPage('library')}>
-                          Ver biblioteca <ArrowUpRight size={15} />
-                        </button>
+                        <div className="recent-library-actions">
+                          <button
+                            className="text-button"
+                            disabled={libraryBusy || !actions.refreshClips}
+                            onClick={actions.refreshClips}
+                            aria-label="Atualizar biblioteca"
+                            title="Conferir os vídeos salvos na pasta"
+                          >
+                            <RefreshCw size={13} className={clipsRefreshing ? 'spin' : ''} />
+                            {clipsRefreshing ? 'Atualizando…' : 'Atualizar'}
+                          </button>
+                          <button className="text-button" onClick={() => setPage('library')}>
+                            Ver biblioteca <ArrowUpRight size={15} />
+                          </button>
+                        </div>
                       </div>
                       {clips.length ? (
                         <div className="clips-grid recent-clips">
@@ -1072,7 +1188,8 @@ export default function App({ controller }) {
                               clip={clip}
                               onOpen={actions.openClip}
                               onDelete={actions.deleteClip}
-                              deleting={state.deletingClipId === clip.id}
+                              deleting={pendingDeleteIds.has(clip.id)}
+                              disabled={libraryBusy}
                             />
                           ))}
                         </div>

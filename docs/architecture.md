@@ -27,7 +27,7 @@ No WebGL2, uma FIFO de até duas fences limita os draws pendentes na GPU. O time
 
 O caminho Canvas2D permanece somente para comparações de desenvolvimento. Um teste A/B pelo aplicativo completo usou a mesma janela sintética via WGC, C270, loopback do PC e microfone reais, com a prévia desligada. Reproduziu o crescimento de memória em Canvas2D e observou um patamar de memória com WebGL. A rodada final de dois minutos incluiu prévia alternada e exportação de highlight. Isso não mede o impacto no FPS de Dota em primeiro plano nem certifica partidas prolongadas; consulte os limites e medições em [validação](validation.md).
 
-A composição pula o redraw quando jogo e câmera conservam os mesmos frames, depois de verificar as fences pendentes. O shader só calcula e amostra a câmera na região ocupada por ela. `videoResolution` limita a saída a 1080p ou 720p, mantendo aspecto e dimensões pares, sem ampliar fontes menores. A solicitação ao Windows já aplica esse limite; se a fonte ignorá-lo, o compositor redimensiona inclusive sem câmera. Sem câmera e com a fonte já dentro do limite, o vídeo passa diretamente. A escolha existente de 1080p60 permanece preservada.
+A composição pula o redraw quando jogo e câmera conservam os mesmos frames, depois de verificar as fences pendentes. O shader só calcula e amostra a câmera na região ocupada por ela. `videoResolution` limita a saída a 1080p ou 720p, mantendo aspecto e dimensões pares, sem ampliar fontes menores. A solicitação ao Windows já aplica esse limite; se a fonte ignorá-lo, o compositor redimensiona inclusive sem câmera, em ambos os modos. Dimensões desconhecidas também passam pela verificação do compositor. Sem câmera e com a fonte já dentro do limite, o vídeo passa diretamente. A escolha existente de 1080p60 permanece preservada.
 
 ## Formato e buffer
 
@@ -53,13 +53,13 @@ O status ativo e os metadados do clipe registram `captureCodec`, `captureMode` e
 
 Ao parar, o renderer emite o último Blob, libera câmera, microfone, compositor e prévia, drena a fila de bytes e aguarda o backend finalizar os clipes. O compositor remove timers, fecha suas fontes clonadas, encerra a saída e libera texturas, buffers, programa e contexto WebGL. A janela de captura só é destruída após esse encerramento, ou após falha/timeout com limpeza pelo principal. Recomeçar exige terminar a sessão anterior. Fontes retornadas depois de um cancelamento têm suas tracks encerradas imediatamente.
 
-O buffer rotativo apaga segmentos antigos que não estão sendo usados. Segmentos selecionados por uma exportação não são apagados enquanto ela estiver ativa. Encerrar o renderer libera seus recursos; caches do Chromium/driver podem persistir em outros processos, portanto isso não promete retorno instantâneo de toda a memória ao valor inicial.
+O buffer rotativo apaga segmentos antigos que não estão sendo usados. Segmentos selecionados por uma exportação não são apagados enquanto ela estiver ativa. Os temporários dispensam `faststart`, evitando reposicionar o índice de cada segmento; os MP4 finais conservam `+faststart`. O decoder da exportação usa duas threads e o processo FFmpeg recebe prioridade abaixo da normal. Uma recusa do sistema operacional a essa prioridade não interrompe o salvamento. Isso não altera a prioridade da captura nem garante uma quantidade de FPS recuperados no jogo. Encerrar o renderer libera seus recursos; caches do Chromium/driver podem persistir em outros processos, portanto isso não promete retorno instantâneo de toda a memória ao valor inicial.
 
 ## Prévia e interface
 
 A prévia principal amostra o stream composto por `VideoFrameSource` e usa JPEGs de 1280 × 720, qualidade 0,85, até 12 vezes por segundo. Conserva um frame e uma operação JPEG/IPC em voo, sem fila de conversões; cada mensagem tem no máximo 384 KiB. A transmissão pausa e libera suas fontes com a interface sem foco, minimizada ou oculta. O componente de imagem atualiza isoladamente e revoga URLs substituídas, sem renderizar o dashboard a cada frame. Esses JPEGs transitam apenas no IPC local e não são arquivos de clipe. Esse tamanho corrige a ampliação excessiva da antiga prévia 384 × 216.
 
-O limite da prévia não reduz a solicitação de 30/60 FPS do gravador. A prévia continua mostrando menos detalhes temporais que o arquivo final. Separar os processos também impede que a composição pesada ocupe o mesmo event loop da interface; isso não elimina o compartilhamento de CPU, GPU e memória do computador. O processo principal coordena a parada e o fechamento diretamente com o worker, sem depender de uma confirmação do renderer da interface. Se esse renderer falhar, o principal também encerra a captura.
+O limite da prévia não reduz a solicitação de 30/60 FPS do gravador. A prévia continua mostrando menos detalhes temporais que o arquivo final. O dashboard não recebe estados periódicos enquanto minimizado ou oculto; mostrar ou restaurar sua janela publica imediatamente o estado atual. Clipes e eventos usam coleções imutáveis e só são incluídos no IPC quando mudam. Um reload reinicia essa sincronização. O overlay recebe somente jogo, gravação, segundos inteiros de buffer e contagem pendente, com supressão de resumos repetidos. O worker mantém suas notificações independentes da visibilidade da interface. Separar os processos também impede que a composição pesada ocupe o mesmo event loop da interface; isso não elimina o compartilhamento de CPU, GPU e memória do computador. O processo principal coordena a parada e o fechamento diretamente com o worker, sem depender de uma confirmação do renderer da interface. Se esse renderer falhar, o principal também encerra a captura.
 
 ## Eventos e GSI
 
@@ -82,6 +82,10 @@ Atividade e gatilho de clipe são separados: `onPlayerActivity` publica abates q
 GSI não exige leitura de memória do jogo nem injeção no processo. O overlay é uma janela visual separada, transparente e sem foco. Tela cheia exclusiva continua sendo uma limitação de validação, não uma garantia.
 
 ## Dados locais e limites
+
+`clip-library.js` reconcilia pares de MP4/JSON da biblioteca em leituras de até 16 metadados por vez. A atualização solicitada pela interface remove somente entradas ausentes/inválidas da lista e conserva arquivos órfãos no disco. Refresh e exclusões compartilham uma fila; clipes exportados enquanto a leitura aguarda I/O são incorporados à lista resultante. A interface conserva seleção por ID e a poda quando um replay sai da lista.
+
+A exclusão em lote recebe somente IDs, elimina duplicados e pede uma única confirmação com a quantidade conhecida. Cada item usa as mesmas verificações de pertencimento e metadados da exclusão individual. Sucessos saem da biblioteca; falhas permanecem selecionadas para nova tentativa, com erro visível. Cancelar não move arquivos. Os canais de atualização e exclusão são restritos ao renderer principal.
 
 - Configuração e token: `app.getPath('userData')/settings.json`.
 - Clipes e JSON: `app.getPath('videos')/Clutch Capture`.

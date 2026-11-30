@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld(
     openClipsFolder: invoke('clips:folder'),
     openClip: invoke('clips:open'),
     deleteClip: invoke('clips:delete'),
+    deleteClips: invoke('clips:delete-many'),
+    refreshClips: invoke('clips:refresh'),
     exportGsiConfig: invoke('gsi:export'),
     refreshIntegration: invoke('game:inspect'),
     installIntegration: invoke('game:install'),

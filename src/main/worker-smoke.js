@@ -4,6 +4,7 @@ import { mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getWebcamLayout } from '../core/webcam-layout.js';
 import { CAPTURE_PREVIEW_FPS, CAPTURE_PREVIEW_MAX_BYTES } from '../core/capture-preview.js';
+import { runLibrarySmoke } from './library-smoke.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const assert = (condition, message) => {
@@ -254,6 +255,9 @@ export async function runWorkerSmoke({
   settings = {},
   sendGamePayload,
 }) {
+  // Periodic UI states intentionally pause for hidden windows. Exercise a
+  // visible dashboard before the explicit native minimization stage below.
+  mainWindow.showInactive();
   const checks = [];
   const clips = [];
   const releases = [];
@@ -357,11 +361,11 @@ export async function runWorkerSmoke({
   try {
     await mainWindow.webContents.executeJavaScript(`(() => {
       window.__clutchWorkerSmokeUi?.stop();
-      const state = {ticks:0,maxGapMs:0,previewFrames:0,previewBytes:0,previewDecoded:0,diagnostics:0,firstPreviewAt:null,lastPreviewAt:null,previewQuality:null,previewQualityError:''};
+      const state = {ticks:0,maxGapMs:0,previewFrames:0,previewBytes:0,previewDecoded:0,diagnostics:0,stateUpdates:0,collectionUpdates:0,latestGameFrames:0,firstPreviewAt:null,lastPreviewAt:null,previewQuality:null,previewQualityError:''};
       const start = performance.now(); let last = start, pausedAt = null, pausedMs = 0;
       const timer = setInterval(() => { if(pausedAt!==null) return; const now=performance.now(); state.ticks++; state.maxGapMs=Math.max(state.maxGapMs,now-last); last=now; },50);
       const offPreview = window.clutch.onCapturePreview(bytes => { const at=performance.now(); state.firstPreviewAt??=at; state.lastPreviewAt=at; state.previewFrames++; state.previewBytes+=bytes.byteLength; });
-      const offState = window.clutch.onState(value => { if(value.captureDiagnostics?.recordingFormat) state.diagnostics++; });
+      const offState = window.clutch.onState(value => { state.stateUpdates++; if('clips' in value || 'events' in value) state.collectionUpdates++; if(value.captureDiagnostics?.recordingFormat) state.diagnostics++; state.latestGameFrames=value.captureDiagnostics?.video?.gameFrames||0; });
       const imageLoaded = event => {
         const image = event.target;
         if(!image.matches?.('img.capture-preview') || !image.naturalWidth) return;
@@ -567,9 +571,8 @@ export async function runWorkerSmoke({
       'preview-fine-detail-contrast',
     );
 
-    // A never-shown Electron window starts logically visible. Exercise native
-    // minimization so throttling the dashboard cannot hide a dependency in the
-    // separate capture renderer or the main-process buffer pipeline.
+    // Exercise native minimization so throttling the dashboard cannot hide a
+    // dependency in the separate capture renderer or the main-process buffer.
     stage = 'dashboard-minimized';
     await mainWindow.webContents.executeJavaScript('window.clutch.setCapturePreviewEnabled(false)');
     await wait(200);
@@ -588,6 +591,10 @@ export async function runWorkerSmoke({
       mainWindow.minimize();
       for (let attempt = 0; attempt < 20 && !mainWindow.isMinimized(); attempt++) await wait(50);
       assert(mainWindow.isMinimized(), 'O dashboard não entrou no estado nativo minimizado.');
+      await wait(200);
+      const asleepUi = await mainWindow.webContents.executeJavaScript(
+        'window.__clutchWorkerSmokeUi.read()',
+      );
       const minimizedAt = Date.now();
       await wait(2800);
       const duringMinimize = await readState();
@@ -622,6 +629,10 @@ export async function runWorkerSmoke({
         minimizedUi.previewFrames === beforeMinimizeUi.previewFrames,
         'A prévia continuou enviando JPEGs durante a pausa do dashboard.',
       );
+      assert(
+        minimizedUi.stateUpdates === asleepUi.stateUpdates,
+        'O dashboard minimizado continuou recebendo estados periódicos pelo IPC.',
+      );
       dashboardMinimization = {
         minimizedMs: Date.now() - minimizedAt,
         gameFramesAdvanced: duringVideo.gameFrames - beforeVideo.gameFrames,
@@ -629,11 +640,13 @@ export async function runWorkerSmoke({
         segmentEndBefore: beforeSegmentEnd,
         segmentEndAfter: duringSegmentEnd,
         pausedPreviewFrames: minimizedUi.previewFrames - beforeMinimizeUi.previewFrames,
+        pausedStateUpdates: minimizedUi.stateUpdates - asleepUi.stateUpdates,
       };
       checks.push(
         'dashboard-minimized-capture-continues',
         'dashboard-minimized-frames-progress',
         'dashboard-minimized-segments-progress',
+        'dashboard-minimized-state-sleeps',
       );
     } finally {
       if (!mainWindow.isDestroyed()) {
@@ -656,13 +669,14 @@ export async function runWorkerSmoke({
       !mainWindow.isMinimized() &&
         restoredUi.previewFrames > beforeMinimizeUi.previewFrames &&
         restoredUi.previewDecoded > beforeMinimizeUi.previewDecoded &&
-        restoredUi.diagnostics > beforeMinimizeUi.diagnostics,
+        restoredUi.diagnostics > beforeMinimizeUi.diagnostics &&
+        restoredUi.latestGameFrames > beforeMinimize.captureDiagnostics.video.gameFrames,
       'A prévia, o JPEG decodificado ou o IPC não retomaram após restaurar o dashboard.',
     );
     dashboardMinimization.resumedPreviewFrames =
       restoredUi.previewFrames - beforeMinimizeUi.previewFrames;
     dashboardMinimization.excludedHeartbeatMs = restoredUi.pausedMs;
-    checks.push('dashboard-restore-preview-resumes');
+    checks.push('dashboard-restore-preview-resumes', 'dashboard-restore-state-catches-up');
     for (let kills = 1; kills <= 5; kills++) {
       assert(
         (await sendGamePayload(payload(kills))) === 200,
@@ -794,6 +808,9 @@ export async function runWorkerSmoke({
     await waitForProcessExit(resizedPid);
     assert(releases.length >= 3, 'Falta a auditoria de liberação da captura sem câmera.');
     checks.push('720p-output-without-camera', '720p-without-camera-process-exited');
+    stage = 'library';
+    const library = await runLibrarySmoke({ mainWindow, sourceClip: clip });
+    checks.push(...library.checks);
     stage = 'complete';
     await sample();
     assert(!monitorError, monitorError?.message || 'A observação da interface falhou.');
@@ -825,6 +842,7 @@ export async function runWorkerSmoke({
       heartbeat,
       previewPerformance,
       dashboardMinimization,
+      library,
       lighterCapture: { videoInfo: restarted.videoInfo, constraints: lighterDisplay.constraints },
       resizedOnlyCapture: { videoInfo: resizedOnly.videoInfo, requests: resizedSources.requests },
       metrics,

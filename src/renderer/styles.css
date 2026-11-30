@@ -1763,6 +1763,58 @@ h2 {
 }
 .library-panel > .section-heading {
   margin-bottom: 27px;
+  flex-wrap: wrap;
+}
+.library-heading-actions,
+.library-selection-actions,
+.recent-library-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+.library-heading-actions {
+  margin-left: auto;
+}
+.library-refresh-button {
+  min-height: 33px;
+  padding: 8px 10px;
+  font-size: 10px;
+}
+.library-selection-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 12px;
+  margin-bottom: 20px;
+  background: #1a201d;
+  border: 1px solid #354031;
+  border-radius: 6px;
+}
+.library-selection-actions .text-button {
+  min-height: 30px;
+  font-size: 10px;
+}
+.library-selection-count {
+  color: #a2b19d;
+  font-size: 10px;
+}
+.library-delete-selected {
+  margin-left: auto;
+  min-height: 33px;
+  padding: 8px 10px;
+  border-color: #694242;
+  color: #e2a7a7;
+  background: #312426;
+  font-size: 10px;
+}
+.library-delete-selected:hover:not(:disabled) {
+  border-color: #a16a6a;
+  background: #442b30;
+}
+.recent-section > .section-heading {
+  flex-wrap: wrap;
 }
 .section-heading > div > p {
   font-size: 10px;
@@ -1814,6 +1866,7 @@ h2 {
   gap: 16px;
 }
 .clip-card {
+  position: relative;
   display: block;
   text-align: left;
   min-width: 0;
@@ -1823,6 +1876,42 @@ h2 {
   padding: 0;
   overflow: hidden;
 }
+.clip-card.is-selected {
+  border-color: var(--mint);
+  box-shadow: 0 0 0 1px #b6ec9055;
+}
+.clip-select {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 6px 8px;
+  border: 1px solid #617258;
+  border-radius: 5px;
+  background: #151d18ed;
+  color: #d7e4cf;
+  font-size: 10px;
+  cursor: pointer;
+}
+.clip-select input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--mint);
+  cursor: inherit;
+}
+.clip-select.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.clip-select:focus-within {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
 .clip-open {
   display: block;
   width: 100%;
@@ -1830,6 +1919,10 @@ h2 {
   text-align: left;
   background: transparent;
   color: inherit;
+}
+.clip-open:focus-visible {
+  outline-offset: -3px;
+  border-radius: 7px;
 }
 .clip-delete {
   display: flex;
@@ -2951,6 +3044,21 @@ h2 {
   .library-panel > .section-heading {
     align-items: flex-start;
     gap: 10px;
+  }
+  .library-heading-actions {
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+  }
+  .library-selection-bar {
+    gap: 8px 12px;
+  }
+  .library-selection-actions {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+  .library-delete-selected {
+    white-space: normal;
   }
   .section-badge {
     font-size: 8px;

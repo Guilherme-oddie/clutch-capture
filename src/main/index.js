@@ -11,7 +11,7 @@ import {
   session,
   shell,
 } from 'electron';
-import { access, mkdir, readFile, readdir, writeFile, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -29,9 +29,10 @@ import { CaptureEngine } from './capture-engine.js';
 import { createHighlightErrorReporter } from './highlight-errors.js';
 import { inspectGameInstallation, installGameIntegration } from './game-installation.js';
 import { listGameSources } from './game-sources.js';
-import { trashHighlight } from './highlight-files.js';
+import { createClipLibrary } from './clip-library.js';
 import { createCaptureHost } from './capture-host.js';
 import { createSystemAudioCapture } from './system-audio-capture.js';
+import { createUiStatePublisher, overlayState } from './ui-state.js';
 import {
   CAPTURE_PREVIEW_MAX_BYTES,
   CAPTURE_PREVIEW_MIN_INTERVAL_MS,
@@ -55,6 +56,7 @@ let mainWindow, overlayWindow, engine, clipsDir, settingsFile, authToken;
 let settings = { ...DEFAULT_SETTINGS };
 let selectedSource = null;
 let clips = [];
+let clipLibrary;
 let blocker = null;
 let closing = false;
 let statusTimer;
@@ -67,11 +69,10 @@ let previewRequested = true;
 let lastPreviewAt = 0;
 let captureGeneration = 0;
 let persistenceTail = Promise.resolve();
-const deletingClips = new Set();
 const detectors = new Map();
 const gsiServers = [];
 const serverStatuses = new Map();
-const events = [];
+let events = [];
 const gameInstallations = new Map();
 const installationRequests = new Map();
 const installationEpochs = new Map();
@@ -79,6 +80,7 @@ const automaticHighlights = new Map();
 let integrationOperations = 0;
 let gameConfigurationMutation = false;
 const systemAudioCapture = createSystemAudioCapture();
+const uiStatePublisher = createUiStatePublisher();
 
 function automaticState(game, patch = {}) {
   const value = { ...automaticHighlights.get(game), ...patch };
@@ -139,8 +141,12 @@ async function integrationAction(callback) {
 }
 
 function send(channel, value) {
-  for (const win of [mainWindow, overlayWindow]) {
-    if (win && !win.isDestroyed()) win.webContents.send(channel, value);
+  if (channel === 'app:state') {
+    uiStatePublisher.publish({ dashboard: mainWindow, overlay: overlayWindow }, value);
+  } else {
+    for (const win of [mainWindow, overlayWindow]) {
+      if (win && !win.isDestroyed()) win.webContents.send(channel, value);
+    }
   }
   const worker = captureHost?.getWindow();
   if (worker && !worker.isDestroyed() && ['app:state', 'app:error'].includes(channel)) {
@@ -181,7 +187,7 @@ function publicState() {
     captureDiagnostics,
     cameraInfo: captureDiagnostics?.cameraInfo || null,
     clips,
-    events: [...events],
+    events,
     gsi,
     gameInstallation: installation,
     integrationBusy: integrationOperations > 0,
@@ -298,30 +304,32 @@ async function loadSettings() {
   if (smoke) clipsDir = path.join(app.getPath('userData'), 'clips');
   await mkdir(clipsDir, { recursive: true });
   await persistSettings();
-  await loadClips();
-}
-async function loadClips() {
-  const entries = await readdir(clipsDir);
-  const found = await Promise.all(
-    entries
-      .filter((name) => name.endsWith('.json'))
-      .map(async (name) => {
-        try {
-          const clip = JSON.parse(await readFile(path.join(clipsDir, name), 'utf8'));
-          if (typeof clip.id !== 'string' || typeof clip.path !== 'string') return null;
-          if (
-            path.dirname(path.resolve(clip.path)) !== path.resolve(clipsDir) ||
-            path.extname(clip.path) !== '.mp4'
-          )
-            return null;
-          await access(clip.path);
-          return clip;
-        } catch {
-          return null;
-        }
-      }),
-  );
-  clips = found.filter(Boolean).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  clipLibrary = createClipLibrary({
+    clipsDir,
+    onChange: (next) => {
+      clips = next;
+      if (engine) updateState();
+    },
+    trashItem: (file) => shell.trashItem(file),
+    confirmDelete: async (selected, { multiple }) => {
+      const count = selected.length;
+      const confirmation = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: multiple ? 'Excluir highlights' : 'Excluir highlight',
+        message: multiple
+          ? `Mover ${count} ${count === 1 ? 'highlight selecionado' : 'highlights selecionados'} para a Lixeira?`
+          : `Mover “${selected[0].label || 'Highlight'}” para a Lixeira?`,
+        detail:
+          'Os vídeos e seus metadados serão removidos da biblioteca. Você pode restaurá-los pela Lixeira do Windows.',
+        buttons: ['Cancelar', 'Mover para a Lixeira'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      return confirmation.response === 1;
+    },
+  });
+  await clipLibrary.refresh();
 }
 function assertMain(event) {
   if (
@@ -332,14 +340,14 @@ function assertMain(event) {
     throw new Error('Origem não autorizada.');
   }
 }
-function handle(channel, callback, allowOverlay = false) {
+function handle(channel, callback, overlayCallback) {
   ipcMain.handle(channel, async (event, ...args) => {
     if (
-      allowOverlay &&
+      overlayCallback &&
       event.sender === overlayWindow?.webContents &&
       event.senderFrame === overlayWindow.webContents.mainFrame
     ) {
-      return callback(...args);
+      return overlayCallback(...args);
     }
     assertMain(event);
     return callback(...args);
@@ -370,14 +378,17 @@ function manualHighlight() {
     type: 'manual',
   };
   engine.trigger(event);
-  events.unshift(event);
-  events.splice(50);
+  events = [event, ...events].slice(0, 50);
   send('game:event', event);
   updateState();
   return event;
 }
 function installHandlers() {
-  handle('app:initial', () => publicState(), true);
+  handle(
+    'app:initial',
+    () => publicState(),
+    () => overlayState(publicState()),
+  );
   handle('app:settings', async (patch) => {
     if (!patch || typeof patch !== 'object') throw new Error('Configuração inválida.');
     if (gameConfigurationMutation && ('game' in patch || 'gameExecutablePaths' in patch))
@@ -457,35 +468,9 @@ function installHandlers() {
     })),
   );
   handle('audio:devices', () => systemAudioCapture.listOutputDevices());
-  handle('clips:delete', async (id) => {
-    if (typeof id !== 'string' || deletingClips.has(id)) return { deleted: false };
-    const clip = clips.find((item) => item.id === id);
-    if (!clip) throw new Error('O highlight não foi encontrado.');
-    deletingClips.add(id);
-    try {
-      const confirmation = await dialog.showMessageBox(mainWindow, {
-        type: 'warning',
-        title: 'Excluir highlight',
-        message: `Mover “${clip.label || 'Highlight'}” para a Lixeira?`,
-        detail:
-          'O vídeo e seus metadados serão removidos da biblioteca. Você pode restaurá-los pela Lixeira do Windows.',
-        buttons: ['Cancelar', 'Mover para a Lixeira'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
-      });
-      if (confirmation.response !== 1) return { deleted: false };
-      const result = await trashHighlight(clip, {
-        clipsDir,
-        trashItem: (file) => shell.trashItem(file),
-      });
-      clips = clips.filter((item) => item.id !== id);
-      updateState();
-      return result;
-    } finally {
-      deletingClips.delete(id);
-    }
-  });
+  handle('clips:delete', (id) => clipLibrary.deleteOne(id));
+  handle('clips:delete-many', (ids) => clipLibrary.deleteMany(ids));
+  handle('clips:refresh', () => clipLibrary.refresh());
   handle('capture:begin', async ({ sourceId } = {}) => {
     if (gameConfigurationMutation)
       throw new Error('Aguarde a configuração do jogo terminar antes de iniciar a captura.');
@@ -776,6 +761,11 @@ async function createWindows() {
     webPreferences: { ...webPreferences, backgroundThrottling: true },
   });
   secureWindow(mainWindow);
+  mainWindow.webContents.on('did-finish-load', () => {
+    uiStatePublisher.resetDashboard();
+    updateState();
+  });
+  for (const event of ['show', 'restore']) mainWindow.on(event, updateState);
   mainWindow.on('close', (event) => {
     if (
       engine.isBusy() ||
@@ -869,8 +859,7 @@ async function startGsi() {
         onSequenceClosed: (value) => engine?.closeSequence(value),
         onSequenceActivity: (value) => engine?.extendSequence(value),
         onPlayerActivity: (event) => {
-          events.unshift(event);
-          events.splice(50);
+          events = [event, ...events].slice(0, 50);
           send('game:event', event);
         },
       }),
@@ -886,8 +875,7 @@ async function startGsi() {
       onPayload: (payload) => {
         const detected = detectors.get(game).ingest(payload);
         for (const event of detected) {
-          events.unshift(event);
-          events.splice(50);
+          events = [event, ...events].slice(0, 50);
           send('game:event', event);
           automaticState(game, {
             lastEventAt: event.timestamp,
@@ -934,7 +922,7 @@ app
         reportError(error);
       },
       onClip: (clip) => {
-        clips.unshift(clip);
+        clipLibrary.add(clip);
         if (clip.sequenceKind)
           automaticState(clip.game, {
             lastSavedAt: Date.now(),

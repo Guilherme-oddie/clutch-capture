@@ -16,6 +16,8 @@ const initialState = {
   pendingCount: 0,
   clips: [],
   deletingClipId: '',
+  deletingClipIds: [],
+  clipsRefreshing: false,
   events: [],
   error: '',
   notice: '',
@@ -46,6 +48,7 @@ export function useController() {
   const stopCameraPreviewRef = useRef(null);
   const pendingSettings = useRef(0);
   const integrationPending = useRef(false);
+  const libraryPending = useRef(false);
   const sourceRequest = useRef(0);
   const sourceRefresh = useRef(null);
   const stopRef = useRef(null);
@@ -379,6 +382,76 @@ export function useController() {
   }
   stopRef.current = stop;
 
+  async function refreshClips() {
+    if (!needDesktop() || libraryPending.current) return;
+    libraryPending.current = true;
+    patch({ clipsRefreshing: true, error: '', notice: '' });
+    try {
+      const result = await bridge.refreshClips();
+      const count = result.clips.length;
+      const removed = result.removedCount || 0;
+      patch({
+        clips: result.clips,
+        notice:
+          `Biblioteca atualizada. ${count} ${count === 1 ? 'replay disponível' : 'replays disponíveis'}.` +
+          (removed
+            ? ` ${removed} ${removed === 1 ? 'arquivo ausente removido' : 'arquivos ausentes removidos'} da lista.`
+            : ''),
+      });
+      return result;
+    } catch (error) {
+      fail(error);
+    } finally {
+      libraryPending.current = false;
+      patch({ clipsRefreshing: false });
+    }
+  }
+
+  async function deleteClips(ids) {
+    if (!needDesktop() || libraryPending.current || !ids?.length) return;
+    libraryPending.current = true;
+    patch({ deletingClipIds: [...ids], error: '', notice: '' });
+    try {
+      const result = await bridge.deleteClips(ids);
+      if (Array.isArray(result.clips)) patch({ clips: result.clips });
+      if (result.cancelled) return result;
+      const deletedCount = result.deletedIds.length;
+      const failedCount = result.failed.length;
+      const warnings = result.warnings.join(' ');
+      patch({
+        notice:
+          (deletedCount
+            ? `${deletedCount} ${deletedCount === 1 ? 'replay movido' : 'replays movidos'} para a Lixeira.`
+            : '') + (warnings ? ` ${warnings}` : ''),
+        error: failedCount
+          ? `${failedCount} ${failedCount === 1 ? 'replay não pôde ser excluído' : 'replays não puderam ser excluídos'}. ${result.failed[0].message}`
+          : '',
+      });
+      return result;
+    } catch (error) {
+      fail(error);
+    } finally {
+      libraryPending.current = false;
+      patch({ deletingClipIds: [] });
+    }
+  }
+
+  async function deleteClip(id) {
+    if (!needDesktop() || libraryPending.current) return;
+    libraryPending.current = true;
+    patch({ deletingClipId: id, deletingClipIds: [id], error: '', notice: '' });
+    try {
+      const result = await bridge.deleteClip(id);
+      if (result.deleted) patch({ notice: result.warning || 'Highlight movido para a Lixeira.' });
+      return result;
+    } catch (error) {
+      fail(error);
+    } finally {
+      libraryPending.current = false;
+      patch({ deletingClipId: '', deletingClipIds: [] });
+    }
+  }
+
   async function start() {
     if (
       !needDesktop() ||
@@ -475,19 +548,9 @@ export function useController() {
           fail(error);
         }
       },
-      deleteClip: async (id) => {
-        if (!needDesktop() || current.current.deletingClipId) return;
-        patch({ deletingClipId: id, error: '' });
-        try {
-          const result = await bridge.deleteClip(id);
-          if (result.deleted)
-            patch({ notice: result.warning || 'Highlight movido para a Lixeira.' });
-        } catch (error) {
-          fail(error);
-        } finally {
-          patch({ deletingClipId: '' });
-        }
-      },
+      deleteClip,
+      deleteClips,
+      refreshClips,
       openClipsFolder: async () => {
         if (needDesktop())
           try {
