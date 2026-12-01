@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
-import { readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { BACKGROUND_ARGUMENT, createLoginStartup } from './login-startup.js';
 
 const execFileAsync = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -170,6 +171,46 @@ export async function runBackgroundSmoke({
       'Background options did not start as independent opt-ins.',
     );
     checks.push('isolated-opt-in-defaults', 'real-tray-all-windows-hidden');
+    if (process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_OS === 'Windows') {
+      stage = 'windows-login-registration';
+      const executable = path.join(userData, 'Startup path with spaces', 'ClutchCapture.exe');
+      const startup = createLoginStartup({
+        app: {
+          isPackaged: true,
+          getLoginItemSettings: (options) => app.getLoginItemSettings(options),
+          setLoginItemSettings: (options) => app.setLoginItemSettings(options),
+        },
+        platform: 'win32',
+        execPath: executable,
+        portableExecutable: '',
+        disabled: false,
+      });
+      try {
+        // Never launch this empty fixture. Only exercise the native per-user
+        // registration API on the disposable Windows CI runner.
+        await mkdir(path.dirname(executable), { recursive: true });
+        await writeFile(executable, '', { flag: 'wx' });
+        const initial = startup.getStatus();
+        assert(
+          initial.supported && !initial.enabled && !initial.error,
+          'The isolated Windows startup entry was not initially disabled.',
+        );
+        assert(startup.setEnabled(true).enabled, 'Windows startup registration was not enabled.');
+        assert(startup.getStatus().enabled, 'Windows did not report the registered startup entry.');
+        assert(!startup.setEnabled(false).enabled, 'Windows startup registration was not removed.');
+        assert(!startup.getStatus().enabled, 'Windows still reported the removed startup entry.');
+      } finally {
+        // setEnabled(true) can write successfully and then fail verification.
+        // Always remove the native entry directly, including that failure path.
+        app.setLoginItemSettings({
+          path: executable,
+          args: [BACKGROUND_ARGUMENT],
+          name: 'ClutchCapture',
+          openAtLogin: false,
+        });
+      }
+      checks.push('windows-login-registration-roundtrip-with-spaces');
+    }
     await bounded(
       configure({
         autoCaptureEnabled: false,

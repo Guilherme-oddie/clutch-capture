@@ -60,10 +60,12 @@ jobs:
           "publish=$($publish.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - run: npm ci
       - run: npm run check
-      - run: node --test .github/scripts/publish-release.test.cjs
       - run: npm test
       - run: npm run test:background
       - run: npm run dist:win
+      - name: Verify silent installer, update, and uninstall on the disposable runner
+        timeout-minutes: 6
+        run: node .github/scripts/verify-installer.cjs
       - name: Verify bundled dependencies and stage checksummed assets
         run: node .github/scripts/prepare-release.cjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

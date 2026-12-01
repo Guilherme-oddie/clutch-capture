@@ -17,8 +17,9 @@ The `Windows release` workflow runs on pull requests to `main` and pushes to `ma
 1. `npm run check` and `npm test`.
 2. `npm run test:background`, using an isolated hidden Electron instance with synthetic sources, fake login registration, and no physical input devices.
 3. `npm run dist:win`, including the production interface build and both Windows packages.
-4. Packaged version, native-binary, source-SHA, clean-tracked-tree, and resource checks.
-5. SHA-256 checksums and a source manifest, uploaded as a workflow artifact for review.
+4. A silent installer/update/uninstall round trip on the disposable GitHub-hosted Windows runner. It checks the stable per-user path, installed executable/ASAR/tray/native hashes, no automatic app launch, startup-entry preservation on update/removal on uninstall, and preservation of isolated user data. Pre-existing installation/data/startup entries cause a failure; cleanup touches only this test's paths and registry value. The helper refuses to run outside a GitHub-hosted Windows Actions environment and is never run locally.
+5. Packaged version, native-binary, source-SHA, clean-tracked-tree, and resource checks.
+6. SHA-256 checksums and a source manifest, uploaded as a workflow artifact for review.
 
 Pull requests cannot publish. Publication requires a validated push to this repository's `main` with version **1.0.0**, either introducing that version or retrying it while its release tag is still absent. All preceding steps must succeed. This permits a corrective main commit after a check/build failure without changing the version. Once the tag exists, later same-version commits do not publish; rerun the original source run to resume its matching draft. A tag at the wrong source commit needs deliberate maintainer intervention or a new version and is never moved automatically. A separate job has `contents: write`; build/test jobs have read-only repository permissions. No personal access token or local Git credential is used.
 
@@ -33,6 +34,6 @@ Get-FileHash .\ClutchCapture-1.0.0-win-x64.zip -Algorithm SHA256
 
 Compare each result with its entry in `SHA256SUMS.txt`. Checksums establish file integrity relative to that release; the application is not code-signed. The workflow uses the automatic `GITHUB_TOKEN`; GitHub does not start a separate tag-triggered workflow for tags created with that token, so validation and publication stay in this workflow. See [GitHub's token/event rules](https://docs.github.com/en/actions/concepts/security/github_token).
 
-This workflow is deliberately scoped to 1.0.0. A later release needs an explicit version/notes/guard update reviewed in a pull request. It is not an automatic updater. For runtime evidence and untested physical installation/login behavior, see [Validation](validation.md) and [1.0.0 notes](releases/v1.0.0.md).
+The installer helper is a required CI check, not evidence of a successful run until the workflow completes. It does not launch the installed app or test a real Windows sign-in. This workflow is deliberately scoped to 1.0.0. A later release needs an explicit version/notes/guard update reviewed in a pull request. It is not an automatic updater. For runtime evidence and remaining physical installation/login checks, see [Validation](validation.md) and [1.0.0 notes](releases/v1.0.0.md).
 
 Configuration and API references: [electron-builder 26 NSIS options](https://www.electron.build/v26/docs/nsis/), [Git references](https://docs.github.com/en/rest/git/refs), [releases](https://docs.github.com/en/rest/releases/releases), and [release assets/digests](https://docs.github.com/en/rest/releases/assets).
