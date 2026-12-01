@@ -94,11 +94,13 @@ function schedulingEngine(game = 'dota2') {
   let activeExports = 0;
   let peakExports = 0;
   const exported = [];
+  const errors = [];
   const engine = new CaptureEngine({
     ffmpegPath,
     clipsDir: os.tmpdir(),
     tempDir: os.tmpdir(),
     now: () => clock,
+    onError: (error) => errors.push(error.message),
   });
   const newSession = () => ({
     game,
@@ -129,6 +131,7 @@ function schedulingEngine(game = 'dota2') {
   return {
     engine,
     exported,
+    errors,
     at: (time) => {
       clock = time;
     },
@@ -466,6 +469,171 @@ test('CS2 waits for the round and applies its final snapshot upgrade before clos
   assert.equal(model.exported[0].closureReason, 'round-ended');
   assert.equal(model.exported[0].start, 20);
   assert.equal(model.exported[0].end, 50);
+});
+
+for (const phase of ['exporting', 'completed']) {
+  test(`CS2 late higher tiers preserve a Double kill that is already ${phase}`, async () => {
+    const model = schedulingEngine('cs2');
+    const lower = model.trigger(20_000, {
+      ...tier('late-round', 'double-kill', 'Double kill'),
+      sequenceClosed: true,
+    });
+    const lowerToken = model.engine.session.groups.get('cs2:late-round').token;
+    if (phase === 'completed') await model.flush();
+    const higher = model.trigger(40_000, tier('late-round', 'triple-kill', 'Triple kill'));
+    assert.notEqual(higher.id, lower.id, 'the later tier owns a distinct clip identity');
+    assert.notEqual(model.engine.session.groups.get('cs2:late-round').token, lowerToken);
+    assert.equal(model.engine.session.groups.get('cs2:late-round').acceptedTier, 3);
+    model.trigger(41_000, tier('late-round', 'double-kill', 'Double kill'));
+    model.trigger(42_000, tier('late-round', 'triple-kill', 'Triple kill'));
+    await model.flush();
+    assert.deepEqual(
+      model.exported.map((item) => item.label),
+      ['Double kill', 'Triple kill'],
+    );
+    assert.deepEqual(
+      model.exported.map(({ start, end }) => [start, end]),
+      [
+        [0, 30],
+        [20, 50],
+      ],
+    );
+    assert.ok(
+      model.exported.every((item) => item.closed),
+      'late events inherit the closed round',
+    );
+    assert.equal(model.peakExports(), 1);
+    assert.equal(
+      model.trigger(43_000, tier('late-round', 'triple-kill', 'Triple kill')).status,
+      'saved',
+    );
+    model.trigger(44_000, tier('late-round', 'double-kill', 'Double kill'));
+    await model.flush();
+    assert.equal(model.exported.length, 2, 'same/lower tiers cannot create another clip');
+  });
+}
+
+test('CS2 late rapid upgrades coalesce the new pending clip without an older completion overwriting it', async () => {
+  const model = schedulingEngine('cs2');
+  model.trigger(20_000, {
+    ...tier('rapid-round', 'double-kill', 'Double kill'),
+    sequenceClosed: true,
+  });
+  const lowerToken = model.engine.session.groups.get('cs2:rapid-round').token;
+  model.trigger(30_000, tier('rapid-round', 'triple-kill', 'Triple kill'));
+  const higherToken = model.engine.session.groups.get('cs2:rapid-round').token;
+  model.trigger(40_000, tier('rapid-round', 'ultra-kill', '4K'));
+  assert.notEqual(higherToken, lowerToken);
+  assert.equal(model.engine.session.groups.get('cs2:rapid-round').token, higherToken);
+  assert.equal(model.engine.session.groups.get('cs2:rapid-round').acceptedTier, 4);
+  assert.equal(model.engine.getStatus().pendingCount, 2);
+  await model.flush();
+  assert.deepEqual(
+    model.exported.map((item) => item.label),
+    ['Double kill', '4K'],
+  );
+  const finalGroup = model.engine.session.groups.get('cs2:rapid-round');
+  assert.equal(finalGroup.token, higherToken);
+  assert.equal(finalGroup.acceptedTier, 4);
+  assert.equal(finalGroup.completed, true);
+  model.trigger(41_000, tier('rapid-round', 'triple-kill', 'Triple kill'));
+  model.trigger(42_000, tier('rapid-round', 'ultra-kill', '4K'));
+  await model.flush();
+  assert.equal(model.exported.length, 2);
+  assert.equal(model.peakExports(), 1);
+});
+
+test('CS2 late upgrades rejected by a full queue remain retryable without consuming their tier', async () => {
+  const model = schedulingEngine('cs2');
+  model.trigger(20_000, {
+    ...tier('queued-round', 'double-kill', 'Double kill'),
+    sequenceClosed: true,
+  });
+  for (let index = 0; index < 11; index++)
+    model.trigger(21_000, { id: `manual-${index}`, type: 'manual' });
+  assert.equal(model.engine.getStatus().pendingCount, 12);
+  const groupBefore = { ...model.engine.session.groups.get('cs2:queued-round') };
+  assert.throws(
+    () => model.trigger(40_000, tier('queued-round', 'triple-kill', 'Triple kill')),
+    (error) => error.code === HIGHLIGHT_QUEUE_FULL,
+  );
+  assert.deepEqual(model.engine.session.groups.get('cs2:queued-round'), groupBefore);
+  assert.equal(groupBefore.acceptedTier, 2);
+  await model.flush();
+  assert.equal(model.exported.length, 12);
+  model.trigger(40_000, tier('queued-round', 'triple-kill', 'Triple kill'));
+  await model.flush();
+  assert.equal(model.exported.length, 13);
+  assert.equal(model.exported.at(-1).label, 'Triple kill');
+  model.trigger(41_000, tier('queued-round', 'triple-kill', 'Triple kill'));
+  await model.flush();
+  assert.equal(model.exported.length, 13);
+});
+
+test('CS2 late higher clips use the new event window and clamp it to the surviving buffer', async () => {
+  const model = schedulingEngine('cs2');
+  model.trigger(20_000, {
+    ...tier('pruned-round', 'double-kill', 'Double kill'),
+    sequenceClosed: true,
+  });
+  await model.flush();
+  const lower = { ...model.exported[0] };
+  model.engine.session.segments = new Map(
+    [...model.engine.session.segments].filter(([, segment]) => segment.start >= 40),
+  );
+  model.trigger(50_000, tier('pruned-round', 'triple-kill', 'Triple kill'));
+  await model.flush();
+  assert.equal(model.exported.length, 2);
+  assert.deepEqual(model.exported[0], lower, 'the saved lower clip is untouched');
+  assert.equal(model.exported[1].timestamp, 50_000);
+  assert.equal(model.exported[1].start, 40, 'pruned context must not be claimed as available');
+  assert.equal(model.exported[1].end, 60);
+});
+
+test('CS2 late requests without buffered video release only their current group marker', async () => {
+  const model = schedulingEngine('cs2');
+  model.trigger(20_000, {
+    ...tier('missing-round', 'double-kill', 'Double kill'),
+    sequenceClosed: true,
+  });
+  model.engine.session.segments = new Map(
+    [...model.engine.session.segments].filter(([, segment]) => segment.start >= 80),
+  );
+  model.trigger(40_000, tier('missing-round', 'triple-kill', 'Triple kill'));
+  assert.equal(model.errors.length, 1);
+  assert.match(model.errors[0], /no buffered video/);
+  assert.equal(model.engine.session.groups.has('cs2:missing-round'), false);
+  await model.flush();
+  assert.equal(model.exported.length, 1);
+  assert.equal(
+    model.engine.session.groups.has('cs2:missing-round'),
+    false,
+    'the old export cannot restore a stale saved marker',
+  );
+  const retry = model.trigger(100_000, tier('missing-round', 'triple-kill', 'Triple kill'));
+  assert.equal(retry.status, 'pending', 'the failed attempt must not be reported as already saved');
+  model.engine.closeSequence({ sequenceId: 'missing-round', game: 'cs2' });
+  await model.flush();
+  assert.equal(model.exported.length, 2);
+  assert.equal(model.exported[1].start, 80);
+  assert.equal(model.exported[1].end, 110);
+});
+
+test('Dota higher tiers after export begins still preserve the single consolidated clip', async () => {
+  const model = schedulingEngine('dota2');
+  const lower = model.trigger(20_000, {
+    ...tier('closed-dota', 'double-kill', 'Double kill'),
+    sequenceClosed: true,
+  });
+  assert.equal(
+    model.trigger(30_000, tier('closed-dota', 'triple-kill', 'Triple kill')).id,
+    lower.id,
+  );
+  await model.flush();
+  assert.equal(model.trigger(40_000, tier('closed-dota', 'rampage', 'Rampage')).status, 'saved');
+  await model.flush();
+  assert.equal(model.exported.length, 1);
+  assert.equal(model.exported[0].label, 'Double kill');
 });
 
 test('CS2 keeps a connected long round open beyond 120 and 180 seconds for a later Ace', async () => {

@@ -9,7 +9,7 @@
 - [x] A real NVENC driver probe, precise export trimming, and x264 fallback.
 - [x] Explicit CPU compatibility mode.
 - [x] Local 720p preview at up to 12 FPS, paused when unfocused, minimized, or hidden.
-- [x] One highest-tier highlight per Dota multikill sequence or CS2 round.
+- [x] Consolidate pending Dota/CS2 multikills at the highest tier and preserve late CS2 upgrades after earlier clips start exporting.
 - [x] Independent system/microphone volume controls, device selection, and audio meters.
 - [x] Single and batch deletion with confirmation and the Windows Recycle Bin.
 - [x] Library refresh to reconcile videos removed manually from disk.

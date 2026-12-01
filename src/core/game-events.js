@@ -25,6 +25,18 @@ function counter(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+function matchId(value) {
+  const id =
+    typeof value === 'string'
+      ? value.trim()
+      : Number.isSafeInteger(value) && value >= 0
+        ? String(value)
+        : '';
+  // CS2 may omit this optional identity or report an unknown zero sentinel.
+  // Dota's valid match-ID-zero/demo handling does not use this helper.
+  return id && !/^0+$/.test(id) ? id : null;
+}
+
 function eventType(game, kills) {
   if (kills >= 5) return game === 'cs2' ? 'ace' : 'rampage';
   if (kills === 4) return 'ultra-kill';
@@ -65,6 +77,9 @@ export class GameEventDetector {
     this.detectionStatus = 'waiting';
     this.localPlayerStatus = 'player-unavailable';
     this.context = null;
+    this.cs2LastTrustedAt = null;
+    this.cs2PacketTime = null;
+    this.cs2Quarantined = false;
     this.clearSequence();
   }
 
@@ -95,6 +110,7 @@ export class GameEventDetector {
     const sequence = this.sequence;
     if (!sequence || sequence.closed) return;
     sequence.closed = true;
+    sequence.closedReason = reason;
     if (sequence.hadEvent) {
       this.onSequenceClosed?.({
         sequenceId: sequence.id,
@@ -135,7 +151,9 @@ export class GameEventDetector {
       sequenceKills: connected
         ? this.game === 'dota2'
           ? this.chainKills
-          : Math.min(this.previousKills || 0, 5)
+          : this.killsCounter === null
+            ? 0
+            : Math.min(this.previousKills || 0, 5)
         : 0,
     };
   }
@@ -144,7 +162,17 @@ export class GameEventDetector {
   tick(timestamp = this.now()) {
     if (this.lastSeen !== null && timestamp - this.lastSeen > CONNECTION_TIMEOUT_MS) {
       this.context = null;
+      this.cs2LastTrustedAt = null;
+      this.cs2Quarantined = false;
       this.clearSequence('connection-lost', timestamp);
+    } else if (
+      this.game === 'cs2' &&
+      this.cs2LastTrustedAt !== null &&
+      timestamp - this.cs2LastTrustedAt > CONNECTION_TIMEOUT_MS
+    ) {
+      // Incomplete or spectated snapshots keep the transport connected, but
+      // cannot keep a local player's old round available for recovery forever.
+      this.resetCs2Context('source-expired', timestamp);
     } else if (
       this.game === 'dota2' &&
       this.sequence?.expiresAt !== null &&
@@ -209,6 +237,192 @@ export class GameEventDetector {
     return null;
   }
 
+  resetCs2Context(reason, timestamp) {
+    this.context = null;
+    this.cs2LastTrustedAt = null;
+    this.cs2Quarantined = false;
+    this.clearSequence(reason, timestamp);
+    // Keep cs2PacketTime across context resets: an older packet must not undo
+    // a confirmed round, map or identity transition. reset() clears it fully.
+  }
+
+  quarantineCs2(status, timestamp) {
+    this.detectionStatus = status;
+    this.killsCounter = null;
+    this.cs2Quarantined = true;
+    // Settle any pending export as before. Only internally retain the last
+    // proven local counter; no unavailable/spectator counter is ever counted.
+    this.closeSequence('temporary-source-unavailable', timestamp);
+    return [];
+  }
+
+  ingestCs2(payload) {
+    const timestamp = this.now();
+    const rawProviderTime = payload.provider.timestamp;
+    const providerTime =
+      typeof rawProviderTime === 'number' && Number.isFinite(rawProviderTime)
+        ? rawProviderTime
+        : null;
+    this.tick(timestamp);
+    this.lastSeen = timestamp;
+    // Check ordering before any payload-driven identity/context/counter reset.
+    // Equal timestamps are valid: GSI may send several kills in one second.
+    if (providerTime !== null && this.cs2PacketTime !== null && providerTime < this.cs2PacketTime) {
+      this.detectionStatus = 'stale-packet';
+      return [];
+    }
+    if (providerTime === null) return this.quarantineCs2('game-unavailable', timestamp);
+    this.cs2PacketTime = providerTime;
+
+    const map = isRecord(payload.map) ? payload.map : {};
+    const round = isRecord(payload.round) ? payload.round : {};
+    const mapName = typeof map.name === 'string' && map.name.trim() ? map.name : null;
+    const rawRound = counter(map.round);
+    const currentMatchId = matchId(map.matchid);
+    const providerId = steamId(payload.provider.steamid);
+    const context = this.context;
+    if (
+      context &&
+      ((providerId && providerId !== context.steamId) ||
+        (mapName && mapName !== context.mapName) ||
+        (currentMatchId && context.matchId && currentMatchId !== context.matchId) ||
+        (mapName &&
+          rawRound !== null &&
+          round.phase === 'live' &&
+          (context.endingRawRound !== null || this.sequence?.closedReason === 'round-ended')) ||
+        (rawRound !== null &&
+          rawRound !== (context.endingRawRound ?? context.round) &&
+          !(
+            round.phase === 'over' &&
+            context.endingRawRound === null &&
+            rawRound === context.round + 1
+          )))
+    ) {
+      this.resetCs2Context('context-changed', timestamp);
+    }
+    if (
+      (map.phase !== undefined && map.phase !== 'live') ||
+      (round.phase !== undefined && !['live', 'over'].includes(round.phase))
+    ) {
+      this.resetCs2Context('round-ended', timestamp);
+      this.detectionStatus = 'game-unavailable';
+      return [];
+    }
+
+    const player = this.localPlayer(payload);
+    if (!player || player.activity !== 'playing') {
+      return this.quarantineCs2(player ? 'not-playing' : this.localPlayerStatus, timestamp);
+    }
+    if (
+      !mapName ||
+      rawRound === null ||
+      map.phase !== 'live' ||
+      !['live', 'over'].includes(round.phase)
+    ) {
+      return this.quarantineCs2('game-unavailable', timestamp);
+    }
+    const kills = counter(player.state?.round_kills);
+    if (kills === null) return this.quarantineCs2('invalid-counter', timestamp);
+
+    const sameContext = this.context;
+    const recovering =
+      sameContext &&
+      (this.cs2Quarantined ||
+        (this.sequence?.closed &&
+          ['round-ended', 'temporary-source-unavailable'].includes(this.sequence.closedReason)));
+    if (recovering && kills > 5) {
+      // A late competitive-round upgrade must be a plausible Double through
+      // Ace, not a spectator/unproven counter jump masquerading as an upgrade.
+      return this.quarantineCs2('invalid-counter', timestamp);
+    }
+    if (sameContext && kills < this.previousKills) {
+      this.resetCs2Context('counter-reset', timestamp);
+    }
+    if (this.context && rawRound !== (this.context.endingRawRound ?? this.context.round)) {
+      if (
+        round.phase === 'over' &&
+        this.context.endingRawRound === null &&
+        rawRound === this.context.round + 1 &&
+        this.previousKills !== null &&
+        kills >= this.previousKills &&
+        kills <= 5
+      ) {
+        // Some terminal snapshots already expose the next raw map.round. Keep
+        // this one finishing round, then latch it so +1 cannot repeat forever.
+        this.context.endingRawRound = rawRound;
+      } else {
+        this.resetCs2Context('context-changed', timestamp);
+      }
+    }
+
+    const baseline = this.previousKills === null;
+    if (!this.context) {
+      this.context = {
+        steamId: player.steamid,
+        mapName,
+        matchId: currentMatchId,
+        round: rawRound,
+        endingRawRound: null,
+      };
+    } else if (currentMatchId) {
+      // map.name is the primary identity. An optional match ID can enrich it
+      // without replacing the key or resetting when that field disappears.
+      this.context.matchId = currentMatchId;
+    }
+    this.playerSteamId = player.steamid;
+    this.playerName = typeof player.name === 'string' ? player.name : '';
+    this.cs2LastTrustedAt = timestamp;
+    this.cs2Quarantined = false;
+    this.killsCounter = kills;
+    this.detectionStatus = baseline ? 'baseline' : 'ready';
+    const added = baseline ? 0 : kills - this.previousKills;
+    this.previousKills = kills;
+    const finish = (events) => {
+      if (round.phase === 'over') this.closeSequence('round-ended', timestamp);
+      return events;
+    };
+    if (!added) return finish([]);
+
+    const sequence = this.sequence || this.beginSequence(timestamp);
+    const tier = Math.min(kills, 5);
+    const type = eventType('cs2', tier);
+    const lateUpgrade =
+      this.highestTier < 5 &&
+      ['round-ended', 'temporary-source-unavailable'].includes(sequence.closedReason);
+    if (!type || tier <= this.highestTier || (sequence.closed && !lateUpgrade)) {
+      this.onPlayerActivity?.({
+        id: randomUUID(),
+        game: this.game,
+        type: 'kill',
+        label: added === 1 ? 'Kill' : `${added} kills`,
+        kills: added,
+        timestamp,
+        capture: false,
+      });
+      return finish([]);
+    }
+    this.highestTier = tier;
+    sequence.hadEvent = true;
+    const events = [
+      {
+        id: randomUUID(),
+        game: this.game,
+        type,
+        label: LABELS[type],
+        kills,
+        timestamp,
+        sequenceId: sequence.id,
+        sequenceKind: sequence.kind,
+        sequenceExpiresAt: null,
+        settleAt: null,
+        waitForClose: true,
+        sequenceClosed: sequence.closed || tier === 5 || round.phase === 'over',
+      },
+    ];
+    if (tier === 5) this.closeSequence('max-tier', timestamp);
+    return finish(events);
+  }
+
   ingest(payload) {
     if (!isRecord(payload) || !isRecord(payload.provider)) return [];
     if (
@@ -216,6 +430,7 @@ export class GameEventDetector {
       Number(payload.provider.appid) !== APP_IDS[this.game]
     )
       return [];
+    if (this.game === 'cs2') return this.ingestCs2(payload);
     const timestamp = this.now();
     this.tick(timestamp);
     this.lastSeen = timestamp;
@@ -228,27 +443,22 @@ export class GameEventDetector {
     }
 
     const map = isRecord(payload.map) ? payload.map : {};
-    const round = isRecord(payload.round) ? payload.round : {};
     const dotaState = map.game_state ?? map.gamestate;
     const unavailable =
-      this.game === 'cs2'
-        ? (map.phase !== undefined && map.phase !== 'live') ||
-          (round.phase !== undefined && !['live', 'over'].includes(round.phase))
-        : dotaState !== undefined &&
-          !['DOTA_GAMERULES_STATE_PRE_GAME', 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS'].includes(
-            dotaState,
-          );
+      dotaState !== undefined &&
+      !['DOTA_GAMERULES_STATE_PRE_GAME', 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS'].includes(
+        dotaState,
+      );
     if (unavailable) {
       this.detectionStatus = 'game-unavailable';
       this.context = null;
-      this.clearSequence(this.game === 'cs2' ? 'round-ended' : 'game-unavailable', timestamp);
+      this.clearSequence('game-unavailable', timestamp);
       return [];
     }
 
     const id = player.steamid;
     const match = String(map.matchid ?? map.name ?? '');
-    const roundId = this.game === 'cs2' ? String(map.round ?? '') : '';
-    const context = `${id}:${match}:${roundId}`;
+    const context = `${id}:${match}:`;
     if (context !== this.context) {
       this.clearSequence('context-changed', timestamp);
       this.context = context;
@@ -268,7 +478,7 @@ export class GameEventDetector {
       this.detectionStatus = 'stale-packet';
       return [];
     }
-    const kills = counter(this.game === 'cs2' ? player.state?.round_kills : player.kills);
+    const kills = counter(player.kills);
     if (kills === null) {
       this.detectionStatus = 'invalid-counter';
       this.clearSequence('invalid-state', timestamp);
@@ -277,12 +487,6 @@ export class GameEventDetector {
     this.killsCounter = kills;
     this.detectionStatus = 'ready';
     this.previousProviderTime = providerTime;
-    const finish = (detected) => {
-      if (this.game === 'cs2' && round.phase === 'over') {
-        this.closeSequence('round-ended', timestamp);
-      }
-      return detected;
-    };
     if (this.previousKills === null || kills < this.previousKills) {
       this.detectionStatus = 'baseline';
       this.closeSequence('counter-reset', timestamp);
@@ -290,13 +494,13 @@ export class GameEventDetector {
       this.previousKills = kills;
       this.chainKills = 0;
       this.highestTier = 0;
-      return finish([]);
+      return [];
     }
 
     const added = kills - this.previousKills;
     this.previousKills = kills;
-    if (!added) return finish([]);
-    if (this.game === 'dota2' && this.sequence?.closed && this.highestTier === 5) {
+    if (!added) return [];
+    if (this.sequence?.closed && this.highestTier === 5) {
       // Rampage already finalized its highest-tier clip. Further real kills
       // belong to a new group, even when a demo keeps spawning enemies without
       // an 18-second pause. Keep the counter baseline: unchanged heartbeats and
@@ -305,34 +509,25 @@ export class GameEventDetector {
       this.chainKills = 0;
       this.highestTier = 0;
     }
-    let highlightKills;
-    if (this.game === 'cs2') {
-      // Round kills are more reliable than a time window for Counter-Strike.
-      highlightKills = kills;
-    } else {
-      // Dota renews its multi-kill window after every kill. Older kills remain
-      // part of a live chain even when the entire fight lasts over 18 seconds.
-      // tick() expires that chain only after the latest kill's deadline.
-      this.chainKills = Math.min(this.chainKills + added, 5);
-      highlightKills = this.chainKills;
-    }
+    // Dota renews its multi-kill window after every kill. Older kills remain
+    // part of a live chain even when the entire fight lasts over 18 seconds.
+    // tick() expires that chain only after the latest kill's deadline.
+    this.chainKills = Math.min(this.chainKills + added, 5);
+    const highlightKills = this.chainKills;
     const sequence = this.sequence || this.beginSequence(timestamp);
-    if (this.game === 'dota2') {
-      sequence.expiresAt = timestamp + this.windowMs;
-      if (sequence.hadEvent && !sequence.closed) {
-        this.onSequenceActivity?.({
-          sequenceId: sequence.id,
-          game: this.game,
-          sequenceExpiresAt: sequence.expiresAt,
-        });
-      }
+    sequence.expiresAt = timestamp + this.windowMs;
+    if (sequence.hadEvent && !sequence.closed) {
+      this.onSequenceActivity?.({
+        sequenceId: sequence.id,
+        game: this.game,
+        sequenceExpiresAt: sequence.expiresAt,
+      });
     }
     const tier = Math.min(highlightKills, 5);
     const type = eventType(this.game, tier);
     if (!type || tier <= this.highestTier || sequence.closed) {
-      // Activity and clip triggers have different jobs. A first kill, or more
-      // kills after a closed CS2 Ace, remain visible without triggering a clip.
-      // Dota's first kill after Rampage starts a new group above. Emit per delta.
+      // Activity and clip triggers have different jobs. Dota's first kill
+      // starts a live chain without triggering a clip. Emit per delta.
       this.onPlayerActivity?.({
         id: randomUUID(),
         game: this.game,
@@ -342,7 +537,7 @@ export class GameEventDetector {
         timestamp,
         capture: false,
       });
-      return finish([]);
+      return [];
     }
     this.highestTier = tier;
     sequence.hadEvent = true;
@@ -358,11 +553,11 @@ export class GameEventDetector {
         sequenceKind: sequence.kind,
         sequenceExpiresAt: sequence.expiresAt,
         settleAt: sequence.expiresAt,
-        waitForClose: this.game === 'cs2',
-        sequenceClosed: tier === 5 || (this.game === 'cs2' && round.phase === 'over'),
+        waitForClose: false,
+        sequenceClosed: tier === 5,
       },
     ];
     if (tier === 5) this.closeSequence('max-tier', timestamp);
-    return finish(detected);
+    return detected;
   }
 }
