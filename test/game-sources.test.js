@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { listGameSources } from '../src/main/game-sources.js';
+import { listGameSources, listAllGameSources } from '../src/main/game-sources.js';
 
 test('enumeration requests only windows without thumbnail frames or icons', async () => {
   const gameWindow = {
@@ -105,4 +105,48 @@ test('invalid games are rejected before enumerating windows', async () => {
   };
   for (const game of [undefined, null, '', 'Dota 2', 'csgo', 'browser'])
     await assert.rejects(listGameSources(desktopCapturer, game), RangeError);
+});
+
+test('background discovery classifies both games with one enumeration and excludes monitors', async () => {
+  let calls = 0;
+  const desktopCapturer = {
+    async getSources(options) {
+      calls++;
+      assert.deepEqual(options, {
+        types: ['window'],
+        thumbnailSize: { width: 0, height: 0 },
+        fetchWindowIcons: false,
+      });
+      return [
+        {
+          id: 'window:1:0',
+          name: 'Dota 2',
+          get thumbnail() {
+            throw new Error('No frames');
+          },
+        },
+        { id: 'window:2:0', name: 'Counter-Strike 2' },
+        { id: 'screen:1:0', name: 'Dota 2' },
+        { id: 'window:3:0', name: 'CS2 - browser guide' },
+        null,
+      ];
+    },
+  };
+  assert.deepEqual(await listAllGameSources(desktopCapturer), [
+    { game: 'dota2', id: 'window:1:0', name: 'Dota 2' },
+    { game: 'cs2', id: 'window:2:0', name: 'Counter-Strike 2' },
+  ]);
+  assert.equal(calls, 1);
+});
+
+test('background discovery propagates failures without reporting all game windows closed', async () => {
+  const failure = new Error('Window discovery failed');
+  await assert.rejects(
+    listAllGameSources({
+      getSources: async () => {
+        throw failure;
+      },
+    }),
+    (error) => error === failure,
+  );
 });

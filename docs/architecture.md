@@ -1,4 +1,4 @@
-# Architecture — version 0.6.5
+# Architecture — version 1.0.0
 
 The interface and documentation use English; personal data, device names and existing labels keep their original language without migration.
 
@@ -10,9 +10,19 @@ The interface and documentation use English; personal data, device names and exi
 - When an explicit audio output is selected, a disposable Node process opens only that playback endpoint as a WASAPI loopback source. The `audify` addon runs in this process, separate from the main process and renderer. The service waits for confirmed helper exit before releasing the session; a shutdown failure retains ownership and blocks restart.
 - `src/core` contains settings, format selection and event detection independent of the interface. Application code remains JavaScript/JSX.
 
+## Background lifecycle
+
+The main process owns the tray, the single-instance lock, login registration, and `auto-capture.js`; the dashboard does not need to remain visible. Closing its window hides it, and tray actions restore it or coordinate pause/resume/exit. The capture host still owns the media session. Exit waits for capture cleanup and pending highlights rather than relying on a visible renderer.
+
+`startWithWindows` and `autoCaptureEnabled` are independent booleans defaulting to false. `login-startup.js` registers the packaged executable with `--background` for the current Windows user and reads the actual OS startup status. It does not register source/development runs or silently restore a choice disabled in Windows. The installed executable has a stable path; ZIP users must keep their extracted directory in place or reapply the preference after moving it.
+
+The automatic coordinator receives narrow list/start/stop/state callbacks. It serializes scans, filters supported game-window IDs, refuses ambiguous choices, respects capture/busy/shutdown state, and bounds retries. A manual stop pauses new automatic starts for that game session. Resume or the game window disappearing and reopening releases the pause. Turning automatic starts off does not stop an active recording. Starts use the same source validation, saved device preferences, worker, and engine as a manual capture; no monitor fallback or automatic media-quality change is added.
+
+Unit tests inject clocks, source lists, and start/stop operations. The hidden background smoke uses app-owned synthetic media, isolated settings, a real tray, and fake Windows login registration. Publication requires that smoke in Windows CI. These checks do not establish real login/installation behavior, physical-device quality, or game performance. The [release process](releases.md) describes packaging and publication guards.
+
 ## Sources and composition
 
-`source-refresh.js` shares one enumeration across simultaneous focus/visibility events and repeats the search for the current game if the selection changes during a request. The controller blocks searches during capture, preparation, camera testing, settings changes or integration work, and discards results that arrive after a state change. There is no background window polling. An authenticated CS2 connection without a capturable window receives explicit guidance to use Fullscreen Windowed; title filtering and the prohibition on monitor fallback remain in place.
+`source-refresh.js` shares one enumeration across simultaneous focus/visibility events and repeats the search for the current game if the selection changes during a request. The controller blocks dashboard searches during capture, preparation, camera testing, settings changes or integration work, and discards results that arrive after a state change. The separate opt-in automatic-capture coordinator can enumerate supported windows in the background. An authenticated CS2 connection without a capturable window receives explicit guidance to use Fullscreen Windowed; title filtering and the prohibition on monitor fallback remain in place.
 
 1. The user chooses a Dota/CS2 window. `getDisplayMedia` receives only the approved window; there is no silent fallback to a monitor. Microphone and webcam sources are opened separately through `getUserMedia`, according to preferences.
 2. With the webcam enabled, `video-frame-source.js` uses `MediaStreamTrackProcessor` on a cloned track from each source. The app retains at most the latest `VideoFrame` from each source, closes the previous frame when replacing it, and closes frames and clones on stop. The requested processor queue size is 1. Statistics use fixed-size counters without image history.

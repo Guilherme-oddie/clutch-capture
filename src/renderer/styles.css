@@ -672,6 +672,83 @@ h1 > span {
   border-radius: 10px;
   overflow: hidden;
 }
+.automation-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+  margin-bottom: 20px;
+}
+.automation-status > svg {
+  flex-shrink: 0;
+  color: #8d9c96;
+}
+.automation-status.phase-recording > svg,
+.automation-status.phase-waiting > svg {
+  color: var(--mint);
+}
+.automation-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.automation-copy h2 {
+  margin-bottom: 6px;
+  color: #a6b4ae;
+  font-size: 11px;
+}
+.automation-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.automation-copy p,
+.background-help,
+.background-tray-help,
+.startup-state,
+.automation-error {
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.automation-copy p {
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+.automation-copy .automation-error,
+.automation-error {
+  color: #f0c4ae;
+  margin-top: 8px;
+}
+.background-settings {
+  padding: 23px;
+  margin-bottom: 20px;
+}
+.background-settings > .section-title {
+  margin-bottom: 12px;
+}
+.background-help,
+.startup-state {
+  color: var(--text-muted);
+  margin-top: 10px;
+}
+.background-settings .setting-row {
+  margin-top: 17px;
+  padding-top: 17px;
+  border-top: 1px solid #2f3834;
+}
+.background-settings .setting-row strong {
+  font-size: 12px;
+}
+.background-settings .setting-row > div > span {
+  font-size: 11px;
+  line-height: 1.6;
+}
+.background-tray-help {
+  color: #bac9c0;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid #2f3834;
+}
 .preview-heading {
   display: flex;
   align-items: center;

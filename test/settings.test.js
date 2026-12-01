@@ -13,6 +13,8 @@ test('bounds buffer durations and ignores arbitrary settings', () => {
   assert.deepEqual(settings, {
     game: 'cs2',
     fps: 60,
+    startWithWindows: false,
+    autoCaptureEnabled: false,
     videoResolution: '1080p',
     gameExecutablePaths: { dota2: '', cs2: '' },
     videoEncoder: 'auto',
@@ -35,6 +37,38 @@ test('bounds buffer durations and ignores arbitrary settings', () => {
     webcamSize: 22,
     webcamMirror: true,
   });
+});
+
+test('Windows startup and automatic capture are independent, explicit opt-ins', () => {
+  const defaults = normalizeSettings();
+  assert.equal(defaults.startWithWindows, false);
+  assert.equal(defaults.autoCaptureEnabled, false);
+  for (const value of [undefined, null, 0, 1, 'true', 'false', {}, []]) {
+    const normalized = normalizeSettings({ startWithWindows: value, autoCaptureEnabled: value });
+    assert.equal(normalized.startWithWindows, false);
+    assert.equal(normalized.autoCaptureEnabled, false);
+  }
+  const startupOnly = normalizeSettings({ startWithWindows: true });
+  assert.equal(startupOnly.startWithWindows, true);
+  assert.equal(startupOnly.autoCaptureEnabled, false);
+  const automationOnly = normalizeSettings({ autoCaptureEnabled: true });
+  assert.equal(automationOnly.startWithWindows, false);
+  assert.equal(automationOnly.autoCaptureEnabled, true);
+  const saved = normalizeSettings({
+    game: 'cs2',
+    fps: 60,
+    videoResolution: '1080p',
+    webcamEnabled: true,
+    webcamQuality: 'hd',
+    micDeviceId: 'saved-microphone',
+    startWithWindows: true,
+    autoCaptureEnabled: true,
+  });
+  assert.deepEqual(
+    normalizeSettings(saved),
+    saved,
+    'persisted media and startup preferences survive normalization',
+  );
 });
 
 test('video resolution is explicit, bounded and preserves existing 1080p60 preferences', () => {

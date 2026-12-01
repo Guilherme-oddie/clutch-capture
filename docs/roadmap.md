@@ -14,6 +14,8 @@
 - [x] Single and batch deletion with confirmation and the Windows Recycle Bin.
 - [x] Library refresh to reconcile videos removed manually from disk.
 - [x] English interface, messages, documentation, and contributor guidance.
+- [x] Tray operation, independent opt-in Windows startup and automatic game-window capture, and pause/resume controls.
+- [x] A per-user NSIS installer, portable directory ZIP, and checksummed release workflow gated on a validated main version change.
 
 ## Evidence collected
 
@@ -45,7 +47,7 @@ Synthetic probes and short runs establish specific behaviors. They do not certif
 - [ ] Position the overlay on the game's monitor and make its placement adjustable.
 - [ ] Actual thumbnails, an integrated player, and clip organization.
 - [ ] Free-space checks and recovery of temporary files after crashes.
-- [ ] An installer, updates, and code signing.
+- [ ] Automatic updates and code signing.
 
 ## Future detection
 

@@ -1,0 +1,27 @@
+# Changelog
+
+## 1.0.0
+
+- Keep capture running in the tray when the dashboard is closed, with status, open, pause/resume, and exit actions.
+- Add separate opt-in **Start with Windows** and **Start capture automatically** preferences. Both are off by default; Windows startup opens the app in the tray for the current user.
+- Discover Dota 2 and CS2 windows for automatic capture with saved recording preferences. Ambiguous windows require a manual choice; a manual stop prevents immediate restart in the same game session.
+- Package a stable per-user Windows installer and an x64 portable directory ZIP, with a shared executable/tray icon. Installation does not launch the app; uninstall preserves settings and saved clips.
+- Build, test, package, verify bundled native dependencies, and stage checksummed release assets in Windows CI. Publish `v1.0.0` only from the validated version change merged into `main`, using the workflow's `GITHUB_TOKEN`.
+- Preserve the 0.6.8 late-CS2 fixes, existing capture quality, audio/video settings, and live-export pacing. No compositor or recording-quality change is included.
+
+See [1.0.0 release notes](docs/releases/v1.0.0.md) and [validation history](docs/validation.md) for scope and limits.
+
+## 0.6.8
+
+- Preserve higher CS2 kill tiers within the same logical round after briefly unavailable player data or a final round-counter transition.
+- Save a distinct higher-tier follow-up when an earlier CS2 highlight is already exporting or saved, while retaining that earlier clip and ignoring duplicate snapshots.
+- Cover both authenticated GSI-to-MP4 flows using isolated synthetic media and full decode checks.
+
+## 0.6.7
+
+- Pace highlight-export input at twice real time while capture is active to spread concurrent export work; keep the existing encoding quality and precise frame/audio timing.
+- Leave later jobs and encoder retries unrestricted once recording stops. An export already running keeps its original pacing.
+
+## Earlier versions
+
+The English interface, library refresh/batch deletion, independent capture process, WebGL compositor, H.264/AAC buffer path, fine export timestamps, and associated measurements are documented in [Validation](docs/validation.md). Historical evidence remains separate from current-release claims.

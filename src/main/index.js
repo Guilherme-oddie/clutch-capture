@@ -6,7 +6,10 @@ import {
   globalShortcut,
   ipcMain,
   Menu,
+  nativeImage,
+  Tray,
   powerSaveBlocker,
+  powerMonitor,
   screen,
   session,
   shell,
@@ -28,7 +31,9 @@ import { createGsiServer } from './gsi-server.js';
 import { CaptureEngine } from './capture-engine.js';
 import { createHighlightErrorReporter } from './highlight-errors.js';
 import { inspectGameInstallation, installGameIntegration } from './game-installation.js';
-import { listGameSources } from './game-sources.js';
+import { listGameSources, listAllGameSources } from './game-sources.js';
+import { createAutoCapture } from './auto-capture.js';
+import { createLoginStartup, BACKGROUND_ARGUMENT } from './login-startup.js';
 import { createClipLibrary } from './clip-library.js';
 import { createCaptureHost } from './capture-host.js';
 import { createSystemAudioCapture } from './system-audio-capture.js';
@@ -48,8 +53,16 @@ const indexURL = devURL || pathToFileURL(path.join(root, 'dist/index.html')).hre
 const captureSmoke = process.argv.includes('--capture-smoke-test');
 const webcamSmoke = process.argv.includes('--webcam-smoke-test');
 const workerSmoke = process.argv.includes('--worker-smoke-test');
-const smoke = process.argv.includes('--smoke-test') || captureSmoke || webcamSmoke || workerSmoke;
+const backgroundSmoke = process.argv.includes('--background-smoke-test');
+const smoke =
+  process.argv.includes('--smoke-test') ||
+  captureSmoke ||
+  webcamSmoke ||
+  workerSmoke ||
+  backgroundSmoke;
+const background = backgroundSmoke || (!smoke && process.argv.includes(BACKGROUND_ARGUMENT));
 app.setName('Clutch Capture');
+if (process.platform === 'win32') app.setAppUserModelId('com.clutchcapture.desktop');
 if (!smoke && !app.requestSingleInstanceLock()) app.exit(0);
 if (smoke) app.setPath('userData', path.join(os.tmpdir(), `clutch-smoke-${randomUUID()}`));
 let mainWindow, overlayWindow, engine, clipsDir, settingsFile, authToken;
@@ -59,6 +72,19 @@ let clips = [];
 let clipLibrary;
 let blocker = null;
 let closing = false;
+let closingPromise;
+let shutdownComplete = false;
+let foregroundRequested = !background;
+let tray;
+let traySignature = '';
+let autoCapture;
+let autoCaptureStatus = { phase: 'disabled', paused: false, error: '', game: null };
+let startupStatus = { supported: false, enabled: false, error: '' };
+let settingsMutation = false;
+let cameraPreviewActive = false;
+let backgroundSmokeSources = [];
+const powerBlocks = new Set();
+const loginStartup = createLoginStartup({ app, disabled: smoke });
 let statusTimer;
 let captureHost;
 let captureStarting = false;
@@ -179,6 +205,10 @@ function publicState() {
     appVersion: app.getVersion(),
     platform: process.platform,
     ...settings,
+    startWithWindows: startupStatus.supported ? startupStatus.enabled : settings.startWithWindows,
+    startup: startupStatus,
+    autoCapture: autoCaptureStatus,
+    ...(selectedSource ? { sourceId: selectedSource.id } : {}),
     ...engine?.getStatus(),
     busy:
       captureStarting ||
@@ -255,27 +285,164 @@ async function endCapture() {
   }
 }
 function requestClose() {
-  if (closing) return;
+  if (closingPromise) return closingPromise;
   closing = true;
-  void (async () => {
+  autoCapture?.dispose();
+  closingPromise = (async () => {
     try {
       await endCapture();
     } catch (error) {
       reportError(error);
     } finally {
       await captureHost?.destroy().catch(reportError);
+      await Promise.allSettled(gsiServers.map((server) => server.stop()));
+      await persistenceTail;
       stopBlocker();
+      tray?.destroy();
+      tray = null;
+      if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.destroy();
+      shutdownComplete = true;
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
       app.quit();
     }
   })();
+  return closingPromise;
 }
 function updateState() {
   send('app:state', publicState());
+  updateTray();
   if (!overlayWindow || overlayWindow.isDestroyed()) return;
   if (settings.overlayEnabled && engine?.getStatus().recording) {
     if (!overlayWindow.isVisible()) overlayWindow.showInactive();
   } else if (overlayWindow.isVisible()) overlayWindow.hide();
+}
+
+function showDashboard() {
+  foregroundRequested = true;
+  if (!mainWindow || mainWindow.isDestroyed() || closing) return;
+  startupStatus = loginStartup.getStatus();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  updateState();
+}
+
+async function pauseAutomation() {
+  autoCapture?.pause();
+  await endCapture();
+  updateState();
+  return publicState();
+}
+
+function resumeAutomation() {
+  autoCapture?.resume();
+  updateState();
+  return publicState();
+}
+
+function updateTray() {
+  if (!tray || tray.isDestroyed()) return;
+  const recording = engine?.getStatus().recording;
+  const labels = {
+    disabled: 'Automatic capture off',
+    waiting: 'Waiting for game',
+    starting: 'Starting capture',
+    recording: 'Recording',
+    paused: 'Automatic capture paused',
+    ambiguous: 'Choose a game window in Clutch Capture',
+    retrying: 'Retrying capture',
+    error: 'Capture needs attention',
+    stopping: 'Finishing capture',
+  };
+  const caption = recording
+    ? `Recording ${GAME_INFO[settings.game].name}`
+    : labels[autoCaptureStatus.phase] || 'Waiting for game';
+  const signature = JSON.stringify([
+    caption,
+    autoCaptureStatus.paused,
+    settings.autoCaptureEnabled,
+  ]);
+  if (signature === traySignature) return;
+  traySignature = signature;
+  tray.setToolTip(`Clutch Capture · ${caption}`);
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: caption, enabled: false },
+      { type: 'separator' },
+      { label: 'Open Clutch Capture', click: showDashboard },
+      {
+        label: 'Automatic capture',
+        type: 'checkbox',
+        checked: settings.autoCaptureEnabled,
+        click: (item) => void saveSettings({ autoCaptureEnabled: item.checked }).catch(reportError),
+      },
+      {
+        label: autoCaptureStatus.paused ? 'Resume automatic capture' : 'Pause and stop capture',
+        enabled: settings.autoCaptureEnabled || Boolean(recording),
+        click: () => {
+          if (autoCaptureStatus.paused) resumeAutomation();
+          else void pauseAutomation().catch(reportError);
+        },
+      },
+      { type: 'separator' },
+      { label: 'Exit', click: () => void requestClose().catch(reportError) },
+    ]),
+  );
+}
+
+async function createTray() {
+  const icon = nativeImage.createFromPath(
+    app.isPackaged
+      ? path.join(process.resourcesPath, 'tray.png')
+      : path.join(root, 'build', 'tray.png'),
+  );
+  if (icon.isEmpty()) throw new Error('The Clutch Capture tray icon is missing.');
+  tray = new Tray(icon);
+  tray.on('double-click', showDashboard);
+  updateTray();
+}
+
+async function beginCapture({ sourceId } = {}, automaticGame = null) {
+  if (closing || powerBlocks.size)
+    throw new Error('Capture is unavailable while Windows is locked or suspended.');
+  if (gameConfigurationMutation || settingsMutation)
+    throw new Error('Wait for configuration to finish before starting capture.');
+  if (cameraPreviewActive) throw new Error('Close the camera preview before starting capture.');
+  if (captureStarting || captureStopping || engine.isBusy() || captureHost.getPhase() !== 'idle')
+    throw new Error('A capture is already active or shutting down.');
+  if (typeof sourceId !== 'string') throw new Error('Select the game window.');
+  if (automaticGame && (!settings.autoCaptureEnabled || autoCaptureStatus.paused))
+    throw new Error('Automatic capture is paused.');
+  captureStarting = true;
+  const preparationGeneration = captureGeneration;
+  captureDiagnostics = null;
+  updateState();
+  try {
+    if (automaticGame && automaticGame !== settings.game) {
+      if (!GAME_INFO[automaticGame]) throw new Error('Invalid game.');
+      settings = normalizeSettings({ ...settings, game: automaticGame });
+      selectedSource = null;
+      await persistSettings();
+    }
+    if (
+      closing ||
+      powerBlocks.size ||
+      preparationGeneration !== captureGeneration ||
+      (automaticGame && (!settings.autoCaptureEnabled || autoCaptureStatus.paused))
+    )
+      throw new Error('Capture preparation was cancelled.');
+    const result = await captureHost.start({ ...settings, sourceId });
+    syncCapturePreview();
+    return { ...publicState(), notice: result?.notice || '' };
+  } catch (error) {
+    await captureHost.stop().catch(() => {});
+    await engine.stop();
+    stopBlocker();
+    throw error;
+  } finally {
+    captureStarting = false;
+    updateState();
+  }
 }
 function persistSettings() {
   const snapshot = JSON.stringify({ ...settings, authToken }, null, 2);
@@ -363,6 +530,8 @@ function handleCapture(channel, callback) {
   });
 }
 async function gameSources() {
+  if (backgroundSmoke)
+    return backgroundSmokeSources.filter((source) => source.game === settings.game);
   return listGameSources(desktopCapturer, settings.game);
 }
 function stopBlocker() {
@@ -383,37 +552,76 @@ function manualHighlight() {
   updateState();
   return event;
 }
+
+async function saveSettings(patch) {
+  if (closing) throw new Error('Clutch Capture is shutting down.');
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch))
+    throw new Error('Invalid configuration.');
+  if (settingsMutation) throw new Error('Wait for the previous settings change to finish.');
+  if (gameConfigurationMutation && ('game' in patch || 'gameExecutablePaths' in patch))
+    throw new Error(
+      'Wait for game configuration to finish before changing the game or executable.',
+    );
+  const liveSettings = new Set(['overlayEnabled', 'startWithWindows', 'autoCaptureEnabled']);
+  if (
+    (engine.isBusy() || captureStarting || captureStopping) &&
+    Object.keys(patch).some((key) => !liveSettings.has(key))
+  )
+    throw new Error('Stop capture before changing the game, audio or duration.');
+  settingsMutation = true;
+  const previous = settings;
+  const next = normalizeSettings({ ...settings, ...patch });
+  const changesStartup = 'startWithWindows' in patch;
+  try {
+    if (changesStartup) startupStatus = loginStartup.setEnabled(next.startWithWindows);
+    settings = next;
+    await persistSettings();
+    for (const game of ['dota2', 'cs2']) {
+      if (previous.gameExecutablePaths[game] !== settings.gameExecutablePaths[game]) {
+        invalidateInstallation(game);
+        gameInstallations.delete(game);
+      }
+    }
+    if (previous.game !== settings.game) selectedSource = null;
+    if (previous.autoCaptureEnabled !== settings.autoCaptureEnabled && settings.autoCaptureEnabled)
+      autoCapture?.resume();
+    else if (
+      settings.autoCaptureEnabled &&
+      !autoCaptureStatus.paused &&
+      Object.keys(patch).some((key) => !liveSettings.has(key) && key !== 'gameExecutablePaths')
+    )
+      autoCapture?.resume();
+    return publicState();
+  } catch (error) {
+    settings = previous;
+    if (changesStartup) {
+      try {
+        startupStatus = loginStartup.setEnabled(previous.startWithWindows);
+      } catch {
+        startupStatus = loginStartup.getStatus();
+      }
+    }
+    throw error;
+  } finally {
+    settingsMutation = false;
+    autoCapture?.wake();
+    updateState();
+  }
+}
+
 function installHandlers() {
   handle(
     'app:initial',
     () => publicState(),
     () => overlayState(publicState()),
   );
-  handle('app:settings', async (patch) => {
-    if (!patch || typeof patch !== 'object') throw new Error('Invalid configuration.');
-    if (gameConfigurationMutation && ('game' in patch || 'gameExecutablePaths' in patch))
-      throw new Error(
-        'Wait for game configuration to finish before changing the game or executable.',
-      );
-    if (
-      (engine.isBusy() || captureStarting || captureStopping) &&
-      Object.keys(patch).some((key) => key !== 'overlayEnabled')
-    ) {
-      throw new Error('Stop capture before changing the game, audio or duration.');
-    }
-    const oldGame = settings.game;
-    const oldExecutables = settings.gameExecutablePaths;
-    settings = normalizeSettings({ ...settings, ...patch });
-    for (const game of ['dota2', 'cs2']) {
-      if (oldExecutables[game] !== settings.gameExecutablePaths[game]) {
-        invalidateInstallation(game);
-        gameInstallations.delete(game);
-      }
-    }
-    if (oldGame !== settings.game) selectedSource = null;
-    await persistSettings();
-    updateState();
-    return publicState();
+  handle('app:settings', saveSettings);
+  handle('automation:pause', pauseAutomation);
+  handle('automation:resume', resumeAutomation);
+  handle('camera:preview-active', (active) => {
+    cameraPreviewActive = active === true;
+    autoCapture?.wake();
+    return true;
   });
   handle('game:inspect', () => integrationAction(() => inspectInstallation(settings.game)));
   handle('game:install', () =>
@@ -471,30 +679,11 @@ function installHandlers() {
   handle('clips:delete', (id) => clipLibrary.deleteOne(id));
   handle('clips:delete-many', (ids) => clipLibrary.deleteMany(ids));
   handle('clips:refresh', () => clipLibrary.refresh());
-  handle('capture:begin', async ({ sourceId } = {}) => {
-    if (gameConfigurationMutation)
-      throw new Error('Wait for game configuration to finish before starting capture.');
-    if (captureStarting || captureStopping || engine.isBusy() || captureHost.getPhase() !== 'idle')
-      throw new Error('A capture is already active or shutting down.');
-    if (typeof sourceId !== 'string') throw new Error('Select the game window.');
-    captureStarting = true;
-    captureDiagnostics = null;
-    updateState();
-    try {
-      const result = await captureHost.start({ ...settings, sourceId });
-      syncCapturePreview();
-      return { ...publicState(), notice: result?.notice || '' };
-    } catch (error) {
-      await captureHost.stop().catch(() => {});
-      await engine.stop();
-      stopBlocker();
-      throw error;
-    } finally {
-      captureStarting = false;
-      updateState();
-    }
+  handle('capture:begin', (options) => beginCapture(options));
+  handle('capture:end', async () => {
+    autoCapture?.pause();
+    return endCapture();
   });
-  handle('capture:end', endCapture);
   handle('capture:preview-enabled', (enabled) => {
     previewRequested = enabled === true;
     return syncCapturePreview();
@@ -704,15 +893,7 @@ function installHandlers() {
   });
   handle('app:close-ready', async () => {
     if (!closing) return;
-    try {
-      await endCapture();
-      await captureHost?.destroy();
-    } catch (error) {
-      reportError(error);
-    }
-    stopBlocker();
-    mainWindow.destroy();
-    app.quit();
+    await requestClose();
   });
 }
 function secureWindow(win) {
@@ -744,7 +925,7 @@ async function createWindows() {
       secureWindow(win);
       return win;
     },
-    url: `${indexURL}?capture-worker=1${workerSmoke ? '&synthetic-capture=1' : ''}`,
+    url: `${indexURL}?capture-worker=1${workerSmoke || backgroundSmoke ? '&synthetic-capture=1' : ''}`,
     onUnexpectedClose: (error) => {
       reportError(error);
       return endCapture().catch(reportError);
@@ -769,6 +950,12 @@ async function createWindows() {
   });
   for (const event of ['show', 'restore']) mainWindow.on(event, updateState);
   mainWindow.on('close', (event) => {
+    if (!closing && tray && !tray.isDestroyed()) {
+      event.preventDefault();
+      mainWindow.hide();
+      syncCapturePreview();
+      return;
+    }
     if (
       engine.isBusy() ||
       captureStarting ||
@@ -780,9 +967,7 @@ async function createWindows() {
     }
   });
   mainWindow.on('closed', () => {
-    if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.destroy();
-    void captureHost.destroy().catch(reportError);
-    app.quit();
+    if (!closing) void requestClose().catch(reportError);
   });
   mainWindow.webContents.on('render-process-gone', async () => {
     try {
@@ -793,7 +978,7 @@ async function createWindows() {
     stopBlocker();
   });
   mainWindow.once('ready-to-show', () => {
-    if (!smoke) mainWindow.show();
+    if (!smoke && foregroundRequested) mainWindow.show();
   });
   for (const event of ['show', 'hide', 'focus', 'blur', 'minimize', 'restore'])
     mainWindow.on(event, syncCapturePreview);
@@ -850,6 +1035,7 @@ async function createWindows() {
       callback({});
     }
   });
+  if (!smoke || backgroundSmoke) await createTray();
   await Promise.all([mainWindow.loadURL(indexURL), overlayWindow.loadURL(`${indexURL}?overlay=1`)]);
 }
 async function startGsi() {
@@ -875,6 +1061,7 @@ async function startGsi() {
         updateState();
       },
       onPayload: (payload) => {
+        autoCapture?.wake();
         const detected = detectors.get(game).ingest(payload);
         for (const event of detected) {
           events = [event, ...events].slice(0, 50);
@@ -913,6 +1100,8 @@ app
   .whenReady()
   .then(async () => {
     await loadSettings();
+    startupStatus = loginStartup.getStatus();
+    if (startupStatus.supported) settings.startWithWindows = startupStatus.enabled;
     const ffmpegPath = ffmpegStatic.replace('app.asar', 'app.asar.unpacked');
     engine = new CaptureEngine({
       ffmpegPath,
@@ -937,7 +1126,107 @@ app
     installHandlers();
     await createWindows();
     await startGsi();
-    if (!smoke) {
+    if (!smoke || backgroundSmoke) {
+      autoCapture = createAutoCapture({
+        listSources: () =>
+          backgroundSmoke ? backgroundSmokeSources : listAllGameSources(desktopCapturer),
+        getState: () => {
+          const recording = Boolean(engine.getStatus().recording);
+          return {
+            enabled: settings.autoCaptureEnabled,
+            busy:
+              captureStarting ||
+              captureStopping ||
+              (!recording && (engine.isBusy() || captureHost.getPhase() !== 'idle')),
+            recording,
+            game: settings.game,
+            sourceId: selectedSource?.id || null,
+            blocked:
+              closing ||
+              settingsMutation ||
+              cameraPreviewActive ||
+              gameConfigurationMutation ||
+              integrationOperations > 0 ||
+              powerBlocks.size > 0,
+          };
+        },
+        start: ({ game, sourceId }) => beginCapture({ sourceId }, game),
+        stop: endCapture,
+        onChange: (value) => {
+          autoCaptureStatus = value;
+          updateState();
+        },
+        onError: (error) => {
+          const message = error.message || String(error);
+          send('app:notice', `Automatic capture: ${message}`);
+          console.warn('[Clutch automatic capture]', message);
+        },
+      });
+      autoCapture.start();
+      const blockCapture = (reason) => {
+        powerBlocks.add(reason);
+        autoCapture.wake();
+        void endCapture().catch(reportError);
+      };
+      const unblockCapture = (reason) => {
+        powerBlocks.delete(reason);
+        if (!powerBlocks.size && !autoCaptureStatus.paused) autoCapture.resume();
+        else autoCapture.wake();
+      };
+      powerMonitor.on('suspend', () => blockCapture('suspend'));
+      powerMonitor.on('resume', () => unblockCapture('suspend'));
+      powerMonitor.on('lock-screen', () => blockCapture('lock'));
+      powerMonitor.on('unlock-screen', () => unblockCapture('lock'));
+    }
+    if (backgroundSmoke) {
+      const { runBackgroundSmoke } = await import('./background-smoke.js');
+      try {
+        const report = await runBackgroundSmoke({
+          app,
+          mainWindow,
+          overlayWindow,
+          getTray: () => tray,
+          autoCapture,
+          engine,
+          captureHost,
+          getState: publicState,
+          setSources: (sources) => {
+            backgroundSmokeSources = sources;
+            autoCapture.wake();
+          },
+          getSources: () => backgroundSmokeSources,
+          configure: async (patch) => {
+            settings = normalizeSettings({ ...settings, ...patch });
+            await persistSettings();
+            autoCapture.wake();
+            updateState();
+          },
+          beginManual: (options) => beginCapture(options),
+          stopManual: async () => {
+            autoCapture.pause();
+            return endCapture();
+          },
+          pauseAutomation,
+          resumeAutomation,
+          ffmpegPath,
+        });
+        console.log('CLUTCH_BACKGROUND_SMOKE', JSON.stringify(report));
+        await writeFile(
+          path.join(app.getPath('userData'), 'background-smoke.json'),
+          JSON.stringify(report, null, 2),
+        );
+        console.log(
+          'CLUTCH_BACKGROUND_SMOKE_REPORT',
+          path.join(app.getPath('userData'), 'background-smoke.json'),
+        );
+        await requestClose();
+      } catch (error) {
+        console.error('CLUTCH_BACKGROUND_SMOKE_FAILED', error);
+        autoCapture.dispose();
+        await endCapture().catch(() => {});
+        app.exit(1);
+      }
+    } else if (!smoke) {
       for (const [key, callback] of [
         [
           'CommandOrControl+Shift+F8',
@@ -1028,27 +1317,22 @@ app
     console.error(error);
     app.exit(1);
   });
-app.on('window-all-closed', () => app.quit());
-app.on('second-instance', () => {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
+app.on('window-all-closed', () => {
+  if (!tray || closing) app.quit();
+});
+app.on('second-instance', (_event, argv) => {
+  if (argv.includes(BACKGROUND_ARGUMENT)) return;
+  showDashboard();
 });
 app.on('before-quit', (event) => {
-  if (
-    (engine?.isBusy() ||
-      captureStarting ||
-      captureStopping ||
-      !['idle', 'destroyed'].includes(captureHost?.getPhase() || 'idle')) &&
-    mainWindow &&
-    !mainWindow.isDestroyed()
-  ) {
+  if (!shutdownComplete && engine && !smoke) {
     event.preventDefault();
-    requestClose();
+    void requestClose().catch(reportError);
   }
 });
 app.on('will-quit', () => {
+  autoCapture?.dispose();
+  tray?.destroy();
   clearInterval(statusTimer);
   globalShortcut.unregisterAll();
   stopBlocker();

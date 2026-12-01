@@ -1,0 +1,357 @@
+import { execFile } from 'node:child_process';
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+/** Run the real tray/controller/worker lifecycle with isolated synthetic game windows. */
+export async function runBackgroundSmoke({
+  app,
+  mainWindow,
+  overlayWindow,
+  getTray,
+  autoCapture,
+  engine,
+  captureHost,
+  getState,
+  setSources,
+  getSources,
+  configure,
+  beginManual,
+  stopManual,
+  pauseAutomation,
+  resumeAutomation,
+  ffmpegPath,
+}) {
+  const startedAt = Date.now();
+  const deadline = startedAt + 110_000;
+  const checks = [];
+  const releases = [];
+  const workers = new Set();
+  const visibilityEvents = [];
+  const listeners = [];
+  let stage = 'initial';
+  const cs2 = { id: 'synthetic-background-cs2', game: 'cs2', name: 'Counter-Strike 2' };
+  const dota = { id: 'synthetic-background-dota', game: 'dota2', name: 'Dota 2' };
+  const userData = app.getPath('userData');
+  assert(
+    process.argv.includes('--background-smoke-test') &&
+      path.basename(userData).startsWith('clutch-smoke-'),
+    'Background validation requires the explicit smoke flag and isolated user data.',
+  );
+
+  const observeWindow = (window, label) => {
+    for (const event of ['show', 'focus']) {
+      const listener = () => visibilityEvents.push(`${label}:${event}`);
+      window.on(event, listener);
+      listeners.push(() => window.removeListener(event, listener));
+    }
+  };
+  observeWindow(mainWindow, 'dashboard');
+  observeWindow(overlayWindow, 'overlay');
+  const hidden = () => {
+    const worker = captureHost.getWindow();
+    if (worker && !workers.has(worker)) {
+      workers.add(worker);
+      observeWindow(worker, `worker-${workers.size}`);
+    }
+    for (const window of [mainWindow, overlayWindow, worker].filter(Boolean)) {
+      assert(!window.isDestroyed(), `A required window was destroyed during ${stage}.`);
+      assert(
+        !window.isVisible() && !window.isFocused(),
+        `A window became visible or focused during ${stage}.`,
+      );
+    }
+    assert(
+      !visibilityEvents.length,
+      `Background validation showed a window: ${visibilityEvents.join(', ')}.`,
+    );
+    assert(getTray() && !getTray().isDestroyed(), 'The background tray was not available.');
+  };
+  const bounded = async (operation, message, timeoutMs = 20_000) => {
+    let timer;
+    try {
+      return await Promise.race([
+        Promise.resolve(operation),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(message)),
+            Math.max(1, Math.min(timeoutMs, deadline - Date.now())),
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const until = async (predicate, message, timeoutMs = 20_000) => {
+    const stopAt = Math.min(deadline, Date.now() + timeoutMs);
+    do {
+      hidden();
+      if (predicate()) return;
+      await wait(100);
+    } while (Date.now() < stopAt);
+    throw new Error(`${message} (${stage}; ${JSON.stringify(getState().autoCapture)})`);
+  };
+  const hold = async (ms, predicate, message) => {
+    const stopAt = Date.now() + ms;
+    while (Date.now() < stopAt) {
+      hidden();
+      assert(Date.now() < deadline && predicate(), message);
+      await wait(100);
+    }
+  };
+  const idle = () =>
+    !getState().recording &&
+    !getState().busy &&
+    !engine.isBusy() &&
+    captureHost.getPhase() === 'idle';
+  const recording = (game) =>
+    getState().recording &&
+    !getState().busy &&
+    getState().game === game &&
+    captureHost.getPhase() === 'running';
+  const inputs = async () => {
+    const worker = captureHost.getWindow();
+    assert(worker && !worker.isVisible(), 'The hidden capture worker is missing.');
+    const input = await bounded(
+      worker.webContents.executeJavaScript('window.clutchSyntheticCapture.getStatus()'),
+      'Synthetic inputs did not respond.',
+    );
+    assert(
+      input.synthetic &&
+        input.hardwareRequests === 0 &&
+        input.sourceCount === 1 &&
+        input.liveTracks === 1,
+      'Capture opened inputs beyond the synthetic game video.',
+    );
+    assert(
+      input.requests.length === 1 &&
+        input.requests[0].api === 'display' &&
+        !input.requests[0].constraints.audio,
+      'Capture requested camera, microphone or system audio.',
+    );
+    assert(
+      input.tracks.every((track) => track.source === 'game' && track.kind === 'video'),
+      'Unexpected synthetic capture tracks were active.',
+    );
+    return worker;
+  };
+  const originalStop = engine.stop;
+  engine.stop = async function (...args) {
+    const worker = captureHost.getWindow();
+    if (worker && !worker.isDestroyed()) {
+      const input = await bounded(
+        worker.webContents.executeJavaScript('window.clutchSyntheticCapture.getStatus()'),
+        'Synthetic release check did not respond.',
+      );
+      assert(
+        input.sourceCount === 1 && input.liveTracks === 0 && input.releasedSources === 1,
+        'Backend finalization began before releasing the synthetic source.',
+      );
+      releases.push({
+        stage,
+        sourceCount: input.sourceCount,
+        liveTracks: input.liveTracks,
+        releasedSources: input.releasedSources,
+      });
+    }
+    return originalStop.apply(this, args);
+  };
+  try {
+    hidden();
+    assert(
+      idle() && !getState().startWithWindows && !getState().autoCaptureEnabled,
+      'Background options did not start as independent opt-ins.',
+    );
+    checks.push('isolated-opt-in-defaults', 'real-tray-all-windows-hidden');
+    await bounded(
+      configure({
+        autoCaptureEnabled: false,
+        startWithWindows: false,
+        game: 'dota2',
+        videoResolution: '720p',
+        fps: 30,
+        videoEncoder: 'software',
+        preSeconds: 5,
+        postSeconds: 5,
+        micEnabled: false,
+        webcamEnabled: false,
+        systemAudioEnabled: false,
+        overlayEnabled: false,
+      }),
+      'Synthetic settings were not saved.',
+    );
+    setSources([cs2]);
+    assert(getSources()[0]?.id === cs2.id, 'The isolated game window fixture was not installed.');
+    await hold(400, idle, 'Capture started before automatic capture was enabled.');
+
+    stage = 'preview-blocks-start';
+    await bounded(
+      mainWindow.webContents.executeJavaScript('window.clutch.reportCameraPreviewActive(true)'),
+      'The synthetic preview lease was not accepted.',
+    );
+    await bounded(configure({ autoCaptureEnabled: true }), 'Automatic capture was not enabled.');
+    await hold(3500, idle, 'Automatic capture started while the preview lease was active.');
+    let manualBlocked = false;
+    try {
+      await bounded(beginManual({ sourceId: cs2.id }), 'The blocked manual start did not respond.');
+    } catch (error) {
+      manualBlocked = /camera preview/i.test(error.message);
+    }
+    assert(manualBlocked && idle(), 'A preview lease did not block manual capture preparation.');
+    await bounded(
+      mainWindow.webContents.executeJavaScript('window.clutch.reportCameraPreviewActive(false)'),
+      'The synthetic preview lease was not released.',
+    );
+    checks.push('preview-lease-blocks-automatic-start', 'preview-lease-blocks-manual-start');
+
+    stage = 'already-open-cs2';
+    await until(() => recording('cs2'), 'The already-open CS2 window did not start capture.');
+    const firstWorker = await inputs();
+    checks.push(
+      'already-open-game-auto-starts',
+      'cross-game-selection-uses-cs2',
+      'synthetic-game-only-no-hardware',
+    );
+    mainWindow.close();
+    await hold(
+      300,
+      () => recording('cs2') && captureHost.getWindow() === firstWorker,
+      'Closing the dashboard interrupted capture.',
+    );
+    app.emit('second-instance', {}, ['Clutch Capture.exe', '--background']);
+    await hold(300, () => recording('cs2'), 'A background second instance interrupted capture.');
+    checks.push('x-hides-to-tray-without-stopping', 'background-second-instance-stays-hidden');
+
+    stage = 'hidden-export';
+    await until(
+      () => engine.getStatus().bufferSeconds >= 5,
+      'The hidden worker did not build its video buffer.',
+      15_000,
+    );
+    const mark = engine.trigger({
+      game: 'cs2',
+      label: 'Synthetic background lifecycle',
+      timestamp: Date.now(),
+    });
+    await until(
+      () =>
+        getState().clips.some((clip) => clip.id === mark.id) &&
+        engine.getStatus().pendingCount === 0,
+      'The hidden worker did not save its synthetic highlight.',
+      30_000,
+    );
+    const clip = getState().clips.find((entry) => entry.id === mark.id);
+    assert(
+      path.dirname(clip.path) === path.join(userData, 'clips') &&
+        (await stat(clip.path)).size > 1000,
+      'The synthetic highlight is missing or outside the isolated library.',
+    );
+    const metadata = JSON.parse(await readFile(clip.path.replace(/\.mp4$/, '.json'), 'utf8'));
+    assert(
+      metadata.id === clip.id && clip.durationSeconds >= 9.5 && clip.durationSeconds <= 10.5,
+      'The hidden highlight metadata or duration is incorrect.',
+    );
+    const decoded = await bounded(
+      execFileAsync(
+        ffmpegPath,
+        ['-hide_banner', '-nostats', '-i', clip.path, '-map', '0:v:0', '-an', '-f', 'null', '-'],
+        { windowsHide: true, timeout: 15_000, maxBuffer: 2 * 1024 * 1024 },
+      ),
+      'The synthetic MP4 did not decode.',
+      16_000,
+    );
+    const inputMetadata = decoded.stderr.split('Output #')[0];
+    assert(
+      /Video: h264[^\r\n]*\b1280x720\b/.test(inputMetadata) && !/Audio:/.test(inputMetadata),
+      'The hidden export did not preserve 720p video with audio disabled.',
+    );
+    checks.push(
+      'hidden-worker-produces-buffer',
+      'hidden-highlight-h264-720p-decodes',
+      'disabled-audio-absent-from-mp4',
+    );
+
+    stage = 'manual-stop';
+    await bounded(stopManual(), 'Manual Stop did not finish capture.');
+    await until(idle, 'Manual Stop did not release the worker.');
+    assert(getState().autoCapture.paused, 'Manual Stop did not pause automation.');
+    await hold(
+      3500,
+      () => idle() && getState().autoCapture.paused,
+      'Manual Stop immediately restarted automatic capture.',
+    );
+    checks.push('manual-stop-pauses-automation', 'no-immediate-automatic-restart');
+
+    stage = 'manual-start-while-paused';
+    await bounded(
+      beginManual({ sourceId: cs2.id }),
+      'Manual capture was blocked while automation was paused.',
+    );
+    await until(() => recording('cs2'), 'Manual capture did not start.');
+    await inputs();
+    await bounded(pauseAutomation(), 'Pause did not stop the manual capture.');
+    await until(idle, 'Pause did not release the manual worker.');
+    checks.push('manual-start-remains-available', 'pause-action-stops-active-capture');
+
+    stage = 'explicit-resume';
+    await bounded(resumeAutomation(), 'Resume did not arm automatic capture.');
+    await until(() => recording('cs2'), 'Explicit Resume did not restart automatic capture.');
+    assert((await inputs()) !== firstWorker, 'Resume reused the disposed capture worker.');
+    checks.push('explicit-resume-restarts-capture');
+
+    stage = 'switch-to-dota';
+    setSources([]);
+    await until(idle, 'Closing CS2 did not stop and release its capture.');
+    setSources([dota]);
+    await until(() => recording('dota2'), 'Opening Dota 2 did not select and capture its window.');
+    await inputs();
+    checks.push('source-disappearance-stops-and-releases', 'reopened-other-game-auto-starts');
+
+    stage = 'reopen-after-disappearance';
+    setSources([]);
+    await until(idle, 'Closing Dota 2 did not release its worker.');
+    await hold(1200, idle, 'Capture restarted with no game windows.');
+    setSources([cs2]);
+    await until(() => recording('cs2'), 'Reopening CS2 did not restart automatic capture.');
+    await inputs();
+    await bounded(pauseAutomation(), 'The final Pause did not finish capture.');
+    await until(idle, 'The final worker was not released.');
+    await bounded(configure({ autoCaptureEnabled: false }), 'Automatic capture was not disabled.');
+    setSources([]);
+    assert(
+      releases.length >= 5 && workers.size >= 5,
+      'The lifecycle did not create and release each independent worker.',
+    );
+    hidden();
+    checks.push(
+      'game-reopen-resumes-automation',
+      'all-sources-released-before-finalization',
+      'all-workers-disposed',
+      'no-window-show-or-focus-events',
+    );
+    return {
+      checks,
+      elapsedMs: Date.now() - startedAt,
+      workerCount: workers.size,
+      releases,
+      visibilityEvents,
+      highlight: {
+        game: clip.game,
+        width: 1280,
+        height: 720,
+        durationSeconds: clip.durationSeconds,
+        audio: false,
+      },
+    };
+  } finally {
+    engine.stop = originalStop;
+    for (const remove of listeners) remove();
+  }
+}
