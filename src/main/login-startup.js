@@ -1,7 +1,6 @@
 import path from 'node:path';
 
 export const BACKGROUND_ARGUMENT = '--background';
-const STARTUP_NAME = 'ClutchCapture';
 
 /** Register only the current user's application, never an unpacking temp executable. */
 export function createLoginStartup({
@@ -35,7 +34,9 @@ export function createLoginStartup({
   function setEnabled(enabled) {
     if (!supported) throw new Error('Windows startup is available in the packaged Windows app.');
     try {
-      app.setLoginItemSettings({ ...options, name: STARTUP_NAME, openAtLogin: enabled === true });
+      // Electron's getter reads the AppUserModelID entry. Use that same default
+      // in the setter rather than a custom registry name the getter cannot see.
+      app.setLoginItemSettings({ ...options, openAtLogin: enabled === true });
       lastError = '';
       const status = getStatus();
       if (status.error || status.enabled !== (enabled === true))

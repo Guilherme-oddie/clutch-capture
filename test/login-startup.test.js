@@ -38,7 +38,6 @@ test('startup is opt-in, uses an exact path and background argument, and can be 
   assert.deepEqual(writes[0], {
     path: 'C:\\Users\\Test User\\Apps\\Clutch Capture.exe',
     args: ['--background'],
-    name: 'ClutchCapture',
     openAtLogin: true,
   });
   assert.deepEqual(reads.at(-1), { path: writes[0].path, args: writes[0].args });
@@ -52,6 +51,35 @@ test('uses the original portable executable instead of its extracted temporary e
   });
   startup.setEnabled(true);
   assert.equal(writes[0].path, 'D:\\Apps\\Clutch Capture Portable.exe');
+});
+
+test('registration uses the AppUserModelID entry read by Electron rather than a custom name', () => {
+  const appId = 'com.clutchcapture.desktop';
+  const entries = new Map();
+  const app = {
+    isPackaged: true,
+    setLoginItemSettings(options) {
+      const key = options.name || appId;
+      if (options.openAtLogin) entries.set(key, options);
+      else entries.delete(key);
+    },
+    getLoginItemSettings(options) {
+      const entry = entries.get(appId);
+      return {
+        openAtLogin: Boolean(
+          entry && entry.path === options.path && entry.args.join(' ') === options.args.join(' '),
+        ),
+        executableWillLaunchAtLogin: [...entries.values()].some(
+          (value) => value.path === options.path,
+        ),
+      };
+    },
+  };
+  const { startup } = fixture({ app });
+  assert.equal(startup.setEnabled(true).enabled, true);
+  assert.deepEqual([...entries.keys()], [appId]);
+  assert.equal(startup.setEnabled(false).enabled, false);
+  assert.equal(entries.size, 0);
 });
 
 test('reading respects Windows-disabled startup without registering it again', () => {

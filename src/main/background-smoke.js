@@ -205,7 +205,6 @@ export async function runBackgroundSmoke({
         app.setLoginItemSettings({
           path: executable,
           args: [BACKGROUND_ARGUMENT],
-          name: 'ClutchCapture',
           openAtLogin: false,
         });
       }

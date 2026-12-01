@@ -63,7 +63,7 @@ function state() {
       `$ErrorActionPreference = 'Stop'
        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Run')
        $value = $null
-       try { if ($key) { $value = $key.GetValue('ClutchCapture', $null) } } finally { if ($key) { $key.Dispose() } }
+       try { if ($key) { $value = $key.GetValue('com.clutchcapture.desktop', $null) } } finally { if ($key) { $key.Dispose() } }
        $apps = @(Get-Process -Name ClutchCapture -ErrorAction SilentlyContinue | ForEach-Object { @{ pid = $_.Id; path = $_.Path } })
        @{ runValue = $value; processes = $apps } | ConvertTo-Json -Compress -Depth 4`,
     ]),
@@ -210,7 +210,7 @@ function rejectLinks(directory) {
       'add',
       runKey,
       '/v',
-      'ClutchCapture',
+      'com.clutchcapture.desktop',
       '/t',
       'REG_SZ',
       '/d',
@@ -263,7 +263,7 @@ function rejectLinks(directory) {
         const current = state().runValue;
         if (current === null) return;
         assert.equal(current, startupValue, 'Refuse to remove an unowned startup value.');
-        command(reg, ['delete', runKey, '/v', 'ClutchCapture', '/f', '/reg:64']);
+        command(reg, ['delete', runKey, '/v', 'com.clutchcapture.desktop', '/f', '/reg:64']);
       });
     if (ownsInstallation && fs.existsSync(installDirectory))
       cleanup(() => {

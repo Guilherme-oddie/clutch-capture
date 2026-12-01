@@ -5,6 +5,6 @@
 
 !macro customUnInstall
   ${ifNot} ${isUpdated}
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ClutchCapture"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "com.clutchcapture.desktop"
   ${endIf}
 !macroend
