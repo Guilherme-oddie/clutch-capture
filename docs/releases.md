@@ -15,7 +15,7 @@ The one-click installer is explicitly per-user, requests no administrator elevat
 The `Windows release` workflow runs on pull requests to `main` and pushes to `main`. A fresh Windows checkout uses the exact event SHA and contains repository sources plus dependencies installed with `npm ci`; local settings, user videos, exported GSI configuration, and work directories are excluded. It runs:
 
 1. `npm run check` and `npm test`.
-2. `npm run test:background`, using an isolated hidden Electron instance with synthetic sources, fake login registration, and no physical input devices.
+2. `npm run test:background`, using an isolated hidden Electron instance with synthetic sources and no physical input devices. Ordinary source-mode smoke runs keep Windows startup changes disabled; disposable Windows CI additionally registers, reads, and removes a fixture through Electron's native current-user login API. The fixture is never launched, and an interactive Windows sign-in is not tested.
 3. `npm run dist:win`, including the production interface build and both Windows packages.
 4. A silent installer/update/uninstall round trip on the disposable GitHub-hosted Windows runner. It checks the stable per-user path, installed executable/ASAR/tray/native hashes, no automatic app launch, startup-entry preservation on update/removal on uninstall, and preservation of isolated user data. Pre-existing installation/data/startup entries cause a failure; cleanup touches only this test's paths and registry value. The helper refuses to run outside a GitHub-hosted Windows Actions environment and is never run locally.
 5. Packaged version, native-binary, source-SHA, clean-tracked-tree, and resource checks.
