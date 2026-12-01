@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld(
   Object.freeze({
     getInitialState: invoke('app:initial'),
     saveSettings: invoke('app:settings'),
+    resumeAutomation: invoke('automation:resume'),
+    pauseAutomation: invoke('automation:pause'),
+    reportCameraPreviewActive: invoke('camera:preview-active'),
     getSources: invoke('capture:sources'),
     getSystemAudioDevices: invoke('audio:devices'),
     startSystemAudio: invoke('audio:start'),

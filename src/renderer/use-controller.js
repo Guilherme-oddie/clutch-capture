@@ -36,6 +36,9 @@ const initialState = {
   cameraPreviewBusy: false,
   cameraPreviewActive: false,
   settingsBusy: false,
+  startup: { supported: false, enabled: false, error: '' },
+  autoCapture: { phase: 'disabled', paused: false, error: '', game: null },
+  automationBusy: false,
   setupInfo: GAME_INFO.dota2,
 };
 
@@ -45,10 +48,12 @@ export function useController() {
   current.current = state;
   const capture = useRef(null);
   const cameraPreview = useRef(null);
+  const cameraPreviewLeases = useRef(new Set());
   const stopCameraPreviewRef = useRef(null);
   const pendingSettings = useRef(0);
   const integrationPending = useRef(false);
   const libraryPending = useRef(false);
+  const automationPending = useRef(false);
   const sourceRequest = useRef(0);
   const sourceRefresh = useRef(null);
   const stopRef = useRef(null);
@@ -68,6 +73,8 @@ export function useController() {
     bridge.getInitialState().then(patch).catch(fail);
     const unsubscribers = [
       bridge.onState((value) => {
+        if ((value.recording || value.busy) && cameraPreview.current)
+          stopCameraPreviewRef.current?.();
         patch(value);
         if (!value.recording && !value.busy) {
           capture.current = null;
@@ -85,6 +92,14 @@ export function useController() {
       stopCameraPreviewRef.current?.();
       void stopRef.current?.();
     };
+  }, []);
+
+  useEffect(() => {
+    const hidden = () => {
+      if (document.hidden && cameraPreview.current) stopCameraPreviewRef.current?.();
+    };
+    document.addEventListener('visibilitychange', hidden);
+    return () => document.removeEventListener('visibilitychange', hidden);
   }, []);
 
   const canRefreshSources = () =>
@@ -239,12 +254,21 @@ export function useController() {
     return () => navigator.mediaDevices.removeEventListener('devicechange', changed);
   }, []);
 
+  function reportCameraPreviewActivity() {
+    return Promise.resolve(
+      bridge?.reportCameraPreviewActive?.(cameraPreviewLeases.current.size > 0),
+    );
+  }
+
   function stopCameraPreview() {
     const active = cameraPreview.current;
     cameraPreview.current = null;
     if (active) {
       active.cancelled = true;
       active.stream?.getTracks().forEach((track) => track.stop());
+      // A canceled request can still open a device when its permission prompt resolves.
+      if (!active.acquiring) cameraPreviewLeases.current.delete(active);
+      void reportCameraPreviewActivity().catch(() => {});
     }
     patch({
       cameraPreviewStream: null,
@@ -275,6 +299,7 @@ export function useController() {
       capture.current ||
       current.current.recording ||
       current.current.busy ||
+      document.hidden ||
       current.current.integrationBusy ||
       pendingSettings.current ||
       cameraPreview.current
@@ -282,13 +307,17 @@ export function useController() {
       return;
     const active = {
       cancelled: false,
+      acquiring: true,
       stream: null,
       requestedDeviceId: current.current.webcamDeviceId,
       requestedQuality: current.current.webcamQuality,
     };
     cameraPreview.current = active;
+    cameraPreviewLeases.current.add(active);
     patch({ cameraPreviewBusy: true, error: '' });
     try {
+      await reportCameraPreviewActivity();
+      if (active.cancelled || cameraPreview.current !== active) return;
       active.stream = await requestCamera(current.current);
       if (
         active.cancelled ||
@@ -323,13 +352,20 @@ export function useController() {
         stopCameraPreview();
         fail(error);
       }
+    } finally {
+      active.acquiring = false;
+      if (active.cancelled || cameraPreview.current !== active || !active.stream)
+        cameraPreviewLeases.current.delete(active);
+      void reportCameraPreviewActivity().catch(() => {});
     }
   }
 
   async function saveSettings(value) {
     if (
       (current.current.recording || current.current.busy) &&
-      Object.keys(value).some((key) => key !== 'overlayEnabled')
+      Object.keys(value).some(
+        (key) => !['overlayEnabled', 'startWithWindows', 'autoCaptureEnabled'].includes(key),
+      )
     )
       return;
     pendingSettings.current++;
@@ -381,6 +417,24 @@ export function useController() {
     return operation.stopPromise;
   }
   stopRef.current = stop;
+
+  async function automationTask(method) {
+    if (!needDesktop() || automationPending.current || !bridge[method]) return;
+    automationPending.current = true;
+    if (method === 'resumeAutomation') stopCameraPreview();
+    patch({ automationBusy: true, error: '' });
+    try {
+      const updated = await bridge[method]();
+      current.current = { ...current.current, ...updated };
+      if (updated.recording === false && !updated.busy) capture.current = null;
+      patch(updated);
+    } catch (error) {
+      fail(error);
+    } finally {
+      automationPending.current = false;
+      patch({ automationBusy: false });
+    }
+  }
 
   async function refreshClips() {
     if (!needDesktop() || libraryPending.current) return;
@@ -505,6 +559,13 @@ export function useController() {
       refreshMicrophones: refreshCameras,
       setSystemAudioEnabled: (systemAudioEnabled) => saveSettings({ systemAudioEnabled }),
       setOverlayEnabled: (overlayEnabled) => saveSettings({ overlayEnabled }),
+      setStartWithWindows: (startWithWindows) => saveSettings({ startWithWindows }),
+      setAutoCaptureEnabled: async (autoCaptureEnabled) => {
+        if (autoCaptureEnabled) stopCameraPreview();
+        await saveSettings({ autoCaptureEnabled });
+      },
+      resumeAutomation: () => automationTask('resumeAutomation'),
+      pauseAutomation: () => automationTask('pauseAutomation'),
       setTiming: (timing) => saveSettings(timing),
       start,
       stop,

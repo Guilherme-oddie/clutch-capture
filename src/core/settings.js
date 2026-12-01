@@ -1,5 +1,7 @@
 export const DEFAULT_SETTINGS = Object.freeze({
   game: 'dota2',
+  startWithWindows: false,
+  autoCaptureEnabled: false,
   preSeconds: 20,
   postSeconds: 10,
   fps: 60,
@@ -39,6 +41,8 @@ export function normalizeSettings(value = {}) {
     Number.isInteger(value[key]) ? Math.max(min, Math.min(max, value[key])) : DEFAULT_SETTINGS[key];
   return {
     game: value.game === 'cs2' ? 'cs2' : 'dota2',
+    startWithWindows: value.startWithWindows === true,
+    autoCaptureEnabled: value.autoCaptureEnabled === true,
     fps: value.fps === 30 ? 30 : 60,
     videoResolution: value.videoResolution === '720p' ? '720p' : '1080p',
     gameExecutablePaths: Object.fromEntries(

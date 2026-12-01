@@ -610,6 +610,140 @@ function CameraSettings({ state, actions }) {
   );
 }
 
+function AutomationStatus({ state, actions, onOpenSettings }) {
+  const { autoCaptureEnabled = false, autoCapture = {}, recording = false } = state;
+  const phase = autoCapture.phase || 'disabled';
+  const paused = autoCapture.paused || phase === 'paused';
+  const game = gameNames[autoCapture.game];
+  const labels = {
+    disabled: 'Automatic starts are off',
+    waiting: 'Watching for Dota 2 or Counter-Strike 2',
+    starting: `Starting capture${game ? ` for ${game}` : ''}`,
+    recording: `Recording${game ? ` ${game}` : ''}`,
+    paused: 'Automatic capture is paused',
+    ambiguous: 'More than one game window is open',
+    retrying: 'Retrying automatic capture',
+    error: 'Automatic capture needs attention',
+    stopping: 'Finishing capture',
+  };
+  const details = {
+    disabled: recording
+      ? 'Your current capture continues. Stop capture when you are done.'
+      : 'Enable automatic capture in Settings to start when either game opens.',
+    waiting: 'Capture starts with your saved video, audio and camera preferences.',
+    starting: 'Preparing your saved capture settings.',
+    recording: 'Pause to stop capture and prevent another automatic start.',
+    paused: 'Resume now, or reopen the game to allow another automatic start.',
+    ambiguous: 'Close the other game window or select a window and start capture manually.',
+    retrying: 'The app will try again while the game window is available.',
+    error: 'Check the message below and your capture settings before resuming.',
+    stopping: 'Saving pending highlights before capture ends.',
+  };
+  return (
+    <section className={`automation-status panel phase-${phase}`} aria-label="Automatic capture">
+      <Radio size={20} aria-hidden="true" />
+      <div className="automation-copy">
+        <h2>Automatic capture</h2>
+        <div role="status" aria-live="polite">
+          <strong>{labels[phase] || 'Waiting for automatic capture'}</strong>
+          <p>{details[phase] || 'Check your capture settings for more information.'}</p>
+        </div>
+        {autoCapture.error && (
+          <p role="alert" className="automation-error">
+            {autoCapture.error}
+          </p>
+        )}
+      </div>
+      {autoCaptureEnabled ? (
+        <button
+          className="button"
+          disabled={
+            state.automationBusy ||
+            state.settingsBusy ||
+            !(paused ? actions.resumeAutomation : actions.pauseAutomation)
+          }
+          onClick={paused ? actions.resumeAutomation : actions.pauseAutomation}
+        >
+          {state.automationBusy ? (
+            <LoaderCircle size={15} className="spin" />
+          ) : paused ? (
+            <Play size={15} />
+          ) : (
+            <Square size={15} />
+          )}
+          {paused ? 'Resume automatic capture' : 'Pause and stop capture'}
+        </button>
+      ) : onOpenSettings ? (
+        <button className="button" onClick={onOpenSettings}>
+          <Settings2 size={15} /> Automation settings
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+function BackgroundSettings({ state, actions }) {
+  const { startWithWindows = false, autoCaptureEnabled = false, startup = {} } = state;
+  const locked = Boolean(state.settingsBusy || state.automationBusy);
+  return (
+    <section className="panel background-settings" aria-labelledby="background-capture-title">
+      <div className="section-title">
+        <Radio size={18} />
+        <h2 id="background-capture-title">Background capture</h2>
+      </div>
+      <p className="background-help">
+        Startup and automatic capture are separate options. Both are off until you enable them.
+      </p>
+      <div className="setting-row">
+        <div>
+          <strong>Start with Windows</strong>
+          <span>Open Clutch Capture in the tray when you sign in.</span>
+        </div>
+        <Switch
+          checked={startWithWindows}
+          onChange={(enabled) => actions.setStartWithWindows?.(enabled)}
+          label="Start with Windows"
+          disabled={locked || !startup.supported || !actions.setStartWithWindows}
+        />
+      </div>
+      <p className="startup-state">
+        {startup.supported
+          ? `Windows startup is ${startup.enabled ? 'enabled' : 'disabled'}.`
+          : 'Windows startup is available in the packaged Windows app.'}
+      </p>
+      {startup.error && (
+        <p className="automation-error" role="alert">
+          {startup.error}
+        </p>
+      )}
+      <div className="setting-row">
+        <div>
+          <strong>Start capture automatically</strong>
+          <span>Detect Dota 2 or Counter-Strike 2 and capture the game window.</span>
+        </div>
+        <Switch
+          checked={autoCaptureEnabled}
+          onChange={(enabled) => actions.setAutoCaptureEnabled?.(enabled)}
+          label="Start capture automatically"
+          disabled={locked || !actions.setAutoCaptureEnabled}
+        />
+      </div>
+      <p className="background-help">
+        Automatic capture uses your saved video settings. Computer audio, microphone and webcam
+        start only when enabled in your saved preferences.
+      </p>
+      <p className="background-help">
+        Turning this off prevents new automatic starts. An active recording continues until you
+        pause or stop capture.
+      </p>
+      <p className="background-tray-help">
+        Closing the window with X keeps Clutch Capture in the tray. Choose Exit from the tray menu
+        to stop capture and quit.
+      </p>
+    </section>
+  );
+}
+
 export default function App({ controller }) {
   const { state, actions } = controller;
   const {
@@ -870,6 +1004,13 @@ export default function App({ controller }) {
 
           {page !== 'library' && (
             <IntegrationStatus state={state} actions={actions} onOpenSetup={openSetup} />
+          )}
+          {page !== 'library' && (
+            <AutomationStatus
+              state={state}
+              actions={actions}
+              onOpenSettings={page === 'capture' ? () => setPage('settings') : null}
+            />
           )}
 
           {error && (
@@ -1234,6 +1375,7 @@ export default function App({ controller }) {
                     </section>
                   </>
                 )}
+                {page === 'settings' && <BackgroundSettings state={state} actions={actions} />}
                 {(showSetup || page === 'settings') && setupPanel}
                 {page === 'settings' && (
                   <section className="panel shortcuts-panel">

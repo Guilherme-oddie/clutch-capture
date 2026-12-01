@@ -1,6 +1,6 @@
 {
   "name": "clutch-capture",
-  "version": "0.6.8",
+  "version": "1.0.0",
   "private": true,
   "author": "Guilherme-oddie",
   "description": "Windows desktop highlights for Dota 2 and CS2 with system audio, microphone, webcam, and overlay",
@@ -15,11 +15,13 @@
     "test:capture": "npm run build && node scripts/start.mjs --capture-smoke-test",
     "test:webcam": "npm run build && node scripts/start.mjs --webcam-smoke-test",
     "test:worker": "npm run build && node scripts/start.mjs --worker-smoke-test",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/*.test.js .github/scripts/*.test.cjs",
     "check": "node scripts/check.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "pack:win": "npm run build && electron-builder --win --dir"
+    "pack:win": "npm run build && electron-builder --win --dir",
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
+    "test:background": "npm run build && node scripts/start.mjs --background-smoke-test"
   },
   "dependencies": {
     "audify": "1.10.1",
@@ -55,7 +57,44 @@
       "node_modules/file-uri-to-path/**"
     ],
     "win": {
-      "target": "portable"
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "executableName": "ClutchCapture",
+    "extraResources": [
+      {
+        "from": "build/tray.png",
+        "to": "tray.png"
+      }
+    ],
+    "artifactName": "ClutchCapture-${version}-win-${arch}.${ext}",
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "packElevateHelper": false,
+      "runAfterFinish": false,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Clutch Capture",
+      "include": "build/installer.nsh",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "artifactName": "ClutchCapture-Setup-${version}-${arch}.${ext}"
     }
   }
 }

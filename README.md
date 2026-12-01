@@ -6,7 +6,14 @@ Clutch Capture keeps a rolling replay buffer, detects supported multikills throu
 
 ## Getting started
 
-Requires a compatible Node.js 24 LTS or newer installation and 64-bit Windows 10/11.
+Requires 64-bit Windows 10/11. Download version 1.0.0 from [GitHub Releases](https://github.com/Guilherme-oddie/clutch-capture/releases).
+
+- **Installer:** run `ClutchCapture-Setup-1.0.0-x64.exe`. It installs for your Windows account, creates desktop/Start menu shortcuts, and does not launch the app automatically. The default directory is `%LOCALAPPDATA%\Programs\ClutchCapture` (or your configured per-user Programs directory). Administrator access is not required.
+- **ZIP:** extract all of `ClutchCapture-1.0.0-win-x64.zip` into a stable folder and open `ClutchCapture.exe`. Keep the companion files together. Moving the folder after enabling Windows startup requires disabling and enabling that preference again from the new location.
+
+Both distributions use the same Windows user settings and highlight library. The ZIP is a portable application directory; settings still use the Windows user profile. Uninstalling the installed app preserves those settings and saved highlights. Release assets include `SHA256SUMS.txt`, source commit information, and release notes. The app is not code-signed and does not install updates automatically.
+
+To run from source, install Node.js 24 LTS or newer:
 
 ```powershell
 npm install
@@ -54,8 +61,21 @@ An installed executable and a capturable window are separate checks. Finding `cs
 | Manual highlight | `Ctrl+Shift+F8`                                                        |
 | Toggle overlay   | `Ctrl+Shift+F9`                                                        |
 | Destination      | Windows Videos folder → `Clutch Capture`                               |
+| Windows startup  | Off                                                                    |
+| Automatic starts | Off                                                                    |
 
 The app accesses game video and audio when recording starts. The webcam opens only when starting a recording with it enabled or clicking **Test camera**. Video buffering uses rotating temporary files, cleaned up after a normal stop. Forced termination may leave temporary session files in the Windows temporary directory. Permanent files are the selected highlights and their JSON metadata.
+
+## Background capture
+
+In **Settings → Background capture**, two independent options are off by default:
+
+- **Start with Windows** opens the packaged app in the tray when you sign in. Enabling it registers only the current Windows user. The source/development app does not change Windows startup.
+- **Start capture automatically** watches for Dota 2 or Counter-Strike 2 and starts the matching game window using your saved video, audio, and webcam preferences. It does not enable disabled audio/camera devices. Authenticated GSI setup is still required for automatic multikill highlights.
+
+Closing the dashboard with **X** keeps the app in the tray and lets active capture continue. Double-click its tray icon or choose **Open Clutch Capture** to restore it. The tray shows capture status, the automatic-start preference, **Pause and stop capture** / **Resume automatic capture**, and **Exit**. Exit stops capture and finalizes available highlights before quitting.
+
+Stopping capture manually pauses automatic starts for the current game session, so it does not immediately start again. Resume explicitly, or close and reopen the game. Turning the automatic-start preference off prevents new starts; it does not stop a recording already in progress. An active capture keeps its current game. When both games are open, the selected game is preferred; if its window cannot be selected unambiguously, choose it manually. It never substitutes monitor capture for a missing game window.
 
 ## Webcam in highlights
 
@@ -112,7 +132,9 @@ After deleting videos directly in the folder, click **Refresh library** in **My 
 
 ## Current release and limitations
 
-Version **0.6.8** preserves late CS2 multikill upgrades, including a final kill reported during the round transition and a higher tier arriving after an earlier clip starts exporting. It retains version 0.6.7's paced exports and the existing recording quality/settings. A 30-second clip may take roughly 15 seconds plus overhead to finish saving during capture. An export already running remains paced after Stop; later jobs and retries run unrestricted. The earlier English interface, batch deletion/disk refresh, bounded resolution/UI work, and precise frame timestamps are retained.
+Version **1.0.0** adds tray operation, opt-in Windows startup, opt-in game-window capture, a per-user installer, and a portable directory ZIP. Both new preferences default to off. It retains version 0.6.8's late CS2 multikill upgrades, including a final kill reported during the round transition and a higher tier arriving after an earlier clip starts exporting.
+
+Recording quality/settings and version 0.6.7's paced exports are preserved. A 30-second clip may take roughly 15 seconds plus overhead to finish saving during capture. An export already running remains paced after Stop; later jobs and retries run unrestricted. The English interface, batch deletion/disk refresh, bounded resolution/UI work, and precise frame timestamps are retained. Background operation adds no claim of improved game FPS or lower capture load. See [Changelog](CHANGELOG.md) and [release notes](docs/releases/v1.0.0.md).
 
 The dashboard sleeps while hidden/minimized and catches up when restored. Library/activity collections are sent only when changed; the overlay receives a small capture summary. Export decoding uses two threads and requests below-normal CPU priority. Temporary MP4 segments skip progressive-playback index relocation; final clips keep it.
 
@@ -134,11 +156,13 @@ npm run test:desktop
 npm run test:capture
 npm run test:webcam
 npm run test:worker
+npm run test:background
 npm run build
 npm run pack:win
+npm run dist:win
 ```
 
-`pack:win` creates the Windows executable directory at `release/win-unpacked`. The application is not code-signed at this stage.
+`pack:win` creates the Windows executable directory at `release/win-unpacked`. `dist:win` also builds the x64 NSIS installer and ZIP. Dependencies and native binaries remain pinned by `package-lock.json`; packaging leaves Audify's native module/DLLs and FFmpeg outside ASAR and skips native rebuilding. See the [release process](docs/releases.md) for publication and source/checksum verification.
 
 The historical Canvas2D benchmark uses fully synthetic sources:
 
@@ -151,6 +175,8 @@ It does not measure the default WebGL compositor or the complete application. Pr
 The `node:test` suite covers event detection, authenticated GSI, capture-host lifecycle, bounded/disposed frames, library reconciliation/deletion, and real FFmpeg with synthetic video. Encoder tests cover fragmented MP4/AAC, copy buffering, precise cuts, variable cadence, multikill consolidation, and software fallback. NVENC tests use the available driver; software tests work without an NVIDIA GPU.
 
 `test:desktop` checks Electron startup and IPC. `test:capture` records only an app-owned synthetic window, without audio, and validates its MP4. `test:webcam` composes synthetic game/camera/audio sources, exports an MP4, and checks pixels, mirroring, and movement while minimized. `test:worker` exercises the separate capture process and real UI/IPC, including library actions with isolated fixtures and a fake Recycle Bin. Tests use separate temporary data and do not open physical input devices.
+
+`test:background` exercises tray and background lifecycle in a hidden Electron instance using synthetic sources and isolated settings. It does not register a real Windows login entry or open physical audio/video devices. Windows CI runs it before a release can be published; it does not replace real gameplay or installation testing.
 
 See [Architecture](docs/architecture.md), [Validation](docs/validation.md), and [Roadmap](docs/roadmap.md).
 
