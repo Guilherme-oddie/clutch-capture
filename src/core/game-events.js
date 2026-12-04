@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 const GAMES = new Set(['dota2', 'cs2']);
 const APP_IDS = { dota2: 570, cs2: 730 };
 const CONNECTION_TIMEOUT_MS = 30_000;
+const KNIFE_EVIDENCE_MAX_GAP_MS = 6000;
 export const DOTA_SEQUENCE_WINDOW_MS = 18_000;
 const LABELS = {
   'double-kill': 'Double kill',
@@ -23,6 +24,33 @@ function steamId(value) {
 
 function counter(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function activeKnifeIdentity(weapons) {
+  if (!isRecord(weapons)) return null;
+  let active;
+  for (const [slot, weapon] of Object.entries(weapons)) {
+    if (
+      !/^weapon_\d+$/.test(slot) ||
+      !isRecord(weapon) ||
+      !['active', 'holstered', 'reloading'].includes(weapon.state) ||
+      typeof weapon.name !== 'string' ||
+      typeof weapon.type !== 'string'
+    )
+      return null;
+    if (weapon.state === 'holstered') continue;
+    if (active) return null;
+    active = { slot, weapon };
+  }
+  if (
+    !active ||
+    active.weapon.state !== 'active' ||
+    active.weapon.type !== 'Knife' ||
+    !/^weapon_(?:knife(?:_[a-z0-9]+)*|bayonet)$/.test(active.weapon.name) ||
+    (active.weapon.paintkit !== undefined && typeof active.weapon.paintkit !== 'string')
+  )
+    return null;
+  return JSON.stringify([active.slot, active.weapon.name, active.weapon.paintkit ?? null]);
 }
 
 function matchId(value) {
@@ -91,6 +119,7 @@ export class GameEventDetector {
     this.chainKills = 0;
     this.highestTier = 0;
     this.sequence = null;
+    this.cs2KnifeEvidence = null;
   }
 
   /** Start recording with a fresh Dota chain, without replaying earlier kills. */
@@ -250,10 +279,50 @@ export class GameEventDetector {
     this.detectionStatus = status;
     this.killsCounter = null;
     this.cs2Quarantined = true;
+    this.cs2KnifeEvidence = null;
     // Settle any pending export as before. Only internally retain the last
     // proven local counter; no unavailable/spectator counter is ever counted.
     this.closeSequence('temporary-source-unavailable', timestamp);
     return [];
+  }
+
+  possibleKnifeKill(player, added, timestamp, providerTime) {
+    const identity = activeKnifeIdentity(player.weapons);
+    const previous = this.cs2KnifeEvidence;
+    // A discontinuity cannot attribute the missed interval. The current full
+    // snapshot can only seed fresh evidence for a subsequent snapshot.
+    this.cs2KnifeEvidence = identity
+      ? { identity, context: this.context, timestamp, providerTime }
+      : null;
+    if (
+      !identity ||
+      !previous ||
+      added !== 1 ||
+      previous.identity !== identity ||
+      previous.context !== this.context
+    )
+      return null;
+    const receivedGap = timestamp - previous.timestamp;
+    const providerGap = (providerTime - previous.providerTime) * 1000;
+    if (
+      receivedGap < 0 ||
+      receivedGap > KNIFE_EVIDENCE_MAX_GAP_MS ||
+      providerGap < 0 ||
+      providerGap > KNIFE_EVIDENCE_MAX_GAP_MS
+    )
+      return null;
+    // GSI reports the equipped weapon, not the cause of death. Delayed grenade
+    // damage can still satisfy this heuristic, so never label it confirmed.
+    return {
+      id: randomUUID(),
+      game: 'cs2',
+      type: 'knife-kill-candidate',
+      label: 'Possible knife kill',
+      kills: 1,
+      timestamp,
+      sequenceClosed: true,
+      waitForClose: false,
+    };
   }
 
   ingestCs2(payload) {
@@ -269,6 +338,7 @@ export class GameEventDetector {
     // Equal timestamps are valid: GSI may send several kills in one second.
     if (providerTime !== null && this.cs2PacketTime !== null && providerTime < this.cs2PacketTime) {
       this.detectionStatus = 'stale-packet';
+      this.cs2KnifeEvidence = null;
       return [];
     }
     if (providerTime === null) return this.quarantineCs2('game-unavailable', timestamp);
@@ -377,8 +447,11 @@ export class GameEventDetector {
     this.detectionStatus = baseline ? 'baseline' : 'ready';
     const added = baseline ? 0 : kills - this.previousKills;
     this.previousKills = kills;
+    const knife = this.possibleKnifeKill(player, added, timestamp, providerTime);
     const finish = (events) => {
       if (round.phase === 'over') this.closeSequence('round-ended', timestamp);
+      // Normal multikills retain queue priority and their existing round group.
+      if (knife) events.push(knife);
       return events;
     };
     if (!added) return finish([]);
@@ -424,12 +497,17 @@ export class GameEventDetector {
   }
 
   ingest(payload) {
-    if (!isRecord(payload) || !isRecord(payload.provider)) return [];
+    if (!isRecord(payload) || !isRecord(payload.provider)) {
+      if (this.game === 'cs2') this.cs2KnifeEvidence = null;
+      return [];
+    }
     if (
       payload.provider.appid !== undefined &&
       Number(payload.provider.appid) !== APP_IDS[this.game]
-    )
+    ) {
+      if (this.game === 'cs2') this.cs2KnifeEvidence = null;
       return [];
+    }
     if (this.game === 'cs2') return this.ingestCs2(payload);
     const timestamp = this.now();
     this.tick(timestamp);

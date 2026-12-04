@@ -4,7 +4,7 @@ Save **Dota 2 and Counter-Strike 2 highlights** on Windows, automatically or wit
 
 ## Features
 
-- Automatic multikill highlights through authenticated Game State Integration (GSI).
+- Automatic multikill and **Possible knife kill** highlights through authenticated Game State Integration (GSI).
 - Replay buffer with **20 seconds before and 10 seconds after** each event by default.
 - MP4 / H.264 clips, up to 1080p with a requested 30/60 FPS.
 - Separate audio controls, webcam placement, and a recording-status overlay.
@@ -29,6 +29,8 @@ The app is unsigned and updates are manual. Uninstalling preserves settings and 
 5. Refresh **GAME WINDOW**, select the game, and click **Start capture**. Let the buffer fill before expecting the full replay length.
 
 Automatic highlights require configured GSI and active capture. CS2 counts kills within the same round, including late higher tiers; Dota groups multikills within its detection window. Other plays can be saved manually. Only the selected game window is captured.
+
+After upgrading to **1.0.1**, repair the CS2 integration and restart the game to enable [knife-kill estimates](docs/user-guide.md#cs2-knife-candidates).
 
 ## Background capture
 

@@ -18,6 +18,14 @@ const { setTimeout: sleep } = require('node:timers/promises');
 
 const root = path.resolve(__dirname, '../..');
 assert.equal(path.resolve(process.env.GITHUB_WORKSPACE || ''), root);
+const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+assert.ok(
+  typeof version === 'string' &&
+    version.length <= 64 &&
+    !/\s/.test(version) &&
+    /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(version),
+  'A stable semantic version X.Y.Z is required.',
+);
 assert.ok(path.isAbsolute(process.env.LOCALAPPDATA || ''));
 assert.ok(path.isAbsolute(process.env.APPDATA || ''));
 const localRoot = fs.realpathSync.native(process.env.LOCALAPPDATA);
@@ -27,7 +35,7 @@ const dataDirectory = path.join(roamingRoot, 'Clutch Capture');
 const executable = path.join(installDirectory, 'ClutchCapture.exe');
 const sentinel = path.join(dataDirectory, 'installer-ci-sentinel.txt');
 const marker = `Clutch Capture installer CI ${randomUUID()}`;
-const installer = path.join(root, 'release/ClutchCapture-Setup-1.0.0-x64.exe');
+const installer = path.join(root, `release/ClutchCapture-Setup-${version}-x64.exe`);
 const unpacked = path.join(root, 'release/win-unpacked');
 const runKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const startupValue = `"${executable}" --background`;

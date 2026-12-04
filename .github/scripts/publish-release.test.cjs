@@ -23,7 +23,17 @@ beforeEach(() => {
   temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'clutch-release-test-'));
   directory = path.join(temporary, 'release/assets');
   fs.mkdirSync(directory, { recursive: true });
-  const packages = ['ClutchCapture-Setup-1.0.0-x64.exe', 'ClutchCapture-1.0.0-win-x64.zip'];
+  process.chdir(temporary);
+  stageVersion('1.0.1');
+});
+
+function stageVersion(version) {
+  for (const name of fs.readdirSync(directory)) fs.unlinkSync(path.join(directory, name));
+  fs.writeFileSync(path.join(temporary, 'package.json'), JSON.stringify({ version }));
+  const packages = [
+    `ClutchCapture-Setup-${version}-x64.exe`,
+    `ClutchCapture-${version}-win-x64.zip`,
+  ];
   for (const name of packages)
     fs.writeFileSync(path.join(directory, name), `synthetic test fixture: ${name}`);
   const assets = packages.map((name) => {
@@ -33,7 +43,7 @@ beforeEach(() => {
   fs.writeFileSync(
     path.join(directory, 'SOURCE.json'),
     JSON.stringify({
-      version: '1.0.0',
+      version,
       source: sha,
       repository: 'Guilherme-oddie/clutch-capture',
       assets,
@@ -51,8 +61,7 @@ beforeEach(() => {
       .join('\n') + '\n',
   );
   names.push('SHA256SUMS.txt');
-  process.chdir(temporary);
-});
+}
 
 afterEach(() => {
   process.chdir(originalDirectory);
@@ -130,18 +139,76 @@ function fakeGitHub({ tagSha = null, mainSha = sha, published = false, failUploa
 const run = (model, override = {}) =>
   publish({ github: model.github, context: { ...context, ...override }, core: { notice() {} } });
 
-test('publishes only after all expected assets are uploaded to a draft at the validated SHA', async () => {
+test('publishes stable 1.0.1 only after every draft asset is uploaded at the validated SHA', async () => {
   const model = fakeGitHub();
   await run(model);
   assert.equal(model.writes[0].operation, 'createRef');
   assert.equal(model.writes[0].request.sha, sha);
+  assert.equal(model.writes[0].request.ref, 'refs/tags/v1.0.1');
   assert.equal(model.writes[1].request.draft, true);
+  assert.equal(model.writes[1].request.tag_name, 'v1.0.1');
   assert.equal(
     model.writes.filter(({ operation }) => operation === 'uploadReleaseAsset').length,
     names.length,
   );
   assert.equal(model.writes.at(-1).operation, 'updateRelease');
   assert.equal(model.writes.at(-1).request.draft, false);
+});
+
+test('another stable version derives its own tag and package names without touching earlier releases', async () => {
+  stageVersion('2.4.6');
+  const model = fakeGitHub();
+  await run(model);
+  assert.equal(model.writes[0].request.ref, 'refs/tags/v2.4.6');
+  assert.equal(model.writes[1].request.tag_name, 'v2.4.6');
+  assert.deepEqual(
+    model.writes
+      .filter(({ operation }) => operation === 'uploadReleaseAsset')
+      .map(({ request }) => request.name),
+    names,
+  );
+  assert.ok(names.includes('ClutchCapture-Setup-2.4.6-x64.exe'));
+  assert.ok(names.includes('ClutchCapture-2.4.6-win-x64.zip'));
+});
+
+test('malformed or path-traversing source/manifest versions fail before GitHub writes', async () => {
+  for (const version of [
+    null,
+    1,
+    '',
+    '1.0',
+    'v1.0.1',
+    '01.0.1',
+    '1.0.1-beta.1',
+    '1.0.1+build',
+    ' 1.0.1',
+    '1.0.1\n',
+    '../1.0.1',
+    '1.0.1/../../outside',
+    'C:\\outside\\notes',
+    `${'9'.repeat(64)}.0.1`,
+  ]) {
+    for (const file of ['package.json', 'release/assets/SOURCE.json']) {
+      stageVersion('1.0.1');
+      const target = path.join(temporary, file);
+      const value = JSON.parse(fs.readFileSync(target, 'utf8'));
+      value.version = version;
+      fs.writeFileSync(target, JSON.stringify(value));
+      const model = fakeGitHub();
+      await assert.rejects(run(model), /stable semantic version/);
+      assert.deepEqual(model.writes, []);
+    }
+  }
+});
+
+test('a manifest for a different stable version cannot override the checked-out package version', async () => {
+  const file = path.join(directory, 'SOURCE.json');
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  manifest.version = '1.0.2';
+  fs.writeFileSync(file, JSON.stringify(manifest));
+  const model = fakeGitHub();
+  await assert.rejects(run(model), /Manifest version must match/);
+  assert.deepEqual(model.writes, []);
 });
 
 test('a pull request or unexpected repository cannot change GitHub state', async () => {

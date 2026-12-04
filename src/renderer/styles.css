@@ -536,7 +536,7 @@ kbd {
 .local-status .status-dot {
   background: var(--mint);
 }
-.beta-tag {
+.release-tag {
   margin-left: auto;
   font-size: 7px;
   letter-spacing: 1px;
@@ -2436,7 +2436,7 @@ h2 {
     font-size: 8px;
     gap: 5px;
   }
-  .beta-tag {
+  .release-tag {
     font-size: 6px;
   }
   .recent-clips {

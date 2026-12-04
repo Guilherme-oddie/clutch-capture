@@ -3,23 +3,39 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
+function stableVersion(value) {
+  assert.ok(
+    typeof value === 'string' &&
+      value.length <= 64 &&
+      !/\s/.test(value) &&
+      /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(value),
+    'A stable semantic version X.Y.Z is required.',
+  );
+  return value;
+}
+
 module.exports = async ({ github, context, core }) => {
   assert.equal(context.eventName, 'push');
   assert.equal(context.ref, 'refs/heads/main');
   assert.equal(`${context.repo.owner}/${context.repo.repo}`, 'Guilherme-oddie/clutch-capture');
   assert.match(context.sha, /^[a-f0-9]{40}$/);
+  const version = stableVersion(JSON.parse(fs.readFileSync('package.json', 'utf8')).version);
   const directory = path.resolve('release/assets');
   const hash = (name) =>
     createHash('sha256')
       .update(fs.readFileSync(path.join(directory, name)))
       .digest('hex');
   const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'SOURCE.json'), 'utf8'));
-  assert.equal(manifest.version, '1.0.0');
+  assert.equal(
+    stableVersion(manifest.version),
+    version,
+    'Manifest version must match the source package.',
+  );
   assert.equal(manifest.source, context.sha);
   assert.equal(manifest.repository, `${context.repo.owner}/${context.repo.repo}`);
   const names = [
-    'ClutchCapture-Setup-1.0.0-x64.exe',
-    'ClutchCapture-1.0.0-win-x64.zip',
+    `ClutchCapture-Setup-${version}-x64.exe`,
+    `ClutchCapture-${version}-win-x64.zip`,
     'SOURCE.json',
     'RELEASE_NOTES.md',
     'SHA256SUMS.txt',
@@ -47,7 +63,7 @@ module.exports = async ({ github, context, core }) => {
   const notes = fs.readFileSync(path.join(directory, 'RELEASE_NOTES.md'), 'utf8');
   assert.ok(notes.includes(`Source commit: ${context.sha}`));
   const params = context.repo;
-  const tag = `v${manifest.version}`;
+  const tag = `v${version}`;
   const { data: main } = await github.rest.repos.getBranch({ ...params, branch: 'main' });
   assert.equal(main.commit.sha, context.sha, 'Refuse to publish a stale main checkout.');
 

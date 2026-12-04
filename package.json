@@ -1,6 +1,6 @@
 {
   "name": "clutch-capture",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "author": "Guilherme-oddie",
   "description": "Windows desktop highlights for Dota 2 and CS2 with system audio, microphone, webcam, and overlay",

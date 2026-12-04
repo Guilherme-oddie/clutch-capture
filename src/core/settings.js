@@ -117,6 +117,14 @@ export function buildGsiConfig(game, token) {
   const fields =
     game === 'dota2'
       ? ['provider', 'map', 'player', 'hero']
-      : ['provider', 'map', 'round', 'player_id', 'player_state', 'player_match_stats'];
+      : [
+          'provider',
+          'map',
+          'round',
+          'player_id',
+          'player_state',
+          'player_match_stats',
+          'player_weapons',
+        ];
   return `"Clutch Capture"\n{\n  "uri" "http://127.0.0.1:${GAME_INFO[game].port}/gsi"\n  "timeout" "5.0"\n  "buffer" "0.1"\n  "throttle" "0.1"\n  "heartbeat" "5.0"\n  "auth"\n  {\n    "token" "${token}"\n  }\n  "data"\n  {\n${fields.map((field) => `    "${field}" "1"`).join('\n')}\n  }\n}\n`;
 }

@@ -945,7 +945,9 @@ export default function App({ controller }) {
           <div className="local-status">
             <span className="status-dot" />
             <span>Made for your PC</span>
-            <span className="beta-tag">BETA</span>
+            <span className="release-tag">
+              {state.appVersion ? `v${state.appVersion}` : 'DESKTOP'}
+            </span>
           </div>
         </div>
       </aside>
@@ -1664,7 +1666,7 @@ export default function App({ controller }) {
               <ShieldCheck size={12} /> Your moments. On your computer.
             </span>
             <span>
-              CLUTCH CAPTURE <span className="footer-dot">•</span> DESKTOP BETA{' '}
+              CLUTCH CAPTURE <span className="footer-dot">•</span> DESKTOP{' '}
               {state.appVersion ? `v${state.appVersion}` : ''}
             </span>
           </footer>
