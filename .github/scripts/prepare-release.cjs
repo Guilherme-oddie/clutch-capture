@@ -9,11 +9,22 @@ const root = path.resolve(__dirname, '../..');
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const pkg = readJson(path.join(root, 'package.json'));
+const version = pkg.version;
+assert.ok(
+  typeof version === 'string' &&
+    version.length <= 64 &&
+    !/\s/.test(version) &&
+    /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(version),
+  'A stable semantic version X.Y.Z is required.',
+);
+const notes = fs.readFileSync(path.join(root, `docs/releases/v${version}.md`), 'utf8');
+assert.ok(notes.trim(), 'Release notes must not be empty.');
 const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-assert.equal(pkg.version, '1.0.0', 'This workflow publishes only version 1.0.0.');
 assert.match(process.env.GITHUB_SHA || '', /^[a-f0-9]{40}$/);
 assert.equal(source, process.env.GITHUB_SHA, 'The checkout must match the workflow source commit.');
-assert.equal(readJson(path.join(root, 'package-lock.json')).packages[''].version, pkg.version);
+const lock = readJson(path.join(root, 'package-lock.json'));
+assert.equal(lock.version, version);
+assert.equal(lock.packages[''].version, version);
 execFileSync('git', ['diff', '--exit-code', 'HEAD', '--'], { cwd: root, stdio: 'inherit' });
 
 const unpacked = path.join(root, 'release/win-unpacked');
@@ -64,7 +75,6 @@ const manifest = {
   assets,
 };
 fs.writeFileSync(path.join(destination, 'SOURCE.json'), JSON.stringify(manifest, null, 2) + '\n');
-const notes = fs.readFileSync(path.join(root, 'docs/releases/v1.0.0.md'), 'utf8');
 fs.writeFileSync(
   path.join(destination, 'RELEASE_NOTES.md'),
   `${notes.trim()}\n\nSource commit: ${source}\n`,

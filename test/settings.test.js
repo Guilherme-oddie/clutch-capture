@@ -138,6 +138,8 @@ test('webcam defaults stay off and invalid persisted layouts are normalized', ()
 test('GSI configs point at loopback and request the game fields needed for own kills', () => {
   assert.match(buildGsiConfig('dota2', 'a'.repeat(64)), /127\.0\.0\.1:27654\/gsi/);
   assert.match(buildGsiConfig('cs2', 'b'.repeat(64)), /"player_state" "1"/);
+  assert.match(buildGsiConfig('cs2', 'b'.repeat(64)), /"player_weapons" "1"/);
+  assert.doesNotMatch(buildGsiConfig('dota2', 'a'.repeat(64)), /"player_weapons"/);
   assert.throws(() => buildGsiConfig('cs2', 'a"\n'), /Invalid token/);
 });
 test('source selection excludes monitor, browser and other-game titles', () => {

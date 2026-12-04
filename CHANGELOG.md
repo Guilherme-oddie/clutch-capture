@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- Save standalone **Possible knife kill** CS2 highlights from a fresh local kill increase while the same knife is active in consecutive trusted GSI snapshots. This is an estimate, not confirmation of the killing weapon; delayed grenade damage can also match.
+- Request CS2 weapon state through `player_weapons`. Existing integrations must be repaired and CS2 restarted to receive the new data. Multikill consolidation and recording quality are preserved.
+- Replace the sidebar's Beta badge with the running application version and remove Desktop Beta from the footer.
+
 ## 1.0.0
 
 - Keep capture running in the tray when the dashboard is closed, with status, open, pause/resume, and exit actions.

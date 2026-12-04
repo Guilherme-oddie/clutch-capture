@@ -104,6 +104,14 @@ CS2 counts local-player kills in the same round, without a short multikill timer
 
 Each follow-up uses the configured before/after window around the newer kill. Earlier kills may be outside that window if they were far apart. Stopping capture or losing integration finalizes pending sequences with available context. Manual marks remain independent, and only one export runs at a time.
 
+## CS2 knife candidates
+
+Version **1.0.1** can save **Possible knife kill** clips independently of Double/Triple/Ace highlights. After upgrading, use **Integration → Repair configuration** and restart CS2 so GSI supplies `player_weapons`.
+
+The estimate requires exactly one new local kill and the same, uniquely active knife in consecutive trusted snapshots no more than six seconds apart. Missing weapon data, a weapon switch, spectator data, grouped kill updates, or an interrupted source do not produce a candidate. These conservative checks can miss real knife kills.
+
+GSI weapon state identifies what you are holding, not what caused the kill. A grenade that kills while you hold the knife can still produce a candidate. The label remains **Possible knife kill**, and no image recognition or game-process access is used.
+
 ## Managing highlights
 
 Click **Delete** on a card in Overview or **My highlights**. After confirmation, the MP4 and its metadata move to the Windows **Recycle Bin**. Canceling preserves the clip; a video deletion failure keeps its library entry.

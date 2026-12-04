@@ -24,6 +24,26 @@ function cs(kills, overrides = {}) {
   };
 }
 
+function knifeWeapons(name = 'weapon_knife', overrides = {}) {
+  return { weapon_0: { name, type: 'Knife', state: 'active', paintkit: 'default', ...overrides } };
+}
+
+function csKnife(kills, overrides = {}) {
+  return cs(kills, {
+    ...overrides,
+    player: {
+      steamid: LOCAL,
+      name: 'Player',
+      activity: 'playing',
+      state: { round_kills: kills },
+      weapons: knifeWeapons(),
+      ...overrides.player,
+    },
+  });
+}
+
+const knifeCandidates = (events) => events.filter((event) => event.type === 'knife-kill-candidate');
+
 test('Dota establishes a baseline, emits increasing tiers and deduplicates snapshots', () => {
   let time = 1000;
   const detector = new GameEventDetector({ game: 'dota2', now: () => time });
@@ -896,4 +916,332 @@ test('CS2 confirmed identity changes and new live phases discard old recovery st
     assert.deepEqual(detector.ingest(cs(3, { round: { phase: 'over' } })), []);
     assert.equal(detector.getStatus().detectionStatus, 'baseline');
   }
+});
+
+test('CS2 saves a standalone possible knife kill from consecutive trusted knife snapshots', () => {
+  let time = 1000;
+  const activity = [];
+  const detector = new GameEventDetector({
+    game: 'cs2',
+    now: () => time,
+    onPlayerActivity: (event) => activity.push(event),
+  });
+  assert.deepEqual(detector.ingest(csKnife(0)), []);
+  time += 1000;
+  const [event] = detector.ingest(csKnife(1));
+  assert.equal(event?.type, 'knife-kill-candidate');
+  assert.equal(event.label, 'Possible knife kill');
+  assert.equal(event.kills, 1);
+  assert.equal(event.timestamp, time);
+  assert.equal(event.game, 'cs2');
+  assert.ok(event.id);
+  assert.equal(event.sequenceClosed, true);
+  assert.equal(event.waitForClose, false);
+  for (const field of ['sequenceId', 'sequenceKind', 'tier', 'steamId', 'steamid', 'playerName']) {
+    assert.equal(field in event, false, `${field} must not leak into the standalone event`);
+  }
+  assert.deepEqual(detector.ingest(csKnife(1)), [], 'unchanged counters never replay a candidate');
+  assert.equal(activity.length, 1, 'the existing first-kill display activity remains intact');
+});
+
+test('CS2 knife candidates follow normal tiers without changing round grouping or Ace closure', () => {
+  const closed = [];
+  const detector = new GameEventDetector({
+    game: 'cs2',
+    onSequenceClosed: (event) => closed.push(event),
+  });
+  detector.ingest(csKnife(0));
+  const tiers = [];
+  const candidateIds = [];
+  for (let kills = 1; kills <= 6; kills++) {
+    const events = detector.ingest(csKnife(kills));
+    const candidates = knifeCandidates(events);
+    assert.equal(candidates.length, 1, `new knife-equipped kill ${kills}`);
+    candidateIds.push(candidates[0].id);
+    const tier = events.find((event) => event.type !== 'knife-kill-candidate');
+    if (kills >= 2 && kills <= 5) {
+      assert.equal(events[0], tier, 'the normal tier must reach the capture queue first');
+      tiers.push(tier);
+    } else {
+      assert.equal(events.length, 1);
+    }
+    assert.deepEqual(detector.ingest(csKnife(kills)), []);
+  }
+  assert.deepEqual(
+    tiers.map((event) => event.type),
+    ['double-kill', 'triple-kill', 'ultra-kill', 'ace'],
+  );
+  assert.equal(new Set(tiers.map((event) => event.sequenceId)).size, 1);
+  assert.equal(new Set(candidateIds).size, 6);
+  assert.equal(closed.length, 1);
+  assert.equal(closed[0].reason, 'max-tier');
+});
+
+test('CS2 knife detection does not replay a baseline or attribute batched kill updates', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  assert.deepEqual(detector.ingest(csKnife(3)), []);
+  assert.deepEqual(detector.ingest(csKnife(3)), []);
+  assert.equal(
+    knifeCandidates(detector.ingest(csKnife(5))).length,
+    0,
+    'a delta of two has ambiguous weapons',
+  );
+  assert.equal(
+    knifeCandidates(detector.ingest(csKnife(6))).length,
+    1,
+    'one later real kill remains independent',
+  );
+});
+
+test('missing, malformed, nonknife and ambiguous weapons clear evidence even without new kills', () => {
+  const invalid = [
+    undefined,
+    null,
+    [],
+    {},
+    knifeWeapons('weapon_taser'),
+    knifeWeapons('weapon_ak47'),
+    knifeWeapons('weapon_knife_fake!'),
+    knifeWeapons('weapon_knife', { type: 'Taser' }),
+    knifeWeapons('weapon_knife', { type: undefined }),
+    knifeWeapons('weapon_knife', { paintkit: null }),
+    knifeWeapons('weapon_knife', { state: 'holstered' }),
+    knifeWeapons('weapon_knife', { state: 'reloading' }),
+    { weapon_0: null },
+    { ...knifeWeapons(), weapon_1: { name: 'weapon_ak47', type: 'Rifle', state: 'active' } },
+    { ...knifeWeapons(), weapon_1: { name: 'weapon_ak47', type: 'Rifle', state: 'reloading' } },
+    { ...knifeWeapons(), weapon_1: { name: 'weapon_knife_t', type: 'Knife', state: 'active' } },
+  ];
+  for (const weapons of invalid) {
+    const detector = new GameEventDetector({ game: 'cs2' });
+    detector.ingest(csKnife(0));
+    detector.ingest(csKnife(0, { player: { weapons } }));
+    assert.equal(knifeCandidates(detector.ingest(csKnife(1))).length, 0);
+    assert.equal(
+      knifeCandidates(detector.ingest(csKnife(2))).length,
+      1,
+      'a new trusted pair can re-arm',
+    );
+  }
+});
+
+test('one active knife remains valid alongside ordinary holstered inventory weapons', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  const player = {
+    weapons: {
+      ...knifeWeapons(),
+      weapon_1: { name: 'weapon_ak47', type: 'Rifle', state: 'holstered' },
+      weapon_2: { name: 'weapon_hegrenade', type: 'Grenade', state: 'holstered' },
+    },
+  };
+  detector.ingest(csKnife(0, { player }));
+  assert.equal(knifeCandidates(detector.ingest(csKnife(1, { player }))).length, 1);
+});
+
+test('CS2 accepts supported knife names but requires consistent weapon identity', () => {
+  for (const name of [
+    'weapon_knife',
+    'weapon_knife_t',
+    'weapon_bayonet',
+    'weapon_knife_m9_bayonet',
+    'weapon_knife_karambit',
+    'weapon_knife_kukri',
+  ]) {
+    const detector = new GameEventDetector({ game: 'cs2' });
+    const player = { weapons: knifeWeapons(name) };
+    detector.ingest(csKnife(0, { player }));
+    assert.equal(knifeCandidates(detector.ingest(csKnife(1, { player }))).length, 1, name);
+  }
+  for (const weapons of [
+    knifeWeapons('weapon_knife_t'),
+    knifeWeapons('weapon_knife', { paintkit: 'different' }),
+    { weapon_1: knifeWeapons().weapon_0 },
+  ]) {
+    const detector = new GameEventDetector({ game: 'cs2' });
+    detector.ingest(csKnife(0));
+    assert.equal(knifeCandidates(detector.ingest(csKnife(1, { player: { weapons } }))).length, 0);
+    assert.equal(knifeCandidates(detector.ingest(csKnife(2, { player: { weapons } }))).length, 1);
+  }
+});
+
+test('switching from a gun to a knife on the kill snapshot is not enough evidence', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  detector.ingest(
+    csKnife(0, { player: { weapons: knifeWeapons('weapon_ak47', { type: 'Rifle' }) } }),
+  );
+  assert.equal(knifeCandidates(detector.ingest(csKnife(1))).length, 0);
+  assert.equal(knifeCandidates(detector.ingest(csKnife(2))).length, 1);
+});
+
+test('knife evidence must be fresh by both receive and provider clocks, including equal provider times', () => {
+  for (const [receiveGap, providerGap, expected] of [
+    [6000, 6, 1],
+    [6001, 6, 0],
+    [1000, 6.001, 0],
+    [1000, 0, 1],
+    [-1, 0, 0],
+  ]) {
+    let time = 10_000;
+    const detector = new GameEventDetector({ game: 'cs2', now: () => time });
+    const provider = (timestamp) => ({ appid: 730, steamid: LOCAL, timestamp });
+    detector.ingest(csKnife(0, { provider: provider(100) }));
+    time += receiveGap;
+    assert.equal(
+      knifeCandidates(detector.ingest(csKnife(1, { provider: provider(100 + providerGap) })))
+        .length,
+      expected,
+    );
+  }
+});
+
+test('a knife heartbeat after a gap starts new evidence without attributing the missed interval', () => {
+  let time = 0;
+  const detector = new GameEventDetector({ game: 'cs2', now: () => time });
+  detector.ingest(csKnife(0));
+  time = 6001;
+  assert.equal(knifeCandidates(detector.ingest(csKnife(1))).length, 0);
+  time += 1000;
+  assert.equal(knifeCandidates(detector.ingest(csKnife(2))).length, 1);
+});
+
+test('knife candidates do not bridge unavailable local data, even when multikills recover', () => {
+  for (const unavailable of [
+    cs(2, { player: undefined }),
+    cs(2, {
+      player: {
+        steamid: OTHER,
+        activity: 'playing',
+        state: { round_kills: 99 },
+        weapons: knifeWeapons(),
+      },
+    }),
+    cs(2, {
+      player: {
+        steamid: LOCAL,
+        activity: 'menu',
+        state: { round_kills: 2 },
+        weapons: knifeWeapons(),
+      },
+    }),
+    cs(2, { player: { steamid: LOCAL, activity: 'playing', weapons: knifeWeapons() } }),
+    csKnife(2, { map: undefined }),
+    csKnife(2, { round: undefined }),
+    csKnife(-1),
+  ]) {
+    const detector = new GameEventDetector({ game: 'cs2' });
+    detector.ingest(csKnife(0));
+    const [double] = detector.ingest(csKnife(2));
+    assert.equal(knifeCandidates(detector.ingest(unavailable)).length, 0);
+    const recovered = detector.ingest(csKnife(3));
+    assert.equal(knifeCandidates(recovered).length, 0);
+    assert.equal(recovered[0].type, 'triple-kill');
+    assert.equal(recovered[0].sequenceId, double.sequenceId);
+    assert.equal(knifeCandidates(detector.ingest(csKnife(4))).length, 1);
+  }
+});
+
+test('stale and invalid packets cannot retain knife evidence while normal counters stay protected', () => {
+  for (const invalid of [
+    csKnife(99, { provider: { appid: 730, steamid: LOCAL, timestamp: 9 } }),
+    csKnife(99, { provider: { appid: 730, steamid: LOCAL, timestamp: null } }),
+    csKnife(99, { provider: { appid: 570, steamid: LOCAL, timestamp: 10 } }),
+    null,
+  ]) {
+    const detector = new GameEventDetector({ game: 'cs2' });
+    detector.ingest(csKnife(0));
+    assert.deepEqual(detector.ingest(invalid), []);
+    assert.equal(knifeCandidates(detector.ingest(csKnife(1))).length, 0);
+    assert.equal(knifeCandidates(detector.ingest(csKnife(2))).length, 1);
+  }
+});
+
+test('context, round and counter resets establish a new knife baseline instead of replaying kills', () => {
+  for (const changed of [
+    { map: { name: 'de_other', round: 2, phase: 'live' } },
+    { map: { name: 'de_dust2', round: 3, phase: 'live' } },
+    { map: { name: 'de_dust2', round: 2, phase: 'live', matchid: 'different-match' } },
+  ]) {
+    const detector = new GameEventDetector({ game: 'cs2' });
+    detector.ingest(
+      csKnife(0, { map: { name: 'de_dust2', round: 2, phase: 'live', matchid: 'original-match' } }),
+    );
+    assert.equal(knifeCandidates(detector.ingest(csKnife(1, changed))).length, 0);
+    assert.equal(knifeCandidates(detector.ingest(csKnife(2, changed))).length, 1);
+  }
+  const detector = new GameEventDetector({ game: 'cs2' });
+  detector.ingest(csKnife(3));
+  assert.deepEqual(detector.ingest(csKnife(0)), []);
+  assert.equal(
+    knifeCandidates(detector.ingest(csKnife(1))).length,
+    1,
+    'the reset is a fresh baseline',
+  );
+});
+
+test('knife evidence cannot cross connection expiry or an explicit detector reset', () => {
+  for (const reset of [false, true]) {
+    let time = 0;
+    const detector = new GameEventDetector({ game: 'cs2', now: () => time });
+    detector.ingest(csKnife(0));
+    if (reset) detector.reset();
+    else {
+      time = 30_001;
+      detector.tick();
+    }
+    assert.equal(knifeCandidates(detector.ingest(csKnife(1))).length, 0);
+    assert.equal(knifeCandidates(detector.ingest(csKnife(2))).length, 1);
+  }
+});
+
+test('a newly proven local identity must establish its own knife baseline', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  detector.ingest(csKnife(0));
+  const other = {
+    provider: { appid: 730, steamid: OTHER, timestamp: 10 },
+    player: { steamid: OTHER },
+  };
+  assert.deepEqual(detector.ingest(csKnife(1, other)), []);
+  assert.equal(knifeCandidates(detector.ingest(csKnife(2, other))).length, 1);
+});
+
+test('a trusted terminal round increment can emit a candidate after the normal final tier', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  detector.ingest(csKnife(0));
+  detector.ingest(csKnife(2));
+  const events = detector.ingest(
+    csKnife(3, {
+      map: { name: 'de_dust2', round: 3, phase: 'live' },
+      round: { phase: 'over' },
+    }),
+  );
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ['triple-kill', 'knife-kill-candidate'],
+  );
+});
+
+test('possible knife detection explicitly cannot rule out delayed grenade damage', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  detector.ingest(csKnife(0));
+  // A previously thrown grenade could cause this kill while the knife remains
+  // equipped. GSI supplies no causal kill-weapon field here; this fixture's
+  // descriptive flag is not a game-provided attribution or a detector input.
+  const events = detector.ingest(csKnife(1, { syntheticCause: 'delayed-grenade' }));
+  const [candidate] = knifeCandidates(events);
+  assert.equal(candidate?.label, 'Possible knife kill');
+  assert.notEqual(candidate?.label, 'Knife kill');
+});
+
+test('Dota weapon-like payloads do not enable CS2 knife detection', () => {
+  const detector = new GameEventDetector({ game: 'dota2' });
+  const snapshot = (kills) =>
+    dota(kills, {
+      player: { steamid: LOCAL, activity: 'playing', kills, weapons: knifeWeapons() },
+    });
+  detector.ingest(snapshot(0));
+  assert.deepEqual(detector.ingest(snapshot(1)), []);
+  assert.deepEqual(
+    detector.ingest(snapshot(2)).map((event) => event.type),
+    ['double-kill'],
+  );
 });

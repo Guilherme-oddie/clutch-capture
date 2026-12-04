@@ -40,7 +40,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Unexpected source commit.' }
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ($version -ne '1.0.0') { throw 'This release workflow expects version 1.0.0.' }
+          if ($version -isnot [string] -or $version.Length -gt 64 -or $version -cnotmatch '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') { throw 'A stable semantic version X.Y.Z is required.' }
+          if (-not (Test-Path -LiteralPath "docs/releases/v$version.md" -PathType Leaf)) { throw 'Release notes for this version are missing.' }
           $publish = $false
           if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/main') {
             if ($env:BEFORE_SHA -notmatch '^[a-f0-9]{40}$' -or $env:BEFORE_SHA -eq ('0' * 40)) { throw 'Missing previous main commit.' }

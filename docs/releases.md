@@ -1,6 +1,8 @@
 # Windows release process
 
-Version 1.0.0 is distributed as an x64 per-user NSIS installer and a portable directory ZIP. Both contain the same application and pinned production dependencies. `npm run dist:win` builds them without publishing; `npm run pack:win` builds only `release/win-unpacked`.
+Stable releases are distributed as an x64 per-user NSIS installer and a portable directory ZIP. Both contain the same application and pinned production dependencies. `npm run dist:win` builds them without publishing; `npm run pack:win` builds only `release/win-unpacked`.
+
+The workflow derives the version from `package.json`, requires the same version in the lockfile and source manifest, and reads notes from `docs/releases/vX.Y.Z.md`. Versions must be numeric stable `X.Y.Z` values, without leading zeroes, prerelease/build suffixes, whitespace, or path characters. Package names and `vX.Y.Z` tags use only that validated version; malformed values fail before publication.
 
 ## Installer and data
 
@@ -21,19 +23,19 @@ The `Windows release` workflow runs on pull requests to `main` and pushes to `ma
 5. Packaged version, native-binary, source-SHA, clean-tracked-tree, and resource checks.
 6. SHA-256 checksums and a source manifest, uploaded as a workflow artifact for review.
 
-Pull requests cannot publish. Publication requires a validated push to this repository's `main` with version **1.0.0**, either introducing that version or retrying it while its release tag is still absent. All preceding steps must succeed. This permits a corrective main commit after a check/build failure without changing the version. Once the tag exists, later same-version commits do not publish; rerun the original source run to resume its matching draft. A tag at the wrong source commit needs deliberate maintainer intervention or a new version and is never moved automatically. A separate job has `contents: write`; build/test jobs have read-only repository permissions. No personal access token or local Git credential is used.
+Pull requests cannot publish. Publication requires a validated push to this repository's `main` with a stable package version, either introducing that version or retrying it while its release tag is still absent. All preceding steps must succeed. This permits a corrective main commit after a check/build failure without changing the version. Once the tag exists, later same-version commits do not publish; rerun the original source run to resume its matching draft. A tag at the wrong source commit needs deliberate maintainer intervention or a new version and is never moved automatically. A separate job has `contents: write`; build/test jobs have read-only repository permissions. No personal access token or local Git credential is used.
 
-Before changing GitHub state, the publish job rechecks asset hashes, manifest source SHA, repository identity, event/ref, and current `main` SHA. It creates `v1.0.0` at that validated source SHA or verifies an existing lightweight/annotated tag resolves to that exact commit. It never moves an existing tag. The GitHub API creates a draft release, uploads all expected assets, then publishes it. Reruns can resume a matching draft; an already published asset is never replaced. A mismatching tag, source marker, checksum, or unexpected asset fails publication.
+Before changing GitHub state, the publish job rechecks the manifest version against the checked-out package, asset hashes, manifest source SHA, repository identity, event/ref, and current `main` SHA. It creates the derived version tag at that validated source SHA or verifies an existing lightweight/annotated tag resolves to that exact commit. It never moves an existing tag or changes earlier releases. The GitHub API creates a draft release, uploads all expected assets, then publishes it. Reruns can resume a matching draft; an already published asset is never replaced. A mismatching version, tag, source marker, checksum, or unexpected asset fails publication.
 
 The release contains the installer, ZIP, `SHA256SUMS.txt`, `SOURCE.json`, and notes with the source commit. `SHA256SUMS.txt` covers the two packages, manifest, and notes. To verify a downloaded package in PowerShell:
 
 ```powershell
-Get-FileHash .\ClutchCapture-Setup-1.0.0-x64.exe -Algorithm SHA256
-Get-FileHash .\ClutchCapture-1.0.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ClutchCapture-Setup-1.0.1-x64.exe -Algorithm SHA256
+Get-FileHash .\ClutchCapture-1.0.1-win-x64.zip -Algorithm SHA256
 ```
 
 Compare each result with its entry in `SHA256SUMS.txt`. Checksums establish file integrity relative to that release; the application is not code-signed. The workflow uses the automatic `GITHUB_TOKEN`; GitHub does not start a separate tag-triggered workflow for tags created with that token, so validation and publication stay in this workflow. See [GitHub's token/event rules](https://docs.github.com/en/actions/concepts/security/github_token).
 
-The installer helper is a required CI check, not evidence of a successful run until the workflow completes. It does not launch the installed app or test a real Windows sign-in. This workflow is deliberately scoped to 1.0.0. A later release needs an explicit version/notes/guard update reviewed in a pull request. It is not an automatic updater. For runtime evidence and remaining physical installation/login checks, see [Validation](validation.md) and [1.0.0 notes](releases/v1.0.0.md).
+The installer helper is a required CI check, not evidence of a successful run until the workflow completes. It derives the installer filename from the validated package version while keeping the installation path and startup app ID stable. It does not launch the installed app or test a real Windows sign-in. Future stable releases require matching package/lockfile version updates and versioned notes reviewed in a pull request; they reuse these guards. Existing version tags and published assets, including 1.0.0, remain immutable. This is not an automatic updater. For runtime evidence and remaining physical installation/login checks, see [Validation](validation.md), [1.0.1 notes](releases/v1.0.1.md), and [1.0.0 notes](releases/v1.0.0.md).
 
 Configuration and API references: [electron-builder 26 NSIS options](https://www.electron.build/v26/docs/nsis/), [Git references](https://docs.github.com/en/rest/git/refs), [releases](https://docs.github.com/en/rest/releases/releases), and [release assets/digests](https://docs.github.com/en/rest/releases/assets).

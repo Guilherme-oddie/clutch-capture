@@ -227,6 +227,25 @@ test('invalid credentials are rejected before a game/config directory is modifie
   await assert.rejects(fs.stat(path.join(gameRoot, 'game', 'csgo')), { code: 'ENOENT' });
 });
 
+test('a pre-knife CS2 integration needs repair before weapon candidates can be detected', async (t) => {
+  const { root } = await fixture(t);
+  const gameRoot = path.join(root, 'CS');
+  await gameAt(gameRoot, 'cs2');
+  const options = { selectedPath: gameRoot, steamRoots: [], token: TOKEN };
+  const installed = await installGameIntegration('cs2', TOKEN, options);
+  const oldConfig = buildGsiConfig('cs2', TOKEN).replace(/\s*"player_weapons" "1"\n/, '\n');
+  assert.doesNotMatch(oldConfig, /player_weapons/);
+  await fs.writeFile(installed.configFile, oldConfig);
+  const outdated = await inspectGameInstallation('cs2', options);
+  assert.equal(outdated.configStatus, 'outdated');
+  assert.equal(outdated.configured, false);
+  const repaired = await installGameIntegration('cs2', TOKEN, options);
+  assert.equal(repaired.configStatus, 'ready');
+  assert.equal(repaired.requiresRestart, true);
+  assert.match(await fs.readFile(repaired.configFile, 'utf8'), /"player_weapons" "1"/);
+  assert.equal(JSON.stringify(repaired).includes(TOKEN), false);
+});
+
 test('a configuration directory junction outside the verified game cannot receive a write', async (t) => {
   const { root } = await fixture(t);
   const gameRoot = path.join(root, 'CS');
