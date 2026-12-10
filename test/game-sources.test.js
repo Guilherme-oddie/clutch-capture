@@ -67,6 +67,45 @@ test('manual refresh after a completed query sees new windows without a retained
   assert.equal(calls, 3, 'each later presence observation requests current native data');
 });
 
+test('manual mode lists external named windows with their original source objects and never adds them to auto discovery', async () => {
+  const arbitrary = { id: 'window:42:0', name: 'Example racing game' };
+  const duplicateTitle = { id: 'window:43:0', name: arbitrary.name };
+  const cs = { id: 'window:2:0', name: 'Counter-Strike 2' };
+  const ownWindow = { id: 'window:50:0', name: 'Clutch Capture' };
+  const gate = deferred();
+  let calls = 0;
+  const catalog = createGameSourceCatalog(
+    {
+      getSources: () => {
+        calls++;
+        return gate.promise;
+      },
+    },
+    {
+      getExcludedWindowIds: () => [ownWindow.id],
+    },
+  );
+  const requests = [catalog.forGame('other'), catalog.all(), catalog.forGame('cs2')];
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  gate.resolve([
+    arbitrary,
+    { ...arbitrary },
+    duplicateTitle,
+    ownWindow,
+    cs,
+    { id: 'screen:42:0', name: arbitrary.name },
+    { id: 'window:12', name: arbitrary.name },
+    { id: 'window:8:0', name: '  ' },
+    null,
+  ]);
+  const [manual, automatic, csSources] = await Promise.all(requests);
+  assert.deepEqual(manual, [arbitrary, duplicateTitle, cs]);
+  assert.equal(manual[0], arbitrary, 'preserve the native source for the capture request');
+  assert.deepEqual(automatic, [{ ...cs, game: 'cs2' }]);
+  assert.deepEqual(csSources, [cs]);
+});
+
 test('shared failure reaches UI and automation and the next request can recover', async () => {
   const failure = new Error('Native enumeration unavailable');
   const gate = deferred();

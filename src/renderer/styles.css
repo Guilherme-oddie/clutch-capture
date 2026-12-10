@@ -955,6 +955,11 @@ h2 {
   gap: 6px;
   color: #70817d;
 }
+.preview-source-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .preview-indicator {
   width: 4px;
   height: 4px;
@@ -1287,6 +1292,9 @@ h2 {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
+.game-option.other-game-option {
+  grid-column: 1 / -1;
+}
 .game-option {
   position: relative;
   display: flex;
@@ -1326,6 +1334,10 @@ h2 {
 .game-mark.cs2 {
   color: #e4b365;
   background: #433620;
+}
+.game-mark.other {
+  color: #a4bac1;
+  background: #28383e;
 }
 .game-mark.cs2 > span {
   font-family: Manrope, sans-serif;
@@ -2034,6 +2046,9 @@ h2 {
 .clip-cover.cs2 {
   background: radial-gradient(ellipse, #55452c, #24221c);
 }
+.clip-cover.other {
+  background: radial-gradient(ellipse, #35484f, #20262a);
+}
 .clip-cover > .game-mark {
   width: 40px;
   height: 40px;
@@ -2088,6 +2103,9 @@ h2 {
   font-size: 8px;
   color: #7e8e7d;
   margin-top: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .recent-clips {
   gap: 10px;

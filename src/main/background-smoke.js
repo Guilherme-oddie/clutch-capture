@@ -446,6 +446,75 @@ export async function runBackgroundSmoke({
     await inputs();
     await bounded(pauseAutomation(), 'The final Pause did not finish capture.');
     await until(idle, 'The final worker was not released.');
+
+    stage = 'other-games-manual-highlight';
+    const other = { id: 'window:77015:0', game: 'other', name: 'Synthetic Racing Game' };
+    const dashboard = (script) => mainWindow.webContents.executeJavaScript(script);
+    const manualState = await bounded(
+      dashboard("window.clutch.saveSettings({ game: 'other' })"),
+      'The dashboard could not switch to manual capture.',
+    );
+    assert(
+      manualState.game === 'other' && manualState.autoCaptureEnabled && !manualState.setupInfo,
+      'Manual mode did not retain the integrated preference or remove its setup.',
+    );
+    setSources([cs2, other]);
+    await until(
+      () => idle() && getState().autoCapture.phase === 'disabled',
+      'Manual mode did not suspend automatic starts.',
+    );
+    const windows = await bounded(dashboard('window.clutch.getSources()'), 'Manual list failed.');
+    assert(
+      windows.some((source) => source.id === other.id),
+      'The manual window was not listed.',
+    );
+    let missingSourceRejected = false;
+    try {
+      await bounded(
+        dashboard('window.clutch.beginCapture({})'),
+        'Empty selection did not respond.',
+      );
+    } catch (error) {
+      missingSourceRejected = /select the game window/i.test(error.message);
+    }
+    assert(missingSourceRejected && idle(), 'Manual capture started without a window selection.');
+    await bounded(
+      dashboard(`window.clutch.beginCapture({ sourceId: ${JSON.stringify(other.id)} })`),
+      'Manual capture of the chosen window failed.',
+    );
+    await until(
+      () => recording('other') && getState().sourceId === other.id,
+      'Wrong window opened.',
+    );
+    const manualWorker = await inputs();
+    await until(() => engine.getStatus().bufferSeconds >= 5, 'Manual replay buffer did not fill.');
+    const manualMark = await bounded(
+      dashboard('window.clutch.triggerHighlight()'),
+      'Manual mark failed.',
+    );
+    await until(
+      () => getState().clips.some((clip) => clip.id === manualMark.id),
+      'Manual clip was not saved.',
+      30_000,
+    );
+    const manualClip = getState().clips.find((clip) => clip.id === manualMark.id);
+    assert(
+      manualClip.game === 'other' &&
+        manualClip.gameTitle === other.name &&
+        (await stat(manualClip.path)).size > 1000,
+      'The saved highlight did not belong to the selected manual window.',
+    );
+    await bounded(dashboard('window.clutch.endCapture()'), 'Manual Stop did not finish.');
+    await until(
+      () => idle() && manualWorker.isDestroyed(),
+      'Manual capture worker was not released.',
+    );
+    checks.push(
+      'other-games-no-automatic-start',
+      'other-games-explicit-window',
+      'other-games-manual-highlight',
+    );
+
     await bounded(configure({ autoCaptureEnabled: false }), 'Automatic capture was not disabled.');
     setSources([]);
     assert(

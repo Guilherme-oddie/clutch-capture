@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CaptureEngine, parseSegmentList } from '../src/main/capture-engine.js';
+import { scanClips } from '../src/main/clip-library.js';
 import { GameEventDetector } from '../src/core/game-events.js';
 import { selectVideoEncoder } from '../src/main/video-encoder.js';
 import {
@@ -754,6 +755,7 @@ for (const withAudio of [false, true]) {
         );
         await engine.start({
           game: 'dota2',
+          gameTitle: 'A title is only saved for Other games',
           preSeconds: 2,
           postSeconds: 2,
           fps: 30,
@@ -791,6 +793,7 @@ for (const withAudio of [false, true]) {
         assert.ok(partialClip.durationSeconds >= 2.4 && partialClip.durationSeconds <= 2.7);
         for (const clip of clips) {
           assert.equal(path.dirname(clip.path), path.join(root, 'saved clips'));
+          assert.equal(Object.hasOwn(clip, 'gameTitle'), false);
           const metadata = JSON.parse(await readFile(clip.path.replace(/\.mp4$/, '.json'), 'utf8'));
           assert.deepEqual(metadata, clip);
           const decoded = await run(['-hide_banner', '-i', clip.path, '-f', 'null', '-'], root);
@@ -812,6 +815,76 @@ for (const withAudio of [false, true]) {
     },
   );
 }
+
+test(
+  'Other games saves and reloads a decodable manual clip with the selected window title',
+  { skip: !ffmpegPath, timeout: 30_000 },
+  async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'clutch-other-game-'));
+    const clipsDir = path.join(root, 'saved clips');
+    const clips = [];
+    const errors = [];
+    let now = 1_700_000_000_000;
+    const engine = new CaptureEngine({
+      ffmpegPath,
+      clipsDir,
+      tempDir: path.join(root, 'capture buffer'),
+      onClip: (clip) => clips.push(clip),
+      onError: (error) => errors.push(error.message),
+      now: () => now,
+    });
+
+    try {
+      const gameTitle = `Jogo de teste — ${'x'.repeat(184)}`;
+      const source = await makeVideo(root, 8);
+      await engine.start({
+        game: 'other',
+        gameTitle: `  ${gameTitle}text beyond the limit  `,
+        preSeconds: 2,
+        postSeconds: 2,
+        fps: 30,
+        videoEncoder: 'software',
+        systemAudioEnabled: false,
+        micEnabled: false,
+      });
+      await engine.writeChunk(source);
+      now += 4_000;
+      engine.trigger({
+        id: 'other-game-highlight',
+        label: 'Manual highlight',
+        game: 'other',
+        type: 'manual',
+        gameTitle: 'A mark cannot replace the selected window title',
+      });
+      await engine.stop();
+
+      assert.deepEqual(errors, []);
+      assert.equal(clips.length, 1);
+      const [clip] = clips;
+      assert.equal(clip.game, 'other');
+      assert.equal(clip.gameTitle, gameTitle);
+      assert.equal(clip.label, 'Manual highlight');
+      assert.equal(clip.durationSeconds, 4);
+      assert.equal(Object.hasOwn(clip, 'sequenceId'), false);
+      assert.deepEqual(await scanClips(clipsDir), clips);
+
+      const decoded = await run(
+        ['-hide_banner', '-xerror', '-i', clip.path, '-f', 'framemd5', '-'],
+        root,
+      );
+      assert.match(decoded, /Video: h264/);
+      const frames = decoded.split(/\r?\n/).filter((line) => /^0,/.test(line));
+      assert.ok(frames.length >= 40, 'the full highlight decodes');
+      assert.ok(
+        new Set(frames.map((frame) => frame.split(',').at(-1).trim())).size > 1,
+        'the highlight contains moving video',
+      );
+    } finally {
+      await engine.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test(
   'a closed live CSV segment releases a highlight before the recorder stops',

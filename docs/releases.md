@@ -30,12 +30,12 @@ Before changing GitHub state, the publish job rechecks the manifest version agai
 The release contains the installer, ZIP, `SHA256SUMS.txt`, `SOURCE.json`, and notes with the source commit. `SHA256SUMS.txt` covers the two packages, manifest, and notes. To verify a downloaded package in PowerShell:
 
 ```powershell
-Get-FileHash .\ClutchCapture-Setup-1.0.1-x64.exe -Algorithm SHA256
-Get-FileHash .\ClutchCapture-1.0.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ClutchCapture-Setup-1.1.2-x64.exe -Algorithm SHA256
+Get-FileHash .\ClutchCapture-1.1.2-win-x64.zip -Algorithm SHA256
 ```
 
 Compare each result with its entry in `SHA256SUMS.txt`. Checksums establish file integrity relative to that release; the application is not code-signed. The workflow uses the automatic `GITHUB_TOKEN`; GitHub does not start a separate tag-triggered workflow for tags created with that token, so validation and publication stay in this workflow. See [GitHub's token/event rules](https://docs.github.com/en/actions/concepts/security/github_token).
 
-The installer helper is a required CI check, not evidence of a successful run until the workflow completes. It derives the installer filename from the validated package version while keeping the installation path and startup app ID stable. It does not launch the installed app or test a real Windows sign-in. Future stable releases require matching package/lockfile version updates and versioned notes reviewed in a pull request; they reuse these guards. Existing version tags and published assets, including 1.0.0, remain immutable. This is not an automatic updater. For runtime evidence and remaining physical installation/login checks, see [Validation](validation.md), [1.0.1 notes](releases/v1.0.1.md), and [1.0.0 notes](releases/v1.0.0.md).
+The installer helper is a required CI check, not evidence of a successful run until the workflow completes. It derives the installer filename from the validated package version while keeping the installation path and startup app ID stable. It does not launch the installed app or test a real Windows sign-in. Future stable releases require matching package/lockfile version updates and versioned notes reviewed in a pull request; they reuse these guards. Existing version tags and published assets, including 1.0.0, remain immutable. This is not an automatic updater. For runtime evidence and remaining physical installation/login checks, see [Validation](validation.md), [1.1.2 notes](releases/v1.1.2.md), [1.0.1 notes](releases/v1.0.1.md), and [1.0.0 notes](releases/v1.0.0.md).
 
 Configuration and API references: [electron-builder 26 NSIS options](https://www.electron.build/v26/docs/nsis/), [Git references](https://docs.github.com/en/rest/git/refs), [releases](https://docs.github.com/en/rest/releases/releases), and [release assets/digests](https://docs.github.com/en/rest/releases/assets).

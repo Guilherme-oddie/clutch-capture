@@ -38,8 +38,9 @@ import { CAPTURE_PREVIEW_FPS } from '../core/capture-preview.js';
 import { describeGameDetection } from './gsi-status.js';
 import { IntegrationStatus } from './IntegrationStatus.jsx';
 import { INTEGRATION_TIMEOUT_MS } from '../core/integration-status.js';
+import { isIntegratedGame } from '../core/settings.js';
 
-const gameNames = { dota2: 'Dota 2', cs2: 'Counter-Strike 2' };
+const gameNames = { dota2: 'Dota 2', cs2: 'Counter-Strike 2', other: 'Other games' };
 const gameFolders = {
   dota2: 'Steam\\steamapps\\common\\dota 2 beta\\game\\dota\\cfg\\gamestate_integration',
   cs2: 'Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\cfg',
@@ -52,10 +53,12 @@ function GameMark({ game, small = false }) {
         <svg viewBox="0 0 36 36" fill="currentColor">
           <path d="m4 3 27 2 2 28L3 31Zm5 5 16 20 5 1L15 9Zm-1 6 1 12 9 2Zm13-4 7 9-1-10Z" />
         </svg>
-      ) : (
+      ) : game === 'cs2' ? (
         <span>
           CS<span className="cs-number">2</span>
         </span>
+      ) : (
+        <Gamepad2 />
       )}
     </span>
   );
@@ -102,6 +105,11 @@ function ClipCard({
   selected = false,
   onSelect,
 }) {
+  const windowTitle =
+    clip.game === 'other' && typeof clip.gameTitle === 'string'
+      ? clip.gameTitle.trim().slice(0, 200)
+      : '';
+  const gameLabel = windowTitle || gameNames[clip.game] || 'Game';
   return (
     <article
       className={`clip-card ${selected ? 'is-selected' : ''}`}
@@ -131,8 +139,8 @@ function ClipCard({
         <div className="clip-details">
           <strong>{clip.label || 'Highlight'}</strong>
           <ArrowUpRight size={16} />
-          <span>
-            {gameNames[clip.game] || 'Game'} · {dateLabel(clip.createdAt)}
+          <span title={gameLabel}>
+            {gameLabel} · {dateLabel(clip.createdAt)}
           </span>
         </div>
       </button>
@@ -684,6 +692,7 @@ function AutomationStatus({ state, actions, onOpenSettings }) {
 
 function BackgroundSettings({ state, actions }) {
   const { startWithWindows = false, autoCaptureEnabled = false, startup = {} } = state;
+  const integratedGame = isIntegratedGame(state.game);
   const locked = Boolean(state.settingsBusy || state.automationBusy);
   return (
     <section className="panel background-settings" aria-labelledby="background-capture-title">
@@ -719,23 +728,31 @@ function BackgroundSettings({ state, actions }) {
       <div className="setting-row">
         <div>
           <strong>Start capture automatically</strong>
-          <span>Detect Dota 2 or Counter-Strike 2 and capture the game window.</span>
+          <span>
+            {integratedGame
+              ? 'Detect Dota 2 or Counter-Strike 2 and capture the game window.'
+              : 'Select Dota 2 or CS2 to use automatic capture.'}
+          </span>
         </div>
         <Switch
           checked={autoCaptureEnabled}
           onChange={(enabled) => actions.setAutoCaptureEnabled?.(enabled)}
           label="Start capture automatically"
-          disabled={locked || !actions.setAutoCaptureEnabled}
+          disabled={locked || !integratedGame || !actions.setAutoCaptureEnabled}
         />
       </div>
-      <p className="background-help">
-        Automatic capture uses your saved video settings. Computer audio, microphone and webcam
-        start only when enabled in your saved preferences.
-      </p>
-      <p className="background-help">
-        Turning this off prevents new automatic starts. An active recording continues until you
-        pause or stop capture.
-      </p>
+      {integratedGame && (
+        <>
+          <p className="background-help">
+            Automatic capture uses your saved video settings. Computer audio, microphone and webcam
+            start only when enabled in your saved preferences.
+          </p>
+          <p className="background-help">
+            Turning this off prevents new automatic starts. An active recording continues until you
+            pause or stop capture.
+          </p>
+        </>
+      )}
       <p className="background-tray-help">
         Closing the window with X keeps Clutch Capture in the tray. Choose Exit from the tray menu
         to stop capture and quit.
@@ -774,7 +791,6 @@ export default function App({ controller }) {
     error = '',
     notice = '',
     gsi = {},
-    setupInfo = null,
   } = state;
   const [page, setPage] = useState('capture');
   const [showSetup, setShowSetup] = useState(false);
@@ -785,6 +801,7 @@ export default function App({ controller }) {
   const pendingDeleteIds = new Set(deletingClipIds);
   if (deletingClipId) pendingDeleteIds.add(deletingClipId);
   const libraryBusy = clipsRefreshing || pendingDeleteIds.size > 0;
+  const integratedGame = isIntegratedGame(game);
   const selectedSource = sources.find((source) => source.id === sourceId);
   const currentClips = clips.filter((clip) => clip.game === game);
   const currentEvents = events.filter((event) => event.game === game);
@@ -830,7 +847,7 @@ export default function App({ controller }) {
     setShowSetup((value) => !value);
   }
 
-  const setupPanel = (
+  const setupPanel = integratedGame && (
     <section className="setup-panel">
       <div className="setup-title">
         <span className="icon-box">
@@ -941,9 +958,11 @@ export default function App({ controller }) {
           </div>
         </div>
         <div className="sidebar-bottom">
-          <button className="help-button" onClick={openSetup}>
-            <CircleHelp size={18} /> Connect my game <ArrowUpRight size={15} />
-          </button>
+          {integratedGame && (
+            <button className="help-button" onClick={openSetup}>
+              <CircleHelp size={18} /> Connect my game <ArrowUpRight size={15} />
+            </button>
+          )}
           <div className="local-status">
             <span className="status-dot" />
             <span>Made for your PC</span>
@@ -1006,10 +1025,10 @@ export default function App({ controller }) {
             </button>
           </div>
 
-          {page !== 'library' && (
+          {page !== 'library' && integratedGame && (
             <IntegrationStatus state={state} actions={actions} onOpenSetup={openSetup} />
           )}
-          {page !== 'library' && (
+          {page !== 'library' && integratedGame && (
             <AutomationStatus
               state={state}
               actions={actions}
@@ -1175,9 +1194,11 @@ export default function App({ controller }) {
                         </div>
                         <div className="preview-bottom-label">
                           <span className={`preview-indicator ${recording ? 'active' : ''}`} />
-                          {recording
-                            ? selectedSource?.name || 'Capturing game window'
-                            : 'Waiting for capture to start'}
+                          <span className="preview-source-name" title={selectedSource?.name}>
+                            {recording
+                              ? selectedSource?.name || 'Capturing game window'
+                              : 'Waiting for capture to start'}
+                          </span>
                           <span className="preview-audio">
                             <AudioLines size={15} />
                             {systemAudioEnabled && micEnabled
@@ -1222,7 +1243,11 @@ export default function App({ controller }) {
                             className={`button ${recording ? 'stop-button' : 'primary'}`}
                             disabled={
                               busy ||
-                              (!recording && (!sourceId || sourcesBusy || state.integrationBusy))
+                              (!recording &&
+                                (!sourceId ||
+                                  sourcesBusy ||
+                                  state.settingsBusy ||
+                                  state.integrationBusy))
                             }
                             onClick={recording ? actions.stop : actions.start}
                           >
@@ -1273,7 +1298,7 @@ export default function App({ controller }) {
                           <span>Saved highlights</span>
                           <strong>
                             {String(currentClips.length).padStart(2, '0')}
-                            <small>in this game</small>
+                            <small>{integratedGame ? 'in this game' : 'from other games'}</small>
                           </strong>
                         </div>
                       </div>
@@ -1291,13 +1316,15 @@ export default function App({ controller }) {
                       </div>
                       <div className="stat-item">
                         <span className="stat-icon amber">
-                          <Activity size={18} />
+                          {integratedGame ? <Activity size={18} /> : <Keyboard size={18} />}
                         </span>
                         <div>
-                          <span>Game events</span>
+                          <span>{integratedGame ? 'Game events' : 'Save a highlight'}</span>
                           <strong className="connection-value">
-                            {gameDetection.label}
-                            <span className={`tiny-dot ${detectionReady ? 'connected' : ''}`} />
+                            {integratedGame ? gameDetection.label : 'Ctrl+Shift+F8'}
+                            {integratedGame && (
+                              <span className={`tiny-dot ${detectionReady ? 'connected' : ''}`} />
+                            )}
                           </strong>
                         </div>
                       </div>
@@ -1355,41 +1382,45 @@ export default function App({ controller }) {
                       )}
                     </section>
 
-                    <section className="events-section panel">
-                      <div className="section-heading">
-                        <div className="section-title">
-                          <Activity size={16} />
-                          <h2>Game activity</h2>
+                    {integratedGame && (
+                      <section className="events-section panel">
+                        <div className="section-heading">
+                          <div className="section-title">
+                            <Activity size={16} />
+                            <h2>Game activity</h2>
+                          </div>
+                          <span className="section-meta">Live</span>
                         </div>
-                        <span className="section-meta">Live</span>
-                      </div>
-                      {currentEvents.length ? (
-                        <div className="events-list">
-                          {currentEvents.slice(0, 5).map((event) => (
-                            <div className="event-row" key={event.id}>
-                              <span className="event-icon">
-                                <Sparkles size={14} />
-                              </span>
-                              <strong>{event.label}</strong>
-                              <span className="event-game">{gameNames[event.game] || 'Game'}</span>
-                              <time>{dateLabel(event.timestamp)}</time>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="empty-events">
-                          <span className="event-wait-dot" />
-                          <p>
-                            {detectionReady
-                              ? 'Waiting for new kills. Activity starts with your next kill.'
-                              : gameDetection.detail}
-                          </p>
-                          <button onClick={openSetup}>
-                            Connect game <ArrowUpRight size={13} />
-                          </button>
-                        </div>
-                      )}
-                    </section>
+                        {currentEvents.length ? (
+                          <div className="events-list">
+                            {currentEvents.slice(0, 5).map((event) => (
+                              <div className="event-row" key={event.id}>
+                                <span className="event-icon">
+                                  <Sparkles size={14} />
+                                </span>
+                                <strong>{event.label}</strong>
+                                <span className="event-game">
+                                  {gameNames[event.game] || 'Game'}
+                                </span>
+                                <time>{dateLabel(event.timestamp)}</time>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="empty-events">
+                            <span className="event-wait-dot" />
+                            <p>
+                              {detectionReady
+                                ? 'Waiting for new kills. Activity starts with your next kill.'
+                                : gameDetection.detail}
+                            </p>
+                            <button onClick={openSetup}>
+                              Connect game <ArrowUpRight size={13} />
+                            </button>
+                          </div>
+                        )}
+                      </section>
+                    )}
                   </>
                 )}
                 {page === 'settings' && <BackgroundSettings state={state} actions={actions} />}
@@ -1425,16 +1456,19 @@ export default function App({ controller }) {
                   </div>
                   <div className="settings-group game-group">
                     <label className="field-label">YOUR GAME</label>
-                    <div className="game-picker">
-                      {['dota2', 'cs2'].map((item) => (
+                    <div className="game-picker" role="group" aria-label="Your game">
+                      {Object.keys(gameNames).map((item) => (
                         <button
                           key={item}
-                          disabled={recording || busy || state.integrationBusy}
+                          aria-pressed={game === item}
+                          disabled={
+                            recording || busy || state.integrationBusy || state.settingsBusy
+                          }
                           onClick={() => actions.setGame(item)}
-                          className={`game-option ${game === item ? 'selected' : ''}`}
+                          className={`game-option ${item === 'other' ? 'other-game-option' : ''} ${game === item ? 'selected' : ''}`}
                         >
                           <GameMark game={item} />
-                          <span>{item === 'dota2' ? 'Dota 2' : 'CS2'}</span>
+                          <span>{item === 'cs2' ? 'CS2' : gameNames[item]}</span>
                           {game === item && (
                             <span className="game-selected-check">
                               <Check size={10} strokeWidth={3} />
@@ -1451,7 +1485,7 @@ export default function App({ controller }) {
                       </label>
                       <button
                         className="text-button source-refresh-button"
-                        disabled={recording || busy || sourcesBusy}
+                        disabled={recording || busy || sourcesBusy || state.settingsBusy}
                         onClick={actions.refreshSources}
                         aria-label="Refresh windows"
                         title="Refresh windows"
@@ -1464,7 +1498,7 @@ export default function App({ controller }) {
                       <Monitor size={16} />
                       <select
                         id="game-source"
-                        disabled={recording || busy || sourcesBusy}
+                        disabled={recording || busy || sourcesBusy || state.settingsBusy}
                         value={sourceId}
                         onChange={(event) => actions.selectSource(event.target.value)}
                       >
@@ -1484,9 +1518,13 @@ export default function App({ controller }) {
                       <ChevronDown size={14} />
                     </div>
                     <p className="field-help">
-                      {sourceStatus === 'empty'
-                        ? `${state.gameInstallation?.found ? 'Executable found. ' : ''}Open the game in borderless windowed mode and click Refresh. This list shows open windows; minimized windows may not appear.`
-                        : 'Only the selected window appears in your video.'}
+                      {!integratedGame
+                        ? sourceStatus === 'empty'
+                          ? 'Open your game in windowed or borderless mode and click Refresh.'
+                          : 'Choose a game window and click Start capture. Mark plays with Save highlight or Ctrl+Shift+F8.'
+                        : sourceStatus === 'empty'
+                          ? `${state.gameInstallation?.found ? 'Executable found. ' : ''}Open the game in borderless windowed mode and click Refresh. This list shows open windows; minimized windows may not appear.`
+                          : 'Only the selected window appears in your video.'}
                     </p>
                     {connectedWithoutWindow && (
                       <div className="message error-message" role="status">

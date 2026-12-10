@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULT_SETTINGS, GAME_INFO } from '../core/settings.js';
+import { DEFAULT_SETTINGS, GAME_INFO, isIntegratedGame } from '../core/settings.js';
 import { getCameraConstraints } from './camera-source.js';
 import { createSourceRefresh, observeSourceActivation } from './source-refresh.js';
 
 const initialState = {
   ...DEFAULT_SETTINGS,
   platform: 'browser',
+  desktopReady: false,
   recording: false,
   busy: false,
   sourceId: '',
@@ -42,6 +43,13 @@ const initialState = {
   setupInfo: GAME_INFO.dota2,
 };
 
+function mergeState(previous, update) {
+  if (update.game && update.game !== previous.game) {
+    return { ...previous, sources: [], sourceId: '', sourceStatus: 'idle', ...update };
+  }
+  return { ...previous, ...update };
+}
+
 export function useController() {
   const [state, setState] = useState(initialState);
   const current = useRef(state);
@@ -58,7 +66,7 @@ export function useController() {
   const sourceRefresh = useRef(null);
   const stopRef = useRef(null);
   const bridge = window.clutch;
-  const patch = (value) => setState((previous) => ({ ...previous, ...value }));
+  const patch = (value) => setState((previous) => mergeState(previous, value));
   const fail = (error) => patch({ error: error?.message || String(error) });
   const needDesktop = () => {
     if (bridge) return true;
@@ -70,7 +78,10 @@ export function useController() {
   };
   useEffect(() => {
     if (!bridge) return;
-    bridge.getInitialState().then(patch).catch(fail);
+    bridge
+      .getInitialState()
+      .then((value) => patch({ ...value, desktopReady: true }))
+      .catch(fail);
     const unsubscribers = [
       bridge.onState((value) => {
         if ((value.recording || value.busy) && cameraPreview.current)
@@ -134,7 +145,9 @@ export function useController() {
         sourceStatus: sources.length ? 'ready' : 'empty',
         sourceId: sources.some((source) => source.id === previous)
           ? previous
-          : sources[0]?.id || '',
+          : isIntegratedGame(game)
+            ? sources[0]?.id || ''
+            : '',
       });
     } catch (error) {
       if (
@@ -180,15 +193,17 @@ export function useController() {
   }, []);
 
   async function integrationTask(method) {
-    if (!needDesktop() || integrationPending.current) return;
+    const game = current.current.game;
+    if (!isIntegratedGame(game) || !needDesktop() || integrationPending.current) return;
     integrationPending.current = true;
     patch({ integrationBusy: true, error: '' });
     try {
       const result = await bridge[method]();
-      current.current = { ...current.current, ...result };
+      if (current.current.game !== game || (result.game && result.game !== game)) return;
+      current.current = mergeState(current.current, result);
       patch(result);
     } catch (error) {
-      fail(error);
+      if (current.current.game === game) fail(error);
     } finally {
       integrationPending.current = false;
       patch({ integrationBusy: false });
@@ -196,8 +211,9 @@ export function useController() {
   }
 
   useEffect(() => {
-    if (bridge?.refreshIntegration) void integrationTask('refreshIntegration');
-  }, [state.game]);
+    if (state.desktopReady && isIntegratedGame(state.game) && bridge?.refreshIntegration)
+      void integrationTask('refreshIntegration');
+  }, [state.desktopReady, state.game]);
 
   async function refreshCameras() {
     if (!bridge) return;
@@ -375,9 +391,9 @@ export function useController() {
         ? await bridge.saveSettings(value)
         : {
             ...value,
-            ...(value.game ? { sourceId: '', sources: [], setupInfo: GAME_INFO[value.game] } : {}),
+            ...(value.game ? { setupInfo: GAME_INFO[value.game] || null } : {}),
           };
-      current.current = { ...current.current, ...updated };
+      current.current = mergeState(current.current, updated);
       patch(updated);
     } catch (error) {
       fail(error);
@@ -419,13 +435,19 @@ export function useController() {
   stopRef.current = stop;
 
   async function automationTask(method) {
-    if (!needDesktop() || automationPending.current || !bridge[method]) return;
+    if (
+      !isIntegratedGame(current.current.game) ||
+      !needDesktop() ||
+      automationPending.current ||
+      !bridge[method]
+    )
+      return;
     automationPending.current = true;
     if (method === 'resumeAutomation') stopCameraPreview();
     patch({ automationBusy: true, error: '' });
     try {
       const updated = await bridge[method]();
-      current.current = { ...current.current, ...updated };
+      current.current = mergeState(current.current, updated);
       if (updated.recording === false && !updated.busy) capture.current = null;
       patch(updated);
     } catch (error) {
@@ -548,7 +570,14 @@ export function useController() {
       selectGameExecutable: () => integrationTask('selectGameExecutable'),
       refreshSources,
       selectSource: (sourceId) => {
-        if (!current.current.recording) patch({ sourceId });
+        const { recording, busy, settingsBusy, sources } = current.current;
+        if (
+          !recording &&
+          !busy &&
+          !settingsBusy &&
+          (!sourceId || sources.some((source) => source.id === sourceId))
+        )
+          patch({ sourceId });
       },
       setMicEnabled: (micEnabled) => saveSettings({ micEnabled }),
       setMicDeviceId: (micDeviceId) => saveSettings({ micDeviceId }),
@@ -633,15 +662,16 @@ export function useController() {
           }
       },
       exportGsiConfig: async () => {
-        if (!needDesktop()) return;
+        const game = current.current.game;
+        if (!isIntegratedGame(game) || !needDesktop()) return;
         try {
           const result = await bridge.exportGsiConfig();
-          if (!result.canceled)
+          if (!result.canceled && current.current.game === game)
             patch({
               notice: `Configuration exported. Place the file in ${result.configPath} inside the game folder and restart the game.${result.launchOption ? ` In Steam, add ${result.launchOption} to the launch options.` : ''}`,
             });
         } catch (error) {
-          fail(error);
+          if (current.current.game === game) fail(error);
         }
       },
       dismissError: () => patch({ error: '', notice: '' }),

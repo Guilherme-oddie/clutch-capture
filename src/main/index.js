@@ -25,6 +25,8 @@ import {
   GAME_INFO,
   normalizeSettings,
   buildGsiConfig,
+  isIntegratedGame,
+  isAutomaticCaptureEnabled,
 } from '../core/settings.js';
 import { GameEventDetector } from '../core/game-events.js';
 import { createGsiServer } from './gsi-server.js';
@@ -108,7 +110,10 @@ let integrationOperations = 0;
 let gameConfigurationMutation = false;
 const systemAudioCapture = createSystemAudioCapture();
 const uiStatePublisher = createUiStatePublisher();
-const gameSourceCatalog = createGameSourceCatalog(desktopCapturer);
+const gameSourceCatalog = createGameSourceCatalog(desktopCapturer, {
+  getExcludedWindowIds: () =>
+    BrowserWindow.getAllWindows().map((window) => window.getMediaSourceId()),
+});
 const captureFinalizer = createCaptureFinalizer({
   stopAudio: () => systemAudioCapture.stop(),
   stopEngine: () => engine?.stop(),
@@ -133,6 +138,7 @@ function automaticState(game, patch = {}) {
 }
 
 async function inspectInstallation(game, selectedPath = settings.gameExecutablePaths[game]) {
+  if (!isIntegratedGame(game)) throw new Error('This capture mode has no game integration.');
   const epoch = installationEpochs.get(game) || 0;
   const key = `${game}:${epoch}:${selectedPath}`;
   if (installationRequests.has(key)) return installationRequests.get(key);
@@ -158,6 +164,8 @@ function invalidateInstallation(game) {
 }
 
 async function mutateIntegration(callback) {
+  if (!isIntegratedGame(settings.game))
+    throw new Error('This capture mode has no game integration.');
   if (gameConfigurationMutation) throw new Error('Wait for game configuration to finish.');
   if (engine.isBusy() || captureStarting || captureStopping)
     throw new Error('Stop capture before changing the game integration.');
@@ -254,7 +262,7 @@ function publicState() {
         }
       : null,
     automaticHighlights: automaticHighlights.get(settings.game) || {},
-    setupInfo: { ...GAME_INFO[settings.game] },
+    setupInfo: isIntegratedGame(settings.game) ? { ...GAME_INFO[settings.game] } : null,
   };
 }
 function syncCapturePreview() {
@@ -342,14 +350,14 @@ function showDashboard() {
 }
 
 async function pauseAutomation() {
-  autoCapture?.pause();
+  if (isIntegratedGame(settings.game)) autoCapture?.pause();
   await endCapture();
   updateState();
   return publicState();
 }
 
 function resumeAutomation() {
-  autoCapture?.resume();
+  if (isIntegratedGame(settings.game)) autoCapture?.resume();
   updateState();
   return publicState();
 }
@@ -357,6 +365,7 @@ function resumeAutomation() {
 function updateTray() {
   if (!tray || tray.isDestroyed()) return;
   const recording = engine?.getStatus().recording;
+  const manualOnly = !isIntegratedGame(settings.game);
   const labels = {
     disabled: 'Automatic capture off',
     waiting: 'Waiting for game',
@@ -369,12 +378,17 @@ function updateTray() {
     stopping: 'Finishing capture',
   };
   const caption = recording
-    ? `Recording ${GAME_INFO[settings.game].name}`
-    : labels[autoCaptureStatus.phase] || 'Waiting for game';
+    ? manualOnly
+      ? 'Recording selected window'
+      : `Recording ${GAME_INFO[settings.game].name}`
+    : manualOnly
+      ? 'Manual capture'
+      : labels[autoCaptureStatus.phase] || 'Waiting for game';
   const signature = JSON.stringify([
     caption,
     autoCaptureStatus.paused,
     settings.autoCaptureEnabled,
+    manualOnly,
   ]);
   if (signature === traySignature) return;
   traySignature = signature;
@@ -388,13 +402,18 @@ function updateTray() {
         label: 'Automatic capture',
         type: 'checkbox',
         checked: settings.autoCaptureEnabled,
+        enabled: !manualOnly,
         click: (item) => void saveSettings({ autoCaptureEnabled: item.checked }).catch(reportError),
       },
       {
-        label: autoCaptureStatus.paused ? 'Resume automatic capture' : 'Pause and stop capture',
-        enabled: settings.autoCaptureEnabled || Boolean(recording),
+        label: manualOnly
+          ? 'Stop capture'
+          : autoCaptureStatus.paused
+            ? 'Resume automatic capture'
+            : 'Pause and stop capture',
+        enabled: isAutomaticCaptureEnabled(settings) || Boolean(recording),
         click: () => {
-          if (autoCaptureStatus.paused) resumeAutomation();
+          if (!manualOnly && autoCaptureStatus.paused) resumeAutomation();
           else void pauseAutomation().catch(reportError);
         },
       },
@@ -424,8 +443,8 @@ async function beginCapture({ sourceId } = {}, automaticGame = null) {
   if (cameraPreviewActive) throw new Error('Close the camera preview before starting capture.');
   if (captureStarting || captureStopping || engine.isBusy() || captureHost.getPhase() !== 'idle')
     throw new Error('A capture is already active or shutting down.');
-  if (typeof sourceId !== 'string') throw new Error('Select the game window.');
-  if (automaticGame && (!settings.autoCaptureEnabled || autoCaptureStatus.paused))
+  if (typeof sourceId !== 'string' || !sourceId.trim()) throw new Error('Select the game window.');
+  if (automaticGame && (!isAutomaticCaptureEnabled(settings) || autoCaptureStatus.paused))
     throw new Error('Automatic capture is paused.');
   captureStarting = true;
   const preparationGeneration = captureGeneration;
@@ -433,7 +452,7 @@ async function beginCapture({ sourceId } = {}, automaticGame = null) {
   updateState();
   try {
     if (automaticGame && automaticGame !== settings.game) {
-      if (!GAME_INFO[automaticGame]) throw new Error('Invalid game.');
+      if (!isIntegratedGame(automaticGame)) throw new Error('Invalid game.');
       settings = normalizeSettings({ ...settings, game: automaticGame });
       selectedSource = null;
       await persistSettings();
@@ -442,7 +461,7 @@ async function beginCapture({ sourceId } = {}, automaticGame = null) {
       closing ||
       powerBlocks.size ||
       preparationGeneration !== captureGeneration ||
-      (automaticGame && (!settings.autoCaptureEnabled || autoCaptureStatus.paused))
+      (automaticGame && (!isAutomaticCaptureEnabled(settings) || autoCaptureStatus.paused))
     )
       throw new Error('Capture preparation was cancelled.');
     const result = await captureHost.start({ ...settings, sourceId });
@@ -544,8 +563,11 @@ function handleCapture(channel, callback) {
   });
 }
 async function gameSources() {
-  if (backgroundSmoke)
-    return backgroundSmokeSources.filter((source) => source.game === settings.game);
+  if (backgroundSmoke) {
+    return settings.game === 'other'
+      ? backgroundSmokeSources
+      : backgroundSmokeSources.filter((source) => source.game === settings.game);
+  }
   return gameSourceCatalog.forGame(settings.game);
 }
 function stopBlocker() {
@@ -597,10 +619,10 @@ async function saveSettings(patch) {
       }
     }
     if (previous.game !== settings.game) selectedSource = null;
-    if (previous.autoCaptureEnabled !== settings.autoCaptureEnabled && settings.autoCaptureEnabled)
+    if (!isAutomaticCaptureEnabled(previous) && isAutomaticCaptureEnabled(settings))
       autoCapture?.resume();
     else if (
-      settings.autoCaptureEnabled &&
+      isAutomaticCaptureEnabled(settings) &&
       !autoCaptureStatus.paused &&
       Object.keys(patch).some((key) => !liveSettings.has(key) && key !== 'gameExecutablePaths')
     )
@@ -686,7 +708,7 @@ function installHandlers() {
   handle('capture:sources', async () =>
     (await gameSources()).map((source) => ({
       id: source.id,
-      name: source.name,
+      name: source.name.slice(0, 200),
     })),
   );
   handle('audio:devices', () => systemAudioCapture.listOutputDevices());
@@ -694,10 +716,7 @@ function installHandlers() {
   handle('clips:delete-many', (ids) => clipLibrary.deleteMany(ids));
   handle('clips:refresh', () => clipLibrary.refresh());
   handle('capture:begin', (options) => beginCapture(options));
-  handle('capture:end', async () => {
-    autoCapture?.pause();
-    return endCapture();
-  });
+  handle('capture:end', pauseAutomation);
   handle('capture:preview-enabled', (enabled) => {
     previewRequested = enabled === true;
     return syncCapturePreview();
@@ -850,17 +869,24 @@ function installHandlers() {
         recordingStartedAt > Date.now() + 1000)
     )
       throw new Error('Invalid capture clock.');
-    await engine.start({ ...settings, recordingFormat, recordingStartedAt });
+    await engine.start({
+      ...settings,
+      gameTitle: settings.game === 'other' ? source.name : undefined,
+      recordingFormat,
+      recordingStartedAt,
+    });
     if (generation !== captureGeneration) {
       await engine.stop();
       throw new Error('Capture preparation was cancelled.');
     }
-    detectors.get(settings.game)?.resetCaptureSequence();
-    automaticState(settings.game, {
-      captureStartedAt: Date.now(),
-      lastTriggerStatus: null,
-      lastSaveErrorAt: null,
-    });
+    if (isIntegratedGame(settings.game)) {
+      detectors.get(settings.game)?.resetCaptureSequence();
+      automaticState(settings.game, {
+        captureStartedAt: Date.now(),
+        lastTriggerStatus: null,
+        lastSaveErrorAt: null,
+      });
+    }
     blocker = powerSaveBlocker.start('prevent-app-suspension');
     updateState();
     return engine.getStatus();
@@ -889,14 +915,16 @@ function installHandlers() {
     if (error) throw new Error(error);
   });
   handle('gsi:export', async () => {
+    const game = settings.game;
+    if (!isIntegratedGame(game)) throw new Error('This capture mode has no game integration.');
     const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
-      title: `${GAME_INFO[settings.game].name} configuration`,
+      title: `${GAME_INFO[game].name} configuration`,
       defaultPath: path.join(app.getPath('documents'), 'gamestate_integration_clutch_capture.cfg'),
       filters: [{ name: 'Game configuration', extensions: ['cfg'] }],
     });
     if (canceled || !filePath) return { canceled: true };
-    await writeFile(filePath, buildGsiConfig(settings.game, authToken), 'utf8');
-    return { canceled: false, path: filePath, ...GAME_INFO[settings.game] };
+    await writeFile(filePath, buildGsiConfig(game, authToken), 'utf8');
+    return { canceled: false, path: filePath, ...GAME_INFO[game] };
   });
   handle('app:close-ready', async () => {
     if (!closing) return;
@@ -1116,7 +1144,8 @@ app
       tempDir: path.join(app.getPath('temp'), 'clutch-capture-buffer'),
       onStatus: updateState,
       onError: (error) => {
-        automaticState(settings.game, { lastSaveErrorAt: Date.now() });
+        if (isIntegratedGame(settings.game))
+          automaticState(settings.game, { lastSaveErrorAt: Date.now() });
         reportError(error);
       },
       onClip: (clip) => {
@@ -1139,7 +1168,7 @@ app
         getState: () => {
           const recording = Boolean(engine.getStatus().recording);
           return {
-            enabled: settings.autoCaptureEnabled,
+            enabled: isAutomaticCaptureEnabled(settings),
             busy:
               captureStarting ||
               captureStopping ||

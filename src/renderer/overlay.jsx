@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import './overlay.css';
 
+const gameLabels = { dota2: 'DOTA 2', cs2: 'CS2', other: 'OTHER GAMES' };
+
 export function Overlay() {
   const [state, setState] = useState({
     recording: false,
@@ -26,7 +28,7 @@ export function Overlay() {
         <span>
           {state.pendingCount
             ? `Saving ${state.pendingCount} highlight${state.pendingCount > 1 ? 's' : ''}…`
-            : `${Math.floor(state.bufferSeconds || 0)}s of context · ${state.game === 'cs2' ? 'CS2' : 'DOTA 2'}`}
+            : `${Math.floor(state.bufferSeconds || 0)}s of context · ${gameLabels[state.game] || 'MANUAL'}`}
         </span>
         <small>
           CTRL + SHIFT + F8 <b>Save play</b>
