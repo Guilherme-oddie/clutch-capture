@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ExternalLink, LoaderCircle, X } from 'lucide-react';
+import { ChevronRight, ExternalLink, FolderOpen, LoaderCircle, X } from 'lucide-react';
 
 function describeTestOutput(metrics) {
   if (!metrics) return '';
@@ -13,44 +13,18 @@ function describeTestOutput(metrics) {
     .join(' · ');
 }
 
-export function ClipPlayer({
-  clip,
-  test,
-  recording = false,
-  getPlaybackUrl,
-  openExternally,
-  onClose,
-}) {
-  const dialogRef = useRef(null);
+function ClipMedia({ id, title, isTest, recording, getPlaybackUrl, openExternally }) {
   const videoRef = useRef(null);
-  const backdropPressed = useRef(false);
   const [url, setUrl] = useState('');
   const [error, setError] = useState('');
   const [externalError, setExternalError] = useState('');
   const [openingExternally, setOpeningExternally] = useState(false);
-  const isTest = Boolean(test);
-  const metrics = describeTestOutput(test?.metrics);
-  const title = clip.label || 'Highlight';
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    const origin = document.activeElement;
-    dialog.showModal();
-    return () => {
-      dialog.close();
-      const next =
-        origin?.isConnected && !origin.matches(':disabled')
-          ? origin
-          : document.getElementById('dashboard-view-title');
-      next?.focus({ preventScroll: true });
-    };
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
     async function loadClip() {
       try {
-        const source = await getPlaybackUrl?.(clip.id);
+        const source = await getPlaybackUrl?.(id);
         if (!source) throw new Error('Missing playback URL');
         if (!cancelled) setUrl(source);
       } catch {
@@ -68,9 +42,9 @@ export function ClipPlayer({
     return () => {
       cancelled = true;
     };
-  }, [clip.id, isTest, recording, getPlaybackUrl]);
+  }, [id, isTest, recording, getPlaybackUrl]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const video = videoRef.current;
     if (!video) return;
     const pauseWhenHidden = () => {
@@ -89,7 +63,7 @@ export function ClipPlayer({
     setOpeningExternally(true);
     setExternalError('');
     try {
-      await openExternally(clip.id);
+      await openExternally(id);
     } catch {
       setExternalError('The default video player could not open this clip.');
     } finally {
@@ -100,6 +74,98 @@ export function ClipPlayer({
   function mediaFailed() {
     setError('This video could not be played in Clutch Capture.');
     setUrl('');
+  }
+
+  return (
+    <div className="clip-player-stage">
+      {url ? (
+        <video
+          aria-label={title}
+          ref={videoRef}
+          src={url}
+          controls
+          playsInline
+          preload="metadata"
+          onError={mediaFailed}
+        />
+      ) : error ? (
+        <div className="clip-player-message">
+          <p role="alert">{error}</p>
+          {openExternally && (
+            <button className="button" disabled={openingExternally} onClick={openInDefaultPlayer}>
+              <ExternalLink size={15} /> Open in default player
+            </button>
+          )}
+          {externalError && <p role="alert">{externalError}</p>}
+        </div>
+      ) : (
+        <div className="clip-player-message" role="status">
+          <LoaderCircle size={20} className="spin" aria-hidden="true" />
+          <p>Loading video…</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ClipPlayer({
+  clip,
+  test,
+  recording = false,
+  getPlaybackUrl,
+  openExternally,
+  revealClip,
+  onNext,
+  onClose,
+}) {
+  const dialogRef = useRef(null);
+  const backdropPressed = useRef(false);
+  const revealRequest = useRef(null);
+  const [revealStatus, setRevealStatus] = useState(null);
+  const feedback = revealStatus?.id === clip.id ? revealStatus : null;
+  const metrics = describeTestOutput(test?.metrics);
+  const title = clip.label || (recording ? 'Gameplay recording' : 'Highlight');
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const origin = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      const next =
+        origin?.isConnected && !origin.matches(':disabled')
+          ? origin
+          : document.getElementById('dashboard-view-title');
+      next?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  useLayoutEffect(
+    () => () => {
+      revealRequest.current = null;
+    },
+    [clip.id],
+  );
+
+  async function showInFolder() {
+    if (!revealClip || revealRequest.current) return;
+    const request = { id: clip.id };
+    revealRequest.current = request;
+    setRevealStatus({ ...request, pending: true, message: 'Opening file location…' });
+    let message = 'Showing the file in its folder.';
+    let failed = false;
+    try {
+      await revealClip(request.id);
+    } catch {
+      failed = true;
+      message = recording
+        ? 'Could not show this file. Refresh recordings to check for moved or deleted files.'
+        : 'Could not show this file. Refresh the library to check for moved or deleted files.';
+    }
+    if (revealRequest.current === request) {
+      revealRequest.current = null;
+      setRevealStatus({ ...request, message, failed });
+    }
   }
 
   return (
@@ -121,49 +187,44 @@ export function ClipPlayer({
       <div className="clip-player-content">
         <header className="clip-player-header">
           <div>
-            <h2 id="clip-player-title">{title}</h2>
+            <h2 id="clip-player-title" aria-live="polite">
+              {title}
+            </h2>
             {metrics && <p>{metrics}</p>}
           </div>
           <button className="button" autoFocus onClick={onClose} aria-label="Close clip player">
             <X size={18} />
           </button>
         </header>
-        <div className="clip-player-stage">
-          {url ? (
-            <video
-              aria-label={title}
-              ref={videoRef}
-              src={url}
-              controls
-              playsInline
-              preload="metadata"
-              onError={mediaFailed}
-            />
-          ) : error ? (
-            <div className="clip-player-message">
-              <p role="alert">{error}</p>
-              {openExternally && (
-                <button
-                  className="button"
-                  disabled={openingExternally}
-                  onClick={openInDefaultPlayer}
-                >
-                  <ExternalLink size={15} /> Open in default player
-                </button>
-              )}
-              {externalError && <p role="alert">{externalError}</p>}
-            </div>
-          ) : (
-            <div className="clip-player-message" role="status">
-              <LoaderCircle size={20} className="spin" aria-hidden="true" />
-              <p>Loading video…</p>
-            </div>
-          )}
-        </div>
-        {test && (
+        <ClipMedia
+          key={clip.id}
+          id={clip.id}
+          title={title}
+          isTest={Boolean(test)}
+          recording={recording}
+          getPlaybackUrl={getPlaybackUrl}
+          openExternally={openExternally}
+        />
+        {test ? (
           <footer className="clip-player-help">
             If the picture is blank, try borderless or windowed mode. If sound is missing, check
             your PC audio and microphone settings.
+          </footer>
+        ) : (
+          <footer className="clip-player-actions">
+            <p role={feedback?.failed ? 'alert' : 'status'}>{feedback?.message}</p>
+            <div className="clip-player-buttons">
+              <button
+                className="button"
+                aria-disabled={!revealClip || Boolean(feedback?.pending)}
+                onClick={showInFolder}
+              >
+                <FolderOpen size={16} /> Show in folder
+              </button>
+              <button className="button" aria-disabled={!onNext} onClick={onNext ?? undefined}>
+                Next clip <ChevronRight size={16} />
+              </button>
+            </div>
           </footer>
         )}
       </div>

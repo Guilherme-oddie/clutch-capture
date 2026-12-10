@@ -125,6 +125,12 @@ function dateLabel(value) {
   });
 }
 
+function findNextClipId(remainingIds, clips) {
+  if (!remainingIds?.length) return null;
+  const availableIds = new Set(clips.map((clip) => clip.id));
+  return remainingIds.find((id) => availableIds.has(id)) ?? null;
+}
+
 function ClipCard({
   clip,
   kind = 'highlight',
@@ -1069,6 +1075,7 @@ export default function App({ controller }) {
   const [selectedClipIds, setSelectedClipIds] = useLibrarySelection(clips);
   const [selectedRecordingIds, setSelectedRecordingIds] = useLibrarySelection(recordings);
   const [playerSelection, setPlayerSelection] = useState(null);
+  const recentClipsGrid = useRef(null);
   const quickCaptureActive = isQuickCaptureActive(quickCapture);
   const recording = captureRecording && !quickCaptureActive;
   const hasCapture = recording || gameplayRecording;
@@ -1097,6 +1104,7 @@ export default function App({ controller }) {
     playerKind === 'test'
       ? playerSelection.id === testClipId && { id: testClipId, label: 'Test capture' }
       : playableLibrary.find((clip) => clip.id === playerSelection?.id);
+  const nextClipId = findNextClipId(playerSelection?.remainingIds, playableLibrary);
   const pendingDeleteIds = new Set(deletingClipIds);
   if (deletingClipId) pendingDeleteIds.add(deletingClipId);
   const libraryBusy = clipsRefreshing || pendingDeleteIds.size > 0;
@@ -1142,8 +1150,39 @@ export default function App({ controller }) {
     };
   }, [page]);
 
-  function openClip(id) {
-    setPlayerSelection({ id, kind: 'highlight' });
+  function openClip(id, kind, orderedIds) {
+    const index = orderedIds.indexOf(id);
+    setPlayerSelection({ id, kind, remainingIds: index >= 0 ? orderedIds.slice(index + 1) : [] });
+  }
+
+  function openRecentClip(id) {
+    const cards = recentClipsGrid.current?.querySelectorAll('[data-clip-id]') ?? [];
+    const visibleIds = Array.from(cards)
+      .filter((card) => card.getClientRects().length > 0)
+      .map((card) => card.dataset.clipId);
+    openClip(id, 'highlight', visibleIds);
+  }
+
+  function openLibraryClip(id) {
+    const kind = recordingsPage ? 'recording' : 'highlight';
+    const items = recordingsPage ? recordings : clips;
+    openClip(
+      id,
+      kind,
+      items.map((clip) => clip.id),
+    );
+  }
+
+  function openNextClip() {
+    setPlayerSelection((selection) => {
+      if (selection !== playerSelection || !nextClipId) return selection;
+      const nextIndex = selection.remainingIds.indexOf(nextClipId);
+      return {
+        ...selection,
+        id: nextClipId,
+        remainingIds: selection.remainingIds.slice(nextIndex + 1),
+      };
+    });
   }
 
   function openSetup() {
@@ -1392,9 +1431,7 @@ export default function App({ controller }) {
               onRefresh={recordingsPage ? actions.refreshRecordings : actions.refreshClips}
               onDelete={recordingsPage ? actions.deleteRecording : actions.deleteClip}
               onDeleteMany={recordingsPage ? actions.deleteRecordings : actions.deleteClips}
-              onOpen={
-                recordingsPage ? (id) => setPlayerSelection({ id, kind: 'recording' }) : openClip
-              }
+              onOpen={openLibraryClip}
               onGoToCapture={() => setPage('capture')}
             />
           ) : (
@@ -1679,12 +1716,12 @@ export default function App({ controller }) {
                         </div>
                       </div>
                       {clips.length ? (
-                        <div className="clips-grid recent-clips">
+                        <div className="clips-grid recent-clips" ref={recentClipsGrid}>
                           {clips.slice(0, 3).map((clip) => (
                             <ClipCard
                               key={clip.id}
                               clip={clip}
-                              onOpen={openClip}
+                              onOpen={openRecentClip}
                               onDelete={actions.deleteClip}
                               deleting={pendingDeleteIds.has(clip.id)}
                               disabled={libraryBusy}
@@ -2136,12 +2173,13 @@ export default function App({ controller }) {
       </main>
       {playerClip && (
         <ClipPlayer
-          key={playerClip.id}
           clip={playerClip}
           test={playerKind === 'test' ? quickCapture : null}
           recording={playerKind === 'recording'}
           getPlaybackUrl={actions.getClipPlaybackUrl}
           openExternally={playerKind === 'test' ? null : actions.openClipExternally}
+          revealClip={playerKind === 'test' ? null : actions.revealClip}
+          onNext={nextClipId ? openNextClip : null}
           onClose={() => setPlayerSelection(null)}
         />
       )}

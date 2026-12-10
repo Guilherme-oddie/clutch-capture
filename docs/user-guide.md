@@ -158,7 +158,7 @@ GSI weapon state identifies what you are holding, not what caused the kill. A gr
 
 ## Managing highlights
 
-Click **Play** on a clip in Overview or **My highlights** to watch and seek through it inside Clutch Capture.
+Click **Play** on a clip in Overview or **My highlights** to watch and seek through it inside Clutch Capture. Use **Next clip** to advance in the list you opened and **Show in folder** to select the current file in Windows File Explorer. Both controls are also available for saved gameplay recordings.
 
 Click **Delete** on a card in Overview or **My highlights**. After confirmation, the MP4 and its metadata move to the Windows **Recycle Bin**. Canceling preserves the clip; a video deletion failure keeps its library entry.
 

@@ -2151,6 +2151,36 @@ h2 {
 .clip-player-help {
   padding: 10px 16px;
 }
+.clip-player-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  padding: 10px 16px;
+}
+.clip-player-actions > p {
+  flex: 1 1 160px;
+  color: var(--text-soft);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.clip-player-actions > p:empty {
+  flex: 0;
+}
+.clip-player-actions > p[role='alert'] {
+  color: #ffc3bb;
+}
+.clip-player-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.clip-player-buttons > .button[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
 .clip-delete {
   display: flex;
   align-items: center;

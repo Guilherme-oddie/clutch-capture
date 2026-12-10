@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld(
     triggerHighlight: invoke('capture:trigger'),
     openClipsFolder: invoke('clips:folder'),
     openClip: invoke('clips:open'),
+    revealClip: invoke('clips:reveal'),
     getClipPlaybackUrl: invoke('clips:playback-url'),
     deleteClip: invoke('clips:delete'),
     deleteClips: invoke('clips:delete-many'),
