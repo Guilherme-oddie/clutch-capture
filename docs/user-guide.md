@@ -150,7 +150,7 @@ Each follow-up uses the configured before/after window around the newer kill. Ea
 
 ## CS2 knife candidates
 
-Version **1.0.1** can save **Possible knife kill** clips independently of Double/Triple/Ace highlights. After upgrading, use **Integration → Repair configuration** and restart CS2 so GSI supplies `player_weapons`.
+Clutch Capture can save **Possible knife kill** clips independently of Double/Triple/Ace highlights. If the integration panel reports **CS2 knife highlights unavailable**, choose **Repair configuration** and restart CS2. The repair enables the `player_weapons` field needed for the estimate.
 
 The estimate requires exactly one new local kill and the same, uniquely active knife in consecutive trusted snapshots no more than six seconds apart. Missing weapon data, a weapon switch, spectator data, grouped kill updates, or an interrupted source do not produce a candidate. These conservative checks can miss real knife kills.
 
@@ -158,7 +158,7 @@ GSI weapon state identifies what you are holding, not what caused the kill. A gr
 
 ## Managing highlights
 
-Click **Play** on a clip in Overview or **My highlights** to watch and seek through it inside Clutch Capture. Use **Next clip** to advance in the list you opened and **Show in folder** to select the current file in Windows File Explorer. Both controls are also available for saved gameplay recordings.
+Click **Play** on a clip in Overview or **My highlights** to watch and seek through it inside Clutch Capture. Use **Previous clip** and **Next clip** to move through the list you opened. Use **Show in folder** to select the current file in Windows File Explorer. These controls are also available for saved gameplay recordings.
 
 Click **Delete** on a card in Overview or **My highlights**. After confirmation, the MP4 and its metadata move to the Windows **Recycle Bin**. Canceling preserves the clip; a video deletion failure keeps its library entry.
 

@@ -193,7 +193,7 @@ export function IntegrationStatus({ state, actions, onOpenSetup }) {
               }
             >
               <Wrench size={14} aria-hidden="true" />
-              {repairNeeded ? 'Connect game' : 'Repair configuration'}
+              {installation?.configStatus === 'missing' ? 'Connect game' : 'Repair configuration'}
             </button>
           )}
           {onOpenSetup && (

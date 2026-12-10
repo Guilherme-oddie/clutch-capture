@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronRight, ExternalLink, FolderOpen, LoaderCircle, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, FolderOpen, LoaderCircle, X } from 'lucide-react';
 
 function describeTestOutput(metrics) {
   if (!metrics) return '';
@@ -115,6 +115,7 @@ export function ClipPlayer({
   getPlaybackUrl,
   openExternally,
   revealClip,
+  onPrevious,
   onNext,
   onClose,
 }) {
@@ -140,12 +141,12 @@ export function ClipPlayer({
     };
   }, []);
 
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    setRevealStatus(null);
+    return () => {
       revealRequest.current = null;
-    },
-    [clip.id],
-  );
+    };
+  }, [clip.id]);
 
   async function showInFolder() {
     if (!revealClip || revealRequest.current) return;
@@ -221,9 +222,18 @@ export function ClipPlayer({
               >
                 <FolderOpen size={16} /> Show in folder
               </button>
-              <button className="button" aria-disabled={!onNext} onClick={onNext ?? undefined}>
-                Next clip <ChevronRight size={16} />
-              </button>
+              <div className="clip-player-navigation" role="group" aria-label="Clip navigation">
+                <button
+                  className="button"
+                  aria-disabled={!onPrevious}
+                  onClick={onPrevious ?? undefined}
+                >
+                  <ChevronLeft size={16} /> Previous clip
+                </button>
+                <button className="button" aria-disabled={!onNext} onClick={onNext ?? undefined}>
+                  Next clip <ChevronRight size={16} />
+                </button>
+              </div>
             </div>
           </footer>
         )}
