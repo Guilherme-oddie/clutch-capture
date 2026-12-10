@@ -30,7 +30,7 @@ export async function runBackgroundSmoke({
   ffmpegPath,
 }) {
   const startedAt = Date.now();
-  const deadline = startedAt + 110_000;
+  const deadline = startedAt + 175_000;
   const checks = [];
   const releases = [];
   const workers = new Set();
@@ -514,6 +514,113 @@ export async function runBackgroundSmoke({
       'other-games-explicit-window',
       'other-games-manual-highlight',
     );
+
+    stage = 'quick-capture-and-clip-playback';
+    const libraryBeforeTest = getState().clips.map(({ id }) => id);
+    await bounded(
+      dashboard(`window.clutch.startQuickCapture({ sourceId: ${JSON.stringify(other.id)} })`),
+      'The dashboard could not start the test capture.',
+    );
+    await until(
+      () => ['ready', 'error'].includes(getState().quickCapture.phase),
+      'The quick capture test did not finish.',
+      35_000,
+    );
+    const quickTest = getState().quickCapture;
+    assert(
+      quickTest.phase === 'ready' && idle(),
+      quickTest.error || 'The test did not finish and release its worker.',
+    );
+    assert(
+      quickTest.metrics?.width === 1280 &&
+        quickTest.metrics?.height === 720 &&
+        quickTest.metrics.fps > 0 &&
+        !quickTest.metrics.hasAudio &&
+        JSON.stringify(getState().clips.map(({ id }) => id)) === JSON.stringify(libraryBeforeTest),
+      'The test did not report its output format or changed the library.',
+    );
+    const seekInPlayer = async (id) => {
+      const played = await bounded(
+        dashboard(`(async () => {
+          const video = document.createElement('video');
+          video.muted = true;
+          video.preload = 'auto';
+          video.src = await window.clutch.getClipPlaybackUrl(${JSON.stringify(id)});
+          try {
+            return await new Promise((resolve, reject) => {
+              video.addEventListener('error', () => reject(new Error(video.error?.message)), {
+                once: true,
+              });
+              video.addEventListener('loadedmetadata', () => {
+                video.currentTime = video.duration / 2;
+              }, { once: true });
+              video.addEventListener('seeked', () => {
+                resolve(video.videoWidth === 1280 && video.videoHeight === 720 &&
+                  video.currentTime > 0 && video.readyState >= video.HAVE_CURRENT_DATA);
+              }, { once: true });
+            });
+          } finally {
+            video.removeAttribute('src');
+            video.load();
+          }
+        })()`),
+        'The in-app player could not load or seek the MP4.',
+        8000,
+      );
+      assert(played, 'The in-app player did not decode the selected point in the MP4.');
+    };
+    await seekInPlayer(manualClip.id);
+    await seekInPlayer(quickTest.clipId);
+    hidden();
+    checks.push('quick-capture-sample-outside-library', 'app-player-decodes-and-seeks');
+
+    stage = 'gameplay-with-highlight';
+    const priorRecordings = new Set(getState().recordings.map(({ id }) => id));
+    await bounded(
+      dashboard(`window.clutch.beginGameplayCapture({ sourceId: ${JSON.stringify(other.id)} })`),
+      'The dashboard could not start gameplay capture.',
+    );
+    await until(
+      () =>
+        recording('other') &&
+        getState().sourceId === other.id &&
+        getState().gameplayRecording &&
+        getState().gameplayStartedAt > 0,
+      'Gameplay capture did not start with the selected source.',
+    );
+    const gameplayWorker = await inputs();
+    await until(
+      () => engine.getStatus().bufferSeconds >= 5,
+      'Gameplay replay buffer did not fill.',
+    );
+    const gameplayMark = await bounded(
+      dashboard('window.clutch.triggerHighlight()'),
+      'Could not mark a highlight during gameplay capture.',
+    );
+    await hold(
+      1500,
+      () =>
+        getState().recording &&
+        getState().exportTiming === 'live' &&
+        getState().deferredCount === 1 &&
+        !getState().clips.some((clip) => clip.id === gameplayMark.id),
+      'Gameplay interrupted capture or exported the marked highlight while recording.',
+    );
+    await bounded(dashboard('window.clutch.endCapture()'), 'Gameplay Stop did not finish.');
+    await until(
+      () => idle() && !getState().gameplayRecording && gameplayWorker.isDestroyed(),
+      'Gameplay capture worker was not released.',
+    );
+    const gameplayRecording = getState().recordings.find(({ id }) => !priorRecordings.has(id));
+    assert(
+      gameplayRecording?.gameTitle === other.name &&
+        gameplayRecording.durationSeconds >= 5 &&
+        getState().clips.some((clip) => clip.id === gameplayMark.id),
+      'Stopping gameplay did not save both the recording and the marked highlight.',
+    );
+    await seekInPlayer(gameplayRecording.id);
+    hidden();
+    checks.push('gameplay-recording-decodes-and-seeks', 'gameplay-highlights-export-on-stop');
 
     await bounded(configure({ autoCaptureEnabled: false }), 'Automatic capture was not disabled.');
     setSources([]);

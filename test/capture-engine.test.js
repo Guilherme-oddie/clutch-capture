@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CaptureEngine, parseSegmentList } from '../src/main/capture-engine.js';
 import { scanClips } from '../src/main/clip-library.js';
+import { inspectQuickCapture } from '../src/main/quick-capture-metrics.js';
 import { GameEventDetector } from '../src/core/game-events.js';
 import { selectVideoEncoder } from '../src/main/video-encoder.js';
 import {
@@ -815,6 +817,348 @@ for (const withAudio of [false, true]) {
     },
   );
 }
+
+test(
+  'quick capture exports a temporary playable sample and discards cancelled or incomplete samples',
+  { skip: !ffmpegPath, timeout: 30_000 },
+  async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'clutch-capture-test-'));
+    const clipsDir = path.join(root, 'library');
+    const testClipsDir = path.join(root, 'samples');
+    const clips = [];
+    const errors = [];
+    const now = 1_700_000_000_000;
+    const recordingStartedAt = now - 3000;
+    const engine = new CaptureEngine({
+      ffmpegPath,
+      clipsDir,
+      testClipsDir,
+      tempDir: path.join(root, 'buffer'),
+      now: () => now,
+      onClip: (clip) => clips.push(clip),
+      onError: (error) => errors.push(error.message),
+    });
+    const options = {
+      game: 'cs2',
+      videoEncoder: 'software',
+      systemAudioEnabled: false,
+      micEnabled: false,
+      fps: 30,
+      recordingStartedAt,
+    };
+    const id = randomUUID();
+    const fileStem = `highlight-${id}`;
+
+    try {
+      const source = await makeVideo(root, 12);
+      const status = await engine.start({ ...options, quickTest: { id, seconds: 10 } });
+      assert.equal(status.exportTiming, 'live');
+      assert.equal(status.pendingCount, 0);
+      assert.equal(status.deferredCount, 0);
+      await engine.writeChunk(source);
+      assert.throws(() => engine.trigger({ type: 'manual' }), /quick capture test/);
+      await waitFor(
+        () => [...engine.session.segments.values()].some((segment) => segment.end >= 10),
+        'a complete sample buffered during capture',
+      );
+      assert.deepEqual(await readdir(testClipsDir), []);
+      await engine.stop();
+
+      assert.deepEqual(errors, []);
+      assert.equal(clips.length, 1);
+      const [sample] = clips;
+      assert.equal(sample.id, id);
+      assert.equal(sample.quickTest, true);
+      assert.equal(sample.createdAt, new Date(recordingStartedAt).toISOString());
+      assert.equal(sample.durationSeconds, 10);
+      assert.equal(sample.path, path.join(testClipsDir, `${fileStem}.mp4`));
+      const decoded = await run(
+        ['-hide_banner', '-xerror', '-i', sample.path, '-f', 'framemd5', '-'],
+        root,
+      );
+      assert.match(decoded, /Video: h264/);
+      const frames = decoded.split(/\r?\n/).filter((line) => /^0,/.test(line));
+      assert.ok(frames.length >= 290 && frames.length <= 305, 'the MP4 decodes for ten seconds');
+      const metrics = await inspectQuickCapture(ffmpegPath, sample.path);
+      assert.ok(metrics.width > 0 && metrics.height > 0);
+      assert.ok(Math.abs(metrics.fps - 30) < 0.5);
+      assert.equal(metrics.hasAudio, false);
+
+      await engine.start({ ...options, quickTest: { id: randomUUID(), seconds: 10 } });
+      await engine.writeChunk(source);
+      assert.equal(engine.cancelQuickTest(), true);
+      await engine.stop();
+      assert.deepEqual(errors, []);
+
+      const shortSource = await makeVideo(root, 3);
+      await engine.start({ ...options, quickTest: { id: randomUUID(), seconds: 10 } });
+      await engine.writeChunk(shortSource);
+      await engine.stop();
+      assert.deepEqual(errors, ['The quick capture test did not record enough continuous video.']);
+      assert.deepEqual((await readdir(testClipsDir)).sort(), [
+        `${fileStem}.json`,
+        `${fileStem}.mp4`,
+      ]);
+      assert.equal(clips.length, 1);
+      await assert.rejects(readdir(clipsDir), { code: 'ENOENT' });
+    } finally {
+      await engine.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'gameplay records a full MP4 and preserves marked highlights from a rolling buffer',
+  { skip: !ffmpegPath, timeout: 30_000 },
+  async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'clutch-gameplay-'));
+    const clipsDir = path.join(root, 'highlights');
+    const archivesDir = path.join(root, "player's full recordings");
+    const finished = [];
+    const clips = [];
+    const errors = [];
+    const startedAt = 1_700_000_000_000;
+    let now = startedAt;
+    const engine = new CaptureEngine({
+      ffmpegPath,
+      clipsDir,
+      tempDir: path.join(root, 'buffer'),
+      now: () => now,
+      onClip: (clip) => clips.push(clip),
+      onError: (error) => errors.push(error.message),
+      finishGameplay: async (spec, details) => {
+        finished.push({ spec, details, recording: engine.getStatus().recording });
+        assert.equal(clips.length, 0, 'archive finalizes before the marked highlight');
+        assert.ok(mp4BoxTypes(await readFile(spec.partialPath)).includes('moof'));
+      },
+    });
+    const id = randomUUID();
+    const gameplay = { id, partialPath: path.join(archivesDir, `recording-${id}.partial.mp4`) };
+
+    try {
+      await mkdir(archivesDir);
+      await writeFile(gameplay.partialPath, '');
+      const source = await makeVideo(root, 24);
+      const status = await engine.start({
+        game: 'other',
+        gameTitle: '  Synthetic game  ',
+        fps: 30,
+        preSeconds: 1,
+        postSeconds: 1,
+        videoEncoder: 'software',
+        systemAudioEnabled: false,
+        micEnabled: false,
+        exportTiming: 'live',
+        recordingStartedAt: startedAt,
+        gameplay,
+      });
+      assert.equal(status.exportTiming, 'live');
+      assert.equal(status.encoding.captureMode, 'transcode');
+      now += 6000;
+      engine.trigger({ type: 'manual', label: 'Marked in gameplay' });
+      assert.equal(engine.getStatus().deferredCount, 1);
+      await engine.writeChunk(source);
+      await waitFor(
+        () =>
+          engine.session.observedSegmentIndex >= 9 &&
+          !engine.session.segments.has('segment-000000000.mp4'),
+        'the rolling buffer to prune an early segment',
+      );
+      assert.deepEqual(clips, []);
+      assert.deepEqual(finished, []);
+      await Promise.all([engine.stop(), engine.stop()]);
+
+      assert.deepEqual(errors, []);
+      assert.deepEqual(finished, [
+        {
+          spec: gameplay,
+          details: {
+            recordingStartedAt: startedAt,
+            durationSeconds: 24,
+            game: 'other',
+            gameTitle: 'Synthetic game',
+            failed: false,
+          },
+          recording: false,
+        },
+      ]);
+      assert.equal(clips.length, 1);
+      assert.equal(clips[0].durationSeconds, 2);
+      assert.deepEqual(await scanClips(clipsDir), clips);
+      const decoded = await run(
+        ['-hide_banner', '-xerror', '-i', gameplay.partialPath, '-an', '-f', 'framemd5', '-'],
+        root,
+      );
+      assert.match(decoded, /Video: h264/);
+      const frames = decoded.split(/\r?\n/).filter((line) => /^0,/.test(line));
+      assert.ok(Math.abs(frames.length - 24 * 30) <= 2, 'full 24s archive decodes');
+    } finally {
+      await engine.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'gameplay copies H.264 and AAC and offers the partial after an interrupted muxer',
+  { skip: !ffmpegPath, timeout: 30_000 },
+  async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'clutch-gameplay-interrupted-'));
+    const source = path.join(root, 'synthetic.mp4');
+    const id = randomUUID();
+    const gameplay = { id, partialPath: path.join(root, `recording-${id}.partial.mp4`) };
+    const errors = [];
+    const finished = [];
+    const engine = new CaptureEngine({
+      ffmpegPath,
+      clipsDir: path.join(root, 'highlights'),
+      tempDir: path.join(root, 'buffer'),
+      onError: (error) => errors.push(error.message),
+      finishGameplay: (spec, details) => finished.push({ spec, details }),
+    });
+
+    try {
+      await writeFile(gameplay.partialPath, '');
+      await run(
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc2=size=160x90:rate=10',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=440:sample_rate=48000',
+          '-t',
+          '12',
+          '-c:v',
+          'libx264',
+          '-threads:v',
+          '2',
+          '-preset',
+          'ultrafast',
+          '-g',
+          '20',
+          '-sc_threshold',
+          '0',
+          '-c:a',
+          'aac',
+          '-movflags',
+          '+empty_moov+frag_keyframe+default_base_moof',
+          source,
+        ],
+        root,
+      );
+      const status = await engine.start({
+        videoEncoder: 'software',
+        recordingFormat: 'mp4-h264',
+        gameplay,
+      });
+      assert.equal(status.encoding.captureMode, 'copy');
+      await engine.writeChunk(await readFile(source));
+      await waitFor(
+        () => engine.session?.observedSegmentIndex >= 3,
+        'closed segments before interrupting the muxer',
+      );
+      engine.session.process.child.kill('SIGKILL');
+      await engine.stop();
+
+      assert.equal(finished.length, 1);
+      assert.equal(finished[0].spec, gameplay);
+      assert.equal(finished[0].details.failed, true);
+      assert.ok(finished[0].details.durationSeconds >= 6);
+      assert.match(errors[0], /^Gameplay recording stopped. FFmpeg stopped/);
+      const decoded = await run(
+        ['-hide_banner', '-i', gameplay.partialPath, '-f', 'null', '-'],
+        root,
+      );
+      assert.match(decoded, /Video: h264/);
+      assert.match(decoded, /Audio: aac/);
+      assert.match(decoded, /frame=\s*[1-9]/);
+    } finally {
+      await engine.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'gameplay offers the destination once after cancellation, empty input or output failure',
+  { skip: !ffmpegPath, timeout: 10_000 },
+  async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'clutch-gameplay-empty-'));
+    const testSpecs = Array.from({ length: 2 }, () => {
+      const id = randomUUID();
+      return { id, partialPath: path.join(root, `recording-${id}.partial.mp4`) };
+    });
+    const failedOutputId = randomUUID();
+    const failedOutput = {
+      id: failedOutputId,
+      partialPath: path.join(root, 'missing folder', `recording-${failedOutputId}.partial.mp4`),
+    };
+    const finished = [];
+    const errors = [];
+    const engine = new CaptureEngine({
+      ffmpegPath,
+      clipsDir: path.join(root, 'highlights'),
+      tempDir: path.join(root, 'buffer'),
+      finishGameplay: (spec, details) => finished.push({ spec, details }),
+      onError: (error) => errors.push(error.message),
+    });
+    const selectEncoder = engine.prepareEncoder.bind(engine);
+    let releaseProbe;
+    let probeStarted;
+    const preparing = new Promise((resolve) => {
+      probeStarted = resolve;
+    });
+    engine.prepareEncoder = () =>
+      new Promise((resolve) => {
+        releaseProbe = resolve;
+        probeStarted();
+      });
+
+    try {
+      await Promise.all(testSpecs.map(({ partialPath }) => writeFile(partialPath, '')));
+      const starting = engine.start({ gameplay: testSpecs[0] });
+      const cancelled = assert.rejects(starting, { name: 'AbortError' });
+      await preparing;
+      const stopped = engine.stop();
+      releaseProbe({ name: 'libx264' });
+      await Promise.all([cancelled, stopped]);
+      engine.prepareEncoder = selectEncoder;
+      await engine.start({ gameplay: testSpecs[1], videoEncoder: 'software' });
+      await engine.stop();
+      const source = await makeVideo(root, 3);
+      await engine.start({ gameplay: failedOutput, videoEncoder: 'software' });
+      await engine.writeChunk(source).catch(() => {});
+      await engine.stop();
+
+      assert.deepEqual(
+        finished.map(({ spec }) => spec),
+        [...testSpecs, failedOutput],
+      );
+      assert.deepEqual(
+        finished.map(({ details }) => details.failed),
+        [true, true, true],
+      );
+      assert.deepEqual(
+        finished.slice(0, 2).map(({ details }) => details.durationSeconds),
+        [null, null],
+      );
+      assert.match(errors.at(-1), /Gameplay recording stopped.*missing folder/);
+      for (const { partialPath } of testSpecs)
+        assert.equal((await readFile(partialPath)).byteLength, 0, 'storage owns cleanup');
+    } finally {
+      await engine.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test(
   'Other games saves and reloads a decodable manual clip with the selected window title',

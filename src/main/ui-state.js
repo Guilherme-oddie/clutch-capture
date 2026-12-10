@@ -12,6 +12,7 @@ export function overlayState(state) {
 export function createUiStatePublisher() {
   let dashboardContents;
   let previousClips;
+  let previousRecordings;
   let previousEvents;
   let overlayContents;
   let previousOverlay;
@@ -19,6 +20,7 @@ export function createUiStatePublisher() {
     resetDashboard() {
       dashboardContents = undefined;
       previousClips = undefined;
+      previousRecordings = undefined;
       previousEvents = undefined;
     },
     publish({ dashboard, overlay }, state) {
@@ -32,11 +34,13 @@ export function createUiStatePublisher() {
         const update = { ...state };
         if (contents === dashboardContents) {
           if (state.clips === previousClips) delete update.clips;
+          if (state.recordings === previousRecordings) delete update.recordings;
           if (state.events === previousEvents) delete update.events;
         }
         contents.send('app:state', update);
         dashboardContents = contents;
         previousClips = state.clips;
+        previousRecordings = state.recordings;
         previousEvents = state.events;
       }
       if (overlay && !overlay.isDestroyed()) {

@@ -978,6 +978,7 @@ h2 {
 }
 .capture-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   padding: 15px 17px;
@@ -1016,7 +1017,10 @@ h2 {
 }
 .control-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
+  margin-left: auto;
 }
 .control-actions .button {
   padding: 10px 11px;
@@ -1043,6 +1047,12 @@ h2 {
   border-color: #663e3a;
   background: #382625;
 }
+.gameplay-capture-status {
+  padding: 0 17px 12px;
+  color: var(--text-soft);
+  font-size: 10px;
+  line-height: 1.5;
+}
 .buffer-progress {
   height: 2px;
   background: #262e29;
@@ -1052,6 +1062,46 @@ h2 {
   height: 100%;
   background: var(--mint);
   transition: width 1s linear;
+}
+.quick-capture {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 11px clamp(13px, 1.45vw, 21px);
+}
+.quick-capture-copy {
+  flex: 1 1 170px;
+  color: var(--text-soft);
+  font-size: 10px;
+  line-height: 1.5;
+}
+.quick-capture-copy [role='alert'] {
+  color: #ffc3bb;
+  overflow-wrap: anywhere;
+}
+.quick-capture-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-left: auto;
+}
+.quick-capture-actions .button {
+  min-height: 31px;
+  padding: 6px 9px;
+  font-size: 10px;
+}
+.quick-capture-progress {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+}
+.quick-capture-progress progress {
+  width: min(108px, 100%);
+  height: 7px;
+  accent-color: var(--mint);
 }
 .stats-row {
   display: grid;
@@ -2013,6 +2063,75 @@ h2 {
   outline-offset: -3px;
   border-radius: 7px;
 }
+.clip-player {
+  width: min(900px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100% - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid #353a3e;
+  border-radius: 10px;
+  background: var(--surface);
+  color: inherit;
+  box-shadow: 0 24px 80px #0009;
+}
+.clip-player::backdrop {
+  background: #06080bd9;
+}
+.clip-player-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 16px;
+}
+.clip-player-header h2 {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.clip-player-header p,
+.clip-player-help {
+  color: var(--text-soft);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.clip-player-header p {
+  margin-top: 4px;
+}
+.clip-player-header .button {
+  flex-shrink: 0;
+  width: 33px;
+  min-height: 33px;
+  padding: 0;
+}
+.clip-player-stage {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 68vh;
+  background: #090b0d;
+}
+.clip-player-stage video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+.clip-player-message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  color: var(--text-soft);
+  font-size: 12px;
+  text-align: center;
+}
+.clip-player-help {
+  padding: 10px 16px;
+}
 .clip-delete {
   display: flex;
   align-items: center;
@@ -2106,6 +2225,9 @@ h2 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.clip-details > .clip-recovered {
+  color: #e5bd81;
 }
 .recent-clips {
   gap: 10px;

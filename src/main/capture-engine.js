@@ -16,6 +16,8 @@ const SEGMENT_SECONDS = 2;
 const MAX_PENDING = 12;
 const MAX_EXPORTS = 1;
 const SEGMENT_NAME = /^segment-\d{9}\.mp4$/;
+const RECORDING_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const CAPTURE_TEST_DURATION_TOLERANCE = 2;
 const MULTIKILL_TIERS = new Map([
   ['double-kill', 2],
   ['triple-kill', 3],
@@ -72,6 +74,42 @@ function processFailure(result, stderr) {
   );
 }
 
+function captureOutputArgs(gameplay) {
+  const segmentOptions = [
+    ['segment_time', String(SEGMENT_SECONDS)],
+    ['segment_format', 'mp4'],
+    ['segment_list', 'segments.csv'],
+    ['segment_list_type', 'csv'],
+    ['segment_list_size', '256'],
+    ['segment_list_flags', '+live'],
+    ['reset_timestamps', '1'],
+  ];
+  const segmentFile = 'segment-%09d.mp4';
+  if (!gameplay) {
+    return [
+      '-f',
+      'segment',
+      ...segmentOptions.flatMap(([option, value]) => [`-${option}`, value]),
+      segmentFile,
+    ];
+  }
+
+  // The tee muxer shares the encoded packets with both outputs. FFmpeg parses
+  // its separator and quoting characters even though spawn does not use a shell.
+  const segmentMuxer = segmentOptions.map(([option, value]) => `${option}=${value}`).join(':');
+  const archiveFile = gameplay.partialPath.replace(/[\\'|]/g, '\\$&');
+  // Flush completed fragments even when their bytes do not fill the I/O buffer.
+  const archiveMuxer =
+    'f=mp4:onfail=abort:flush_packets=1:movflags=+frag_keyframe+empty_moov+default_base_moof';
+  return [
+    '-flags',
+    '+global_header',
+    '-f',
+    'tee',
+    `[f=segment:onfail=abort:${segmentMuxer}]${segmentFile}|[${archiveMuxer}]${archiveFile}`,
+  ];
+}
+
 function launch(ffmpegPath, args, cwd) {
   const child = spawn(ffmpegPath, args, {
     cwd,
@@ -124,12 +162,24 @@ async function finishProcess(process, timeoutMs = 20000) {
  * H.264/AAC fragmented MP4 is remuxed directly; the legacy VP8 path is transcoded.
  */
 export class CaptureEngine {
-  constructor({ ffmpegPath, clipsDir, tempDir, onStatus, onClip, onError, now = Date.now }) {
+  constructor({
+    ffmpegPath,
+    clipsDir,
+    testClipsDir,
+    tempDir,
+    onStatus,
+    onClip,
+    finishGameplay,
+    onError,
+    now = Date.now,
+  }) {
     this.ffmpegPath = ffmpegPath;
     this.clipsDir = path.resolve(clipsDir);
+    this.testClipsDir = testClipsDir ? path.resolve(testClipsDir) : null;
     this.tempDir = path.resolve(tempDir);
     this.onStatus = onStatus;
     this.onClip = onClip;
+    this.finishGameplay = finishGameplay;
     this.onError = onError;
     this.now = now;
     this.session = null;
@@ -142,14 +192,14 @@ export class CaptureEngine {
     if (!session) return { recording: false, bufferSeconds: 0, pendingCount: 0, deferredCount: 0 };
     const segments = [...session.segments.values()].sort((a, b) => a.start - b.start);
     const available = segments.length ? segments.at(-1).end - segments[0].start : 0;
-    const exportTiming = session.exportTiming || 'live';
+    const exportTiming = session.configuredExportTiming || session.exportTiming || 'live';
     return {
       recording: session.recording,
       bufferSeconds: Math.min(session.preSeconds, Math.max(0, available)),
-      pendingCount: session.pending.size,
+      pendingCount: session.quickTest ? 0 : session.pending.size,
       exportTiming,
       deferredCount:
-        exportTiming === 'after-capture'
+        !session.quickTest && session.exportTiming === 'after-capture'
           ? [...session.pending.values()].filter((pending) => !pending.exporting).length
           : 0,
       ...(session.encoding ? { encoding: { ...session.encoding } } : {}),
@@ -187,6 +237,8 @@ export class CaptureEngine {
     videoEncoder = 'auto',
     exportTiming = 'live',
     recordingStartedAt,
+    quickTest,
+    gameplay,
   } = {}) {
     if (this.session || this.starting)
       throw new Error('A recording is already active or finishing.');
@@ -210,10 +262,51 @@ export class CaptureEngine {
         recordingStartedAt > this.now() + 1000)
     )
       throw new RangeError('Invalid recorder start timestamp.');
+    if (quickTest && gameplay) throw new Error('A quick capture test cannot record gameplay.');
+    if (
+      gameplay &&
+      (typeof this.finishGameplay !== 'function' ||
+        typeof gameplay.id !== 'string' ||
+        !RECORDING_ID.test(gameplay.id) ||
+        typeof gameplay.partialPath !== 'string' ||
+        !path.isAbsolute(gameplay.partialPath) ||
+        !/\.mp4$/i.test(gameplay.partialPath) ||
+        gameplay.partialPath.includes('\0'))
+    )
+      throw new TypeError('Invalid gameplay recording destination.');
+    const captureGame = String(game || 'dota2');
+    const captureGameTitle =
+      game === 'other' && typeof gameTitle === 'string'
+        ? gameTitle.trim().slice(0, 200).trimEnd().toWellFormed()
+        : '';
+    const captureTimestamp = () =>
+      recordingStartedAt === undefined ? this.now() : Math.min(recordingStartedAt, this.now());
+    const archive = gameplay
+      ? {
+          spec: gameplay,
+          recordingStartedAt: captureTimestamp(),
+          game: captureGame,
+          gameTitle: captureGameTitle,
+          offered: false,
+        }
+      : null;
+    let sample = null;
+    if (quickTest) {
+      if (!this.testClipsDir || path.relative(this.clipsDir, this.testClipsDir) === '')
+        throw new Error('A separate temporary directory is required for the capture test.');
+      if (typeof quickTest.id !== 'string' || !RECORDING_ID.test(quickTest.id))
+        throw new TypeError('Invalid capture test ID.');
+      sample = {
+        id: quickTest.id,
+        seconds: boundedNumber(quickTest.seconds, 10, 3, 60),
+        cancelled: false,
+      };
+    }
     this.starting = true;
     let finishStartup;
     const startup = {
       cancelled: false,
+      quickTest: sample,
       settled: new Promise((resolve) => {
         finishStartup = resolve;
       }),
@@ -223,12 +316,12 @@ export class CaptureEngine {
     let session;
     try {
       await Promise.all([
-        mkdir(this.clipsDir, { recursive: true }),
+        mkdir(sample ? this.testClipsDir : this.clipsDir, { recursive: true }),
         mkdir(this.tempDir, { recursive: true }),
       ]);
       runDir = await mkdtemp(path.join(this.tempDir, 'capture-'));
       const encoder = await this.prepareEncoder({ videoEncoder });
-      if (startup.cancelled) {
+      if (startup.cancelled || sample?.cancelled) {
         const error = new Error('Capture startup was cancelled.');
         error.name = 'AbortError';
         throw error;
@@ -239,18 +332,17 @@ export class CaptureEngine {
       });
       session = {
         runDir,
-        game: String(game || 'dota2'),
-        gameTitle:
-          game === 'other' && typeof gameTitle === 'string'
-            ? gameTitle.trim().slice(0, 200).trimEnd().toWellFormed()
-            : '',
-        preSeconds: pre,
-        postSeconds: post,
-        exportTiming,
+        game: captureGame,
+        gameTitle: captureGameTitle,
+        preSeconds: sample ? 0 : pre,
+        postSeconds: sample?.seconds ?? post,
+        configuredExportTiming: exportTiming,
+        exportTiming: sample || archive ? 'after-capture' : exportTiming,
+        quickTest: sample,
+        gameplay: archive,
         // The worker may already be recording while the one-time NVENC probe
         // runs. Keep event windows anchored to MediaRecorder, not probe completion.
-        startedAt:
-          recordingStartedAt === undefined ? this.now() : Math.min(recordingStartedAt, this.now()),
+        startedAt: archive?.recordingStartedAt ?? captureTimestamp(),
         recording: true,
         accepting: true,
         stopping: false,
@@ -274,6 +366,18 @@ export class CaptureEngine {
           exportEncoder: encoder.name,
         },
       };
+      if (sample) {
+        session.pending.set(sample.id, {
+          id: sample.id,
+          token: sample.id,
+          game: session.game,
+          label: 'Quick capture test',
+          timestamp: session.startedAt,
+          start: 0,
+          end: sample.seconds,
+          exporting: false,
+        });
+      }
       session.process = launch(
         this.ffmpegPath,
         [
@@ -287,23 +391,7 @@ export class CaptureEngine {
             fps,
             audioEnabled: systemAudioEnabled || micEnabled,
           }),
-          '-f',
-          'segment',
-          '-segment_time',
-          String(SEGMENT_SECONDS),
-          '-segment_format',
-          'mp4',
-          '-segment_list',
-          'segments.csv',
-          '-segment_list_type',
-          'csv',
-          '-segment_list_size',
-          '256',
-          '-segment_list_flags',
-          '+live',
-          '-reset_timestamps',
-          '1',
-          'segment-%09d.mp4',
+          ...captureOutputArgs(gameplay),
         ],
         runDir,
       );
@@ -314,12 +402,17 @@ export class CaptureEngine {
         session.accepting = false;
         session.recording = false;
         session.failed = true;
-        if (session.bufferEncoder === 'h264_nvenc') {
+        const stderr = session.process.stderr();
+        if (
+          session.bufferEncoder === 'h264_nvenc' &&
+          (!archive || /\bnvenc\b|h264_nvenc/i.test(stderr))
+        ) {
           // A continuous WebM stream cannot be restarted without its header.
           // Preserve the available clips, and use software on the next session.
-          markVideoEncoderUnavailable(this.ffmpegPath, session.process.stderr());
+          markVideoEncoderUnavailable(this.ffmpegPath, stderr);
         }
-        this.reportError(processFailure(result, session.process.stderr()));
+        if (!session.quickTest?.cancelled)
+          this.reportCaptureFailure(session, processFailure(result, stderr));
         this.stop().catch((error) => this.reportError(error));
       });
       if (!session.stopping) {
@@ -335,11 +428,13 @@ export class CaptureEngine {
         session.stopping = true;
         session.process.child.kill('SIGKILL');
         await finishProcess(session.process);
+        if (archive) await session.process.done;
       }
       if (session) this.completeInput(session);
+      await this.completeGameplay(archive, null, true);
       if (runDir) await rm(runDir, { recursive: true, force: true });
       this.session = null;
-      if (error.name !== 'AbortError') this.reportError(error);
+      if (error.name !== 'AbortError') this.reportCaptureFailure(session, error);
       this.emitStatus();
       throw error;
     } finally {
@@ -386,6 +481,8 @@ export class CaptureEngine {
   } = {}) {
     const session = this.session;
     if (!session?.accepting) throw new Error('Start recording before saving a highlight.');
+    if (session.quickTest)
+      throw new Error('Highlights are unavailable during a quick capture test.');
     const eventGame = String(game || session.game);
     if (eventGame !== session.game) throw new Error('The highlight belongs to another game.');
     const eventTime = Number(timestamp);
@@ -526,6 +623,32 @@ export class CaptureEngine {
     return true;
   }
 
+  cancelQuickTest() {
+    const sample = this.session?.quickTest || this.startup?.quickTest;
+    if (!sample || sample.cancelled) return false;
+    sample.cancelled = true;
+    sample.encoder?.kill('SIGKILL');
+    this.session?.pending.delete(sample.id);
+    return true;
+  }
+
+  async completeGameplay(archive, durationSeconds, failed) {
+    if (!archive || archive.offered) return;
+    archive.offered = true;
+    try {
+      await this.finishGameplay(archive.spec, {
+        recordingStartedAt: archive.recordingStartedAt,
+        durationSeconds,
+        game: archive.game,
+        gameTitle: archive.gameTitle,
+        failed,
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.reportError(new Error(`Could not finalize the gameplay recording. ${detail}`));
+    }
+  }
+
   async stop() {
     const session = this.session;
     if (!session) {
@@ -565,22 +688,42 @@ export class CaptureEngine {
           result = await finishProcess(session.process);
         } finally {
           clearTimeout(shutdownTimer);
+          // If the timeout killed FFmpeg, Windows can still be closing its
+          // handle. Give the storage callback the partial only after close.
+          if (session.gameplay) await session.process.done;
           this.completeInput(session);
           this.emitStatus();
         }
-        if (inputError && !session.failed) {
+        if (
+          !session.failed &&
+          !session.quickTest?.cancelled &&
+          (inputError || result.code !== 0 || result.error)
+        ) {
           session.failed = true;
-          this.reportError(inputError);
-        } else if ((result.code !== 0 || result.error) && !session.failed) {
-          session.failed = true;
-          this.reportError(processFailure(result, session.process.stderr()));
+          this.reportCaptureFailure(
+            session,
+            inputError || processFailure(result, session.process.stderr()),
+          );
         }
         try {
+          // A poll started before stdin closed may have read an older CSV.
+          await session.pollPromise?.catch(() => {});
           await this.refreshSegments(session);
         } catch (error) {
           // A final CSV/retention error must not discard other known, closed
           // intervals that are still available for deferred export.
           this.reportError(error);
+        }
+        if (session.gameplay) {
+          const duration = Math.max(
+            0,
+            ...[...session.segments.values()].map((segment) => segment.end),
+          );
+          await this.completeGameplay(
+            session.gameplay,
+            duration || null,
+            session.failed || !duration,
+          );
         }
         session.finalizing = true;
         while (session.pending.size) {
@@ -591,6 +734,7 @@ export class CaptureEngine {
       } finally {
         clearTimeout(shutdownTimer);
         this.completeInput(session);
+        await this.completeGameplay(session.gameplay, null, true);
         // Exports have settled before removing their source files.
         await Promise.allSettled([...session.exports]);
         await rm(session.runDir, { recursive: true, force: true });
@@ -657,7 +801,8 @@ export class CaptureEngine {
       }
       // Continue settling groups above while capture is active, but do not
       // start conversion until the input muxer has closed its final segment.
-      if (deferred && session.recording) continue;
+      const waitingForOutput = (session.quickTest || session.gameplay) && !session.finalizing;
+      if (deferred && (session.recording || waitingForOutput)) continue;
       if (!session.finalizing && availableEnd + 0.001 < pending.end) continue;
       const start = Math.max(pending.start, segments[0]?.start || 0);
       const end = Math.min(pending.end, availableEnd);
@@ -671,6 +816,16 @@ export class CaptureEngine {
         (selected[0].start <= start + 0.001 || !before || adjacent(before, selected[0])) &&
         (selected.at(-1).end + 0.001 >= end || !after || adjacent(selected.at(-1), after)) &&
         selected.every((segment, index) => !index || adjacent(selected[index - 1], segment));
+      if (
+        session.quickTest &&
+        (!continuous || end - start < session.quickTest.seconds - CAPTURE_TEST_DURATION_TOLERANCE)
+      ) {
+        session.pending.delete(pending.token);
+        this.reportError(
+          new Error('The quick capture test did not record enough continuous video.'),
+        );
+        continue;
+      }
       // Adjacent files can have natural timestamp gaps with VFR capture. Only
       // missing generated segment numbers prove that retention deleted media.
       if (!selected.length || end - start < 0.05 || (deferred && !continuous)) {
@@ -690,7 +845,9 @@ export class CaptureEngine {
       pending.exporting = true;
       for (const segment of selected) segment.users += 1;
       const job = this.exportClip(session, pending, selected, start, end)
-        .catch((error) => this.reportError(error))
+        .catch((error) => {
+          if (!session.quickTest?.cancelled) this.reportError(error);
+        })
         .finally(() => {
           for (const segment of selected) segment.users -= 1;
           session.pending.delete(pending.token);
@@ -714,10 +871,12 @@ export class CaptureEngine {
   }
 
   async exportClip(session, pending, segments, start, end) {
+    const sample = session.quickTest;
+    const clipsDir = sample ? this.testClipsDir : this.clipsDir;
     const stem = `highlight-${pending.token}`;
-    const clipPath = path.join(this.clipsDir, `${stem}.mp4`);
-    const partialPath = path.join(this.clipsDir, `${stem}.partial.mp4`);
-    const metadataPath = path.join(this.clipsDir, `${stem}.json`);
+    const clipPath = path.join(clipsDir, `${stem}.mp4`);
+    const partialPath = path.join(clipsDir, `${stem}.partial.mp4`);
+    const metadataPath = path.join(clipsDir, `${stem}.json`);
     const listPath = path.join(session.runDir, `${stem}.ffconcat`);
     const duration = end - start;
     // Names are generated internally and validated by parseSegmentList. Using
@@ -774,16 +933,24 @@ export class CaptureEngine {
         ],
         session.runDir,
       );
-      await encoder.ready;
-      lowerExportPriority(encoder.child.pid);
-      encoder.child.stdin.end();
-      const result = await finishProcess(encoder, 120000);
-      if (result.code !== 0 || result.error) throw processFailure(result, encoder.stderr());
+      if (sample) sample.encoder = encoder.child;
+      try {
+        await encoder.ready;
+        lowerExportPriority(encoder.child.pid);
+        encoder.child.stdin.end();
+        const result = await finishProcess(encoder, 120000);
+        if (result.code !== 0 || result.error) throw processFailure(result, encoder.stderr());
+      } finally {
+        if (sample) sample.encoder = null;
+      }
     };
+    let saved = false;
     try {
+      if (sample?.cancelled) return;
       try {
         await encode(session.encoding.exportEncoder);
       } catch (error) {
+        if (sample?.cancelled) return;
         if (session.encoding.exportEncoder !== 'h264_nvenc') throw error;
         // Exports have seekable source segments, so retrying with software is
         // safe and keeps the requested trim and AAC settings unchanged.
@@ -792,6 +959,7 @@ export class CaptureEngine {
         this.emitStatus();
         await encode('libx264');
       }
+      if (sample?.cancelled) return;
       await rename(partialPath, clipPath);
       const clip = {
         id: pending.id,
@@ -802,6 +970,7 @@ export class CaptureEngine {
         durationSeconds: Math.round(duration * 1000) / 1000,
         path: clipPath,
         encoding: { ...session.encoding },
+        ...(sample ? { quickTest: true } : {}),
         ...(pending.groupKey
           ? {
               sequenceId: pending.sequenceId,
@@ -813,8 +982,10 @@ export class CaptureEngine {
       };
       await writeFile(`${metadataPath}.tmp`, JSON.stringify(clip, null, 2));
       await rename(`${metadataPath}.tmp`, metadataPath);
+      if (sample?.cancelled) return;
       try {
         await this.onClip?.(clip);
+        saved = true;
       } catch (error) {
         this.reportError(error);
       }
@@ -823,6 +994,9 @@ export class CaptureEngine {
         rm(listPath, { force: true }),
         rm(partialPath, { force: true }),
         rm(`${metadataPath}.tmp`, { force: true }),
+        ...(sample && (!saved || sample.cancelled)
+          ? [rm(clipPath, { force: true }), rm(metadataPath, { force: true })]
+          : []),
       ]);
     }
   }
@@ -872,6 +1046,12 @@ export class CaptureEngine {
     } catch {
       /* Consumer callbacks must not strand encoder processes. */
     }
+  }
+
+  reportCaptureFailure(session, error) {
+    this.reportError(
+      session?.gameplay ? new Error(`Gameplay recording stopped. ${error.message}`) : error,
+    );
   }
 
   emitStatus() {
