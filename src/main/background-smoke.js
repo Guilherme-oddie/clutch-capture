@@ -341,14 +341,97 @@ export async function runBackgroundSmoke({
     checks.push('manual-start-remains-available', 'pause-action-stops-active-capture');
 
     stage = 'explicit-resume';
+    await bounded(configure({ exportTiming: 'after-capture' }), 'Deferred export was not enabled.');
     await bounded(resumeAutomation(), 'Resume did not arm automatic capture.');
     await until(() => recording('cs2'), 'Explicit Resume did not restart automatic capture.');
     assert((await inputs()) !== firstWorker, 'Resume reused the disposed capture worker.');
     checks.push('explicit-resume-restarts-capture');
 
+    stage = 'deferred-highlight';
+    await until(
+      () => engine.getStatus().bufferSeconds >= 5,
+      'The deferred buffer did not fill.',
+      15_000,
+    );
+    const deferredMark = engine.trigger({
+      game: 'cs2',
+      label: 'Synthetic deferred lifecycle',
+      timestamp: Date.now(),
+    });
+    await until(
+      () => {
+        const session = engine.session;
+        const end = Math.max(
+          0,
+          ...[...(session?.segments.values() || [])].map((segment) => segment.end),
+        );
+        return (
+          session &&
+          end >= (deferredMark.timestamp - session.startedAt) / 1000 + session.postSeconds
+        );
+      },
+      'The complete deferred highlight window did not arrive.',
+      15_000,
+    );
+    await hold(
+      600,
+      () =>
+        recording('cs2') &&
+        engine.getStatus().pendingCount === 1 &&
+        engine.getStatus().deferredCount === 1 &&
+        engine.session.exports.size === 0 &&
+        !getState().clips.some((entry) => entry.id === deferredMark.id),
+      'A deferred highlight was converted while capture was active.',
+    );
+    checks.push('deferred-highlight-does-not-export-during-capture');
+
     stage = 'switch-to-dota';
     setSources([]);
     await until(idle, 'Closing CS2 did not stop and release its capture.');
+    const deferredClip = getState().clips.find((entry) => entry.id === deferredMark.id);
+    assert(
+      deferredClip && getState().exportTiming === 'after-capture',
+      'Deferred finalization lost the saved clip or export preference.',
+    );
+    const deferredMetadata = JSON.parse(
+      await readFile(deferredClip.path.replace(/\.mp4$/, '.json'), 'utf8'),
+    );
+    assert(
+      deferredMetadata.id === deferredClip.id &&
+        deferredClip.durationSeconds >= 9.5 &&
+        deferredClip.durationSeconds <= 10.5,
+      'Deferred finalization changed the replay duration or metadata.',
+    );
+    const deferredDecoded = await bounded(
+      execFileAsync(
+        ffmpegPath,
+        [
+          '-hide_banner',
+          '-nostats',
+          '-i',
+          deferredClip.path,
+          '-map',
+          '0:v:0',
+          '-an',
+          '-f',
+          'null',
+          '-',
+        ],
+        { windowsHide: true, timeout: 15_000, maxBuffer: 2 * 1024 * 1024 },
+      ),
+      'The deferred MP4 did not decode.',
+      16_000,
+    );
+    assert(
+      /Video: h264[^\r\n]*\b1280x720\b/.test(deferredDecoded.stderr.split('Output #')[0]),
+      'Deferred export changed the selected video quality.',
+    );
+    checks.push(
+      'deferred-highlight-saves-after-source-close',
+      'deferred-highlight-h264-720p-decodes',
+      'idle-state-preserves-export-preference',
+    );
+    await bounded(configure({ exportTiming: 'live' }), 'Live export was not restored.');
     setSources([dota]);
     await until(() => recording('dota2'), 'Opening Dota 2 did not select and capture its window.');
     await inputs();

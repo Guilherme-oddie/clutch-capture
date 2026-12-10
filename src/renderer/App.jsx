@@ -762,8 +762,10 @@ export default function App({ controller }) {
     fps = 60,
     videoResolution = '1080p',
     videoEncoder = 'auto',
+    exportTiming = 'live',
     encoding = null,
     bufferSeconds = 0,
+    pendingCount = 0,
     clips = [],
     clipsRefreshing = false,
     deletingClipIds = [],
@@ -1232,11 +1234,24 @@ export default function App({ controller }) {
                               <span className="record-dot" />
                             )}
                             <span>
-                              {busy ? 'Preparing…' : recording ? 'Stop capture' : 'Start capture'}
+                              {busy
+                                ? pendingCount > 0
+                                  ? 'Saving highlights…'
+                                  : 'Preparing…'
+                                : recording
+                                  ? 'Stop capture'
+                                  : 'Start capture'}
                             </span>
                           </button>
                         </div>
                       </div>
+                      {exportTiming === 'after-capture' && pendingCount > 0 && (
+                        <p className="field-help" role="status">
+                          {busy
+                            ? `Saving ${pendingCount} queued highlight${pendingCount === 1 ? '' : 's'}. Keep Clutch Capture open until saving finishes.`
+                            : `${pendingCount} of 12 highlights queued. Stop capture to save them as videos.`}
+                        </p>
+                      )}
                       <div
                         className="buffer-progress"
                         role="progressbar"
@@ -1549,6 +1564,26 @@ export default function App({ controller }) {
                         : 'The preview pauses when you return to the game. '}
                       Video up to {videoResolution} and {fps} FPS, depending on PC load. To
                       prioritize game FPS, use 720p at 30 FPS.
+                    </p>
+                    <label className="field-label" htmlFor="export-timing">
+                      SAVE HIGHLIGHTS
+                    </label>
+                    <div className="select-wrap">
+                      <select
+                        id="export-timing"
+                        value={exportTiming}
+                        disabled={recording || busy}
+                        onChange={(event) => actions.setExportTiming(event.target.value)}
+                      >
+                        <option value="live">During capture</option>
+                        <option value="after-capture">After capture stops</option>
+                      </select>
+                      <ChevronDown size={14} />
+                    </div>
+                    <p className="field-help">
+                      {exportTiming === 'after-capture'
+                        ? 'Queue up to 12 highlights without converting them during play. Stop capture to save the videos; temporary files use more disk space. New marks are not queued while the queue is full.'
+                        : 'Save videos while recording continues, with one export at a time.'}
                     </p>
                   </div>
                   <div className="settings-group timing-group">

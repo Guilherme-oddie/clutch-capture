@@ -4,10 +4,10 @@ Detailed setup, capture, audio, webcam, and highlight-library instructions. For 
 
 ## Getting started
 
-Requires 64-bit Windows 10/11. Download version 1.0.0 from [GitHub Releases](https://github.com/Guilherme-oddie/clutch-capture/releases).
+Requires 64-bit Windows 10/11. Download the latest stable version from [GitHub Releases](https://github.com/Guilherme-oddie/clutch-capture/releases/latest).
 
-- **Installer:** run `ClutchCapture-Setup-1.0.0-x64.exe`. It installs for your Windows account, creates desktop/Start menu shortcuts, and does not launch the app automatically. The default directory is `%LOCALAPPDATA%\Programs\ClutchCapture` (or your configured per-user Programs directory). Administrator access is not required.
-- **ZIP:** extract all of `ClutchCapture-1.0.0-win-x64.zip` into a stable folder and open `ClutchCapture.exe`. Keep the companion files together. Moving the folder after enabling Windows startup requires disabling and enabling that preference again from the new location.
+- **Installer:** run the release's `ClutchCapture-Setup-X.Y.Z-x64.exe`. It installs for your Windows account, creates desktop/Start menu shortcuts, and does not launch the app automatically. The default directory is `%LOCALAPPDATA%\Programs\ClutchCapture` (or your configured per-user Programs directory). Administrator access is not required.
+- **ZIP:** extract all of `ClutchCapture-X.Y.Z-win-x64.zip` into a stable folder and open `ClutchCapture.exe`. Keep the companion files together. Moving the folder after enabling Windows startup requires disabling and enabling that preference again from the new location.
 
 Both distributions use the same Windows user settings and highlight library. The ZIP is a portable application directory; settings still use the Windows user profile. Uninstalling the installed app preserves those settings and saved highlights. Release assets include `SHA256SUMS.txt`, source commit information, and release notes. The app is not code-signed and does not install updates automatically.
 
@@ -59,6 +59,8 @@ Closing the dashboard with **X** keeps the app in the tray and lets active captu
 
 Stopping capture manually pauses automatic starts for the current game session, so it does not immediately start again. Resume explicitly, or close and reopen the game. Turning the automatic-start preference off prevents new starts; it does not stop a recording already in progress. An active capture keeps its current game. When both games are open, the selected game is preferred; if its window cannot be selected unambiguously, choose it manually. It never substitutes monitor capture for a missing game window.
 
+Automatic discovery checks every 15 seconds while waiting for a game. When a search finds a suitable window, it starts capture immediately. Failed starts have bounded retries at least 15 seconds apart; repeated GSI packets do not accelerate discovery. During capture, window presence is checked every three seconds, and confirmed disappearance stops capture. Dashboard refresh and automatic discovery share simultaneous native queries; manual Refresh always requests current data after a completed query.
+
 ## Webcam in highlights
 
 1. Enable the webcam option and select a device, or use the Windows default.
@@ -75,6 +77,15 @@ Camera controls are locked during recording. Stop and restart capture to change 
 ## Capture and performance
 
 Recording runs in a separate capture process. The dashboard receives **720p JPEG previews at up to 12 FPS**, paused when its window loses focus, is minimized, or is hidden. Preview FPS does not change the recording's requested **30/60 FPS**. Camera input, game input, composition, and encoded output are distinct measurements.
+
+Audio-level analysis follows the same active-dashboard state. Hidden or inactive meters stop their timer and detach from the mix; computer/microphone recording and volume settings continue normally. Returning to the capture dashboard resumes the meters.
+
+Under **Video quality → Save highlights**, choose:
+
+- **During capture** (default): save videos while capture continues, with one paced export at a time.
+- **After capture stops**: keep up to 12 marked highlights in the temporary buffer, without final conversion during play. Stop capture, close the game window, or use tray Exit to finalize the queued MP4 files sequentially. The interface shows pending work; allow saving to finish before ending the process. Closing X only hides the dashboard and does not finalize the queue.
+
+Deferred exports preserve only the required highlight intervals and the recent replay buffer, rather than every intervening minute of a match. They still require additional temporary disk space, and a full queue rejects new marks until capture stops and pending jobs finish. Unexpected termination can lose pending highlights; recovery after a crash is not implemented. This option changes when clips become available, not their resolution, requested frame rate, encoder quality, or before/after settings. It does not eliminate the base cost of capturing and encoding the live video.
 
 Choose **720p** and **30 FPS** under video quality to reduce recording load. Existing 1080p60 preferences are preserved. The compositor enforces the selected 720p/1080p ceiling if Windows provides a larger image, including recordings without a webcam. Smaller sources are not enlarged. This reduces unnecessary composition/encoding work but does not promise a particular increase in game FPS.
 

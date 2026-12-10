@@ -1,6 +1,119 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { listGameSources, listAllGameSources } from '../src/main/game-sources.js';
+import {
+  createGameSourceCatalog,
+  listGameSources,
+  listAllGameSources,
+} from '../src/main/game-sources.js';
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+test('one catalog shares concurrent UI and background enumeration across both games', async () => {
+  const gate = deferred();
+  let calls = 0;
+  const dota = { id: 'window:1:0', name: 'Dota 2' };
+  const cs = {
+    id: 'window:2:0',
+    name: 'Counter-Strike 2',
+    get thumbnail() {
+      throw new Error('No thumbnail access');
+    },
+  };
+  const catalog = createGameSourceCatalog({
+    getSources: async (options) => {
+      calls++;
+      assert.deepEqual(options, {
+        types: ['window'],
+        thumbnailSize: { width: 0, height: 0 },
+        fetchWindowIcons: false,
+      });
+      return gate.promise;
+    },
+  });
+  const requests = [catalog.forGame('cs2'), catalog.all(), catalog.forGame('dota2')];
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  gate.resolve([dota, cs, { id: 'screen:1:0', name: 'Counter-Strike 2' }]);
+  const [csSources, allSources, dotaSources] = await Promise.all(requests);
+  assert.deepEqual(csSources, [cs]);
+  assert.equal(csSources[0], cs, 'display capture retains the native source object');
+  assert.deepEqual(dotaSources, [dota]);
+  assert.deepEqual(allSources, [
+    { ...dota, game: 'dota2' },
+    { id: cs.id, name: cs.name, game: 'cs2' },
+  ]);
+});
+
+test('manual refresh after a completed query sees new windows without a retained cache', async () => {
+  let sources = [{ id: 'window:1:0', name: 'Dota 2' }];
+  let calls = 0;
+  const catalog = createGameSourceCatalog({
+    getSources: async () => {
+      calls++;
+      return sources;
+    },
+  });
+  assert.equal((await catalog.all()).length, 1);
+  sources = [];
+  assert.deepEqual(await catalog.forGame('dota2'), []);
+  assert.deepEqual(await catalog.all(), []);
+  assert.equal(calls, 3, 'each later presence observation requests current native data');
+});
+
+test('shared failure reaches UI and automation and the next request can recover', async () => {
+  const failure = new Error('Native enumeration unavailable');
+  const gate = deferred();
+  let calls = 0;
+  const catalog = createGameSourceCatalog({
+    getSources: () => {
+      calls++;
+      return calls === 1 ? gate.promise : [{ id: 'window:2:0', name: 'CS2' }];
+    },
+  });
+  const requests = [catalog.all(), catalog.forGame('cs2')];
+  const outcomes = Promise.allSettled(requests);
+  await Promise.resolve();
+  gate.reject(failure);
+  const failed = await outcomes;
+  assert.equal(calls, 1);
+  for (const result of failed) {
+    assert.equal(result.status, 'rejected');
+    assert.equal(result.reason, failure);
+  }
+  assert.deepEqual(await catalog.all(), [{ game: 'cs2', id: 'window:2:0', name: 'CS2' }]);
+  assert.equal(calls, 2);
+});
+
+test('synchronous native failures do not poison the shared query or appear as empty sources', async () => {
+  let calls = 0;
+  const catalog = createGameSourceCatalog({
+    getSources: () => {
+      if (++calls === 1) throw new Error('Synchronous native failure');
+      return [];
+    },
+  });
+  const outcomes = await Promise.allSettled([catalog.all(), catalog.forGame('cs2')]);
+  assert.equal(calls, 1);
+  assert.ok(outcomes.every((result) => result.status === 'rejected'));
+  assert.deepEqual(await catalog.all(), []);
+  assert.equal(calls, 2);
+});
+
+test('catalog rejects an invalid game without calling the native API', async () => {
+  const catalog = createGameSourceCatalog({
+    getSources() {
+      throw new Error('Must not enumerate');
+    },
+  });
+  await assert.rejects(catalog.forGame('screen'), RangeError);
+});
 
 test('enumeration requests only windows without thumbnail frames or icons', async () => {
   const gameWindow = {

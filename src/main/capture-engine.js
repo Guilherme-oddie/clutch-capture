@@ -139,19 +139,36 @@ export class CaptureEngine {
 
   getStatus() {
     const session = this.session;
-    if (!session) return { recording: false, bufferSeconds: 0, pendingCount: 0 };
+    if (!session) return { recording: false, bufferSeconds: 0, pendingCount: 0, deferredCount: 0 };
     const segments = [...session.segments.values()].sort((a, b) => a.start - b.start);
     const available = segments.length ? segments.at(-1).end - segments[0].start : 0;
+    const exportTiming = session.exportTiming || 'live';
     return {
       recording: session.recording,
       bufferSeconds: Math.min(session.preSeconds, Math.max(0, available)),
       pendingCount: session.pending.size,
+      exportTiming,
+      deferredCount:
+        exportTiming === 'after-capture'
+          ? [...session.pending.values()].filter((pending) => !pending.exporting).length
+          : 0,
       ...(session.encoding ? { encoding: { ...session.encoding } } : {}),
     };
   }
 
   isBusy() {
     return Boolean(this.session || this.starting);
+  }
+
+  waitForInputClosed() {
+    if (this.session) return this.session.inputClosed || Promise.resolve();
+    if (this.startup) return this.startup.settled.then(() => this.waitForInputClosed());
+    return Promise.resolve();
+  }
+
+  completeInput(session) {
+    session.recording = false;
+    session.resolveInputClosed?.();
   }
 
   prepareEncoder({ videoEncoder = 'auto' } = {}) {
@@ -167,6 +184,7 @@ export class CaptureEngine {
     micEnabled = true,
     recordingFormat = 'webm-vp8',
     videoEncoder = 'auto',
+    exportTiming = 'live',
     recordingStartedAt,
   } = {}) {
     if (this.session || this.starting)
@@ -181,6 +199,8 @@ export class CaptureEngine {
       throw new RangeError('Invalid recording format.');
     if (!['auto', 'software'].includes(videoEncoder))
       throw new RangeError('Invalid video encoder preference.');
+    if (!['live', 'after-capture'].includes(exportTiming))
+      throw new RangeError('Invalid export timing.');
     if (
       recordingStartedAt !== undefined &&
       (typeof recordingStartedAt !== 'number' ||
@@ -212,11 +232,16 @@ export class CaptureEngine {
         error.name = 'AbortError';
         throw error;
       }
+      let resolveInputClosed;
+      const inputClosed = new Promise((resolve) => {
+        resolveInputClosed = resolve;
+      });
       session = {
         runDir,
         game: String(game || 'dota2'),
         preSeconds: pre,
         postSeconds: post,
+        exportTiming,
         // The worker may already be recording while the one-time NVENC probe
         // runs. Keep event windows anchored to MediaRecorder, not probe completion.
         startedAt:
@@ -231,9 +256,12 @@ export class CaptureEngine {
         writeTail: Promise.resolve(),
         pollPromise: null,
         stopPromise: null,
+        inputClosed,
+        resolveInputClosed,
         finalizing: false,
         failed: false,
         prunedThrough: -1,
+        observedSegmentIndex: -1,
         bufferEncoder: recordingFormat === 'mp4-h264' ? 'copy' : encoder.name,
         encoding: {
           captureCodec: recordingFormat === 'mp4-h264' ? 'h264' : 'vp8',
@@ -303,6 +331,7 @@ export class CaptureEngine {
         session.process.child.kill('SIGKILL');
         await finishProcess(session.process);
       }
+      if (session) this.completeInput(session);
       if (runDir) await rm(runDir, { recursive: true, force: true });
       this.session = null;
       if (error.name !== 'AbortError') this.reportError(error);
@@ -385,7 +414,9 @@ export class CaptureEngine {
     }
     if (!existing && session.pending.size >= MAX_PENDING) {
       const error = new Error(
-        'The queue is already processing 12 highlights. Wait for space to become available.',
+        session.exportTiming === 'after-capture'
+          ? 'The queue contains 12 highlights. Stop capture to process them before adding more.'
+          : 'The queue is already processing 12 highlights. Wait for space to become available.',
       );
       error.code = HIGHLIGHT_QUEUE_FULL;
       throw error;
@@ -514,16 +545,38 @@ export class CaptureEngine {
       try {
         // Include all writes accepted before stop(), then let the muxer close its
         // last MP4 segment and flush the final CSV entry.
-        await session.writeTail;
-        session.process.child.stdin.end();
-        const result = await finishProcess(session.process);
-        clearTimeout(shutdownTimer);
-        session.recording = false;
-        if ((result.code !== 0 || result.error) && !session.failed) {
+        let result;
+        let inputError;
+        try {
+          await session.writeTail;
+          session.process.child.stdin.end();
+          result = await finishProcess(session.process);
+        } catch (error) {
+          inputError = error;
+          // Preserve already closed segments even when the final input write
+          // fails. The incomplete final segment cannot be assumed usable.
+          session.process.child.stdin.destroy();
+          session.process.child.kill('SIGKILL');
+          result = await finishProcess(session.process);
+        } finally {
+          clearTimeout(shutdownTimer);
+          this.completeInput(session);
+          this.emitStatus();
+        }
+        if (inputError && !session.failed) {
+          session.failed = true;
+          this.reportError(inputError);
+        } else if ((result.code !== 0 || result.error) && !session.failed) {
           session.failed = true;
           this.reportError(processFailure(result, session.process.stderr()));
         }
-        await this.refreshSegments(session);
+        try {
+          await this.refreshSegments(session);
+        } catch (error) {
+          // A final CSV/retention error must not discard other known, closed
+          // intervals that are still available for deferred export.
+          this.reportError(error);
+        }
         session.finalizing = true;
         while (session.pending.size) {
           this.processPending(session);
@@ -532,7 +585,7 @@ export class CaptureEngine {
         }
       } finally {
         clearTimeout(shutdownTimer);
-        session.recording = false;
+        this.completeInput(session);
         // Exports have settled before removing their source files.
         await Promise.allSettled([...session.exports]);
         await rm(session.runDir, { recursive: true, force: true });
@@ -553,10 +606,26 @@ export class CaptureEngine {
         if (error.code === 'ENOENT') return;
         throw error;
       }
-      for (const record of parseSegmentList(csv)) {
-        if (!session.segments.has(record.name) && record.end > session.prunedThrough) {
+      const records = parseSegmentList(csv);
+      const deferred = session.exportTiming === 'after-capture';
+      const observed = session.observedSegmentIndex ?? -1;
+      for (const record of records) {
+        const index = Number(record.name.slice(8, -4));
+        if (
+          !session.segments.has(record.name) &&
+          (deferred ? index > observed : record.end > session.prunedThrough)
+        ) {
           session.segments.set(record.name, { ...record, users: 0 });
         }
+      }
+      if (deferred) {
+        // The muxer generates monotonically increasing names and never reuses
+        // them. A watermark covers deleted holes without an unbounded tombstone
+        // set or mistaking an old pinned segment for the recent buffer edge.
+        session.observedSegmentIndex = Math.max(
+          observed,
+          ...records.map((record) => Number(record.name.slice(8, -4))),
+        );
       }
       this.processPending(session);
       await this.pruneSegments(session);
@@ -572,6 +641,7 @@ export class CaptureEngine {
   processPending(session) {
     const segments = [...session.segments.values()].sort((a, b) => a.start - b.start);
     const availableEnd = segments.at(-1)?.end || 0;
+    const deferred = session.exportTiming === 'after-capture';
     for (const pending of session.pending.values()) {
       if (pending.exporting) continue;
       if (pending.groupKey && !pending.closed) {
@@ -580,15 +650,35 @@ export class CaptureEngine {
         pending.closed = true;
         pending.closureReason = session.finalizing ? 'recording-stopped' : 'window-expired';
       }
+      // Continue settling groups above while capture is active, but do not
+      // start conversion until the input muxer has closed its final segment.
+      if (deferred && session.recording) continue;
       if (!session.finalizing && availableEnd + 0.001 < pending.end) continue;
       const start = Math.max(pending.start, segments[0]?.start || 0);
       const end = Math.min(pending.end, availableEnd);
       const selected = segments.filter((segment) => segment.end > start && segment.start < end);
-      if (!selected.length || end - start < 0.05) {
+      const adjacent = (left, right) =>
+        Number(right.name.slice(8, -4)) === Number(left.name.slice(8, -4)) + 1;
+      const before = segments[segments.indexOf(selected[0]) - 1];
+      const after = segments[segments.indexOf(selected.at(-1)) + 1];
+      const continuous =
+        selected.length &&
+        (selected[0].start <= start + 0.001 || !before || adjacent(before, selected[0])) &&
+        (selected.at(-1).end + 0.001 >= end || !after || adjacent(selected.at(-1), after)) &&
+        selected.every((segment, index) => !index || adjacent(selected[index - 1], segment));
+      // Adjacent files can have natural timestamp gaps with VFR capture. Only
+      // missing generated segment numbers prove that retention deleted media.
+      if (!selected.length || end - start < 0.05 || (deferred && !continuous)) {
         session.pending.delete(pending.token);
         if (pending.groupKey && session.groups.get(pending.groupKey)?.token === pending.token)
           session.groups.delete(pending.groupKey);
-        this.reportError(new Error(`There is no buffered video for “${pending.label}”.`));
+        this.reportError(
+          new Error(
+            deferred && selected.length && !continuous
+              ? `There is no continuous buffered video for “${pending.label}”.`
+              : `There is no buffered video for “${pending.label}”.`,
+          ),
+        );
         continue;
       }
       if (session.exports.size >= MAX_EXPORTS) break;
@@ -732,16 +822,40 @@ export class CaptureEngine {
   }
 
   async pruneSegments(session) {
-    const latestEnd = Math.max(0, ...[...session.segments.values()].map((segment) => segment.end));
+    const segments = [...session.segments.values()].sort((a, b) => a.start - b.start);
+    const latestEnd = Math.max(0, ...segments.map((segment) => segment.end));
     let keepAfter = latestEnd - session.preSeconds - session.postSeconds - 10;
-    for (const pending of session.pending.values()) keepAfter = Math.min(keepAfter, pending.start);
-    for (const segment of session.segments.values()) {
-      if (segment.end < keepAfter && segment.users === 0) {
+    const deferred = session.exportTiming === 'after-capture';
+    const queued = [...session.pending.values()];
+    const pinnedNames = new Set();
+    if (!deferred) {
+      for (const pending of queued) keepAfter = Math.min(keepAfter, pending.start);
+    } else {
+      const byIndex = new Map(
+        segments.map((segment) => [Number(segment.name.slice(8, -4)), segment]),
+      );
+      for (const pending of queued) {
+        const selected = segments.filter(
+          (segment) => segment.end > pending.start && segment.start < pending.end,
+        );
+        for (const segment of selected) pinnedNames.add(segment.name);
+        if (!selected.length) continue;
+        // VFR can leave a natural gap between neighboring files. Preserve the
+        // real generated boundary neighbors as evidence until this job drains;
+        // a different, distant pinned play cannot substitute for those files.
+        const before = byIndex.get(Number(selected[0].name.slice(8, -4)) - 1);
+        const after = byIndex.get(Number(selected.at(-1).name.slice(8, -4)) + 1);
+        if (before) pinnedNames.add(before.name);
+        if (after) pinnedNames.add(after.name);
+      }
+    }
+    for (const segment of segments) {
+      if (segment.end < keepAfter && segment.users === 0 && !pinnedNames.has(segment.name)) {
         await rm(path.join(session.runDir, segment.name), { force: true });
         session.segments.delete(segment.name);
-        // FFmpeg's rolling CSV still mentions recently removed files. Remember
-        // the boundary so the next poll cannot add those files back.
-        session.prunedThrough = Math.max(session.prunedThrough, segment.end);
+        // Live retention removes a prefix; deferred retention removes holes,
+        // which refreshSegments handles with its observed-name watermark.
+        if (!deferred) session.prunedThrough = Math.max(session.prunedThrough, segment.end);
       }
     }
   }

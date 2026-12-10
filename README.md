@@ -9,6 +9,7 @@ Save **Dota 2 and Counter-Strike 2 highlights** on Windows, automatically or wit
 - MP4 / H.264 clips, up to 1080p with a requested 30/60 FPS.
 - Separate audio controls, webcam placement, and a recording-status overlay.
 - Tray operation, optional Windows startup, and automatic capture when a game opens.
+- Optional highlight export after capture stops, reducing concurrent conversion during play.
 - Batch deletion to the Recycle Bin and library refresh after manual file removal.
 
 ## Install
@@ -30,7 +31,7 @@ The app is unsigned and updates are manual. Uninstalling preserves settings and 
 
 Automatic highlights require configured GSI and active capture. CS2 counts kills within the same round, including late higher tiers; Dota groups multikills within its detection window. Other plays can be saved manually. Only the selected game window is captured.
 
-After upgrading to **1.0.1**, repair the CS2 integration and restart the game to enable [knife-kill estimates](docs/user-guide.md#cs2-knife-candidates).
+After upgrading from **1.0.0**, repair the CS2 integration and restart the game to enable [knife-kill estimates](docs/user-guide.md#cs2-knife-candidates).
 
 ## Background capture
 
@@ -40,6 +41,8 @@ In **Settings → Background capture**, enable either or both options, which are
 - **Start capture automatically:** records a supported game window using your saved preferences. Clutch Capture must already be running.
 
 Closing **X** keeps the app in the tray. Manual **Stop** pauses automatic starts until you resume or close/reopen the game. Turning automatic starts off leaves a current recording running; use **Pause and stop capture** to stop it. Tray **Exit** finalizes available highlights and quits.
+
+While waiting, automatic discovery checks every 15 seconds. Under **Video quality → Save highlights**, **During capture** remains the default. **After capture stops** queues up to 12 highlights; stop capture to save the videos. The queue uses temporary disk space and rejects new marks while full. See [capture and performance](docs/user-guide.md#capture-and-performance).
 
 ## Shortcuts and files
 

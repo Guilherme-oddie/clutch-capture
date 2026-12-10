@@ -27,11 +27,13 @@ export function createAutoCapture({
   now = Date.now,
   setTimeout: schedule = globalThis.setTimeout,
   clearTimeout: cancel = globalThis.clearTimeout,
-  scanIntervalMs = 3000,
+  scanIntervalMs = 15000,
+  presenceIntervalMs = 3000,
   missingGraceMs = 3000,
   wakeThrottleMs = 1000,
   maxAttempts = 3,
-  retryBaseMs = 3000,
+  retryBaseMs = 15000,
+  stopRetryBaseMs = 3000,
 } = {}) {
   for (const dependency of [
     listSources,
@@ -45,7 +47,13 @@ export function createAutoCapture({
     if (typeof dependency !== 'function')
       throw new TypeError('Invalid automatic capture dependency.');
   }
-  for (const value of [scanIntervalMs, wakeThrottleMs, retryBaseMs]) {
+  for (const value of [
+    scanIntervalMs,
+    presenceIntervalMs,
+    wakeThrottleMs,
+    retryBaseMs,
+    stopRetryBaseMs,
+  ]) {
     if (!Number.isFinite(value) || value <= 0) throw new RangeError('Invalid capture interval.');
   }
   if (
@@ -229,7 +237,7 @@ export function createAutoCapture({
       if (!enabled(current)) return;
       if (paused || current.blocked) return blocked(current);
       attempt.error = report(error, `stop:${key}`);
-      attempt.nextAt = now() + retryBaseMs * 2 ** (attempt.count - 1);
+      attempt.nextAt = now() + stopRetryBaseMs * 2 ** (attempt.count - 1);
       publish(attempt.count >= maxAttempts ? 'error' : 'retrying', state.game, attempt.error);
     }
   }
@@ -325,11 +333,13 @@ export function createAutoCapture({
       .finally(() => {
         scanPromise = null;
         if (disposed || !running) return;
-        const next = Math.max(
-          now(),
-          lastScanAt + wakeThrottleMs,
-          Math.min(now() + scanIntervalMs, requestedAt),
-        );
+        const state = readState();
+        const interval = state.recording || pausedSource ? presenceIntervalMs : scanIntervalMs;
+        let dueAt = now() + interval;
+        const attempt = target && attempts.get(sourceKey(target));
+        if (!state.recording && !paused && attempt?.count < maxAttempts && attempt.nextAt > now())
+          dueAt = Math.min(dueAt, attempt.nextAt);
+        const next = Math.max(now(), lastScanAt + wakeThrottleMs, Math.min(dueAt, requestedAt));
         requestedAt = Infinity;
         scheduleAt(next);
       })
@@ -347,10 +357,24 @@ export function createAutoCapture({
     wake() {
       if (!running || disposed) return;
       const state = readState();
-      // GSI packets can arrive at 10 Hz. Once recording or manually paused,
-      // the regular presence checks suffice; do not enumerate at packet rate.
-      if ((state.recording || paused) && state.enabled && !state.blocked) return;
+      // Explicit state changes may request an early reevaluation. Recording and
+      // source-specific pauses retain their regular presence checks.
+      if (
+        (state.recording || paused) &&
+        state.enabled &&
+        lastEnabled === state.enabled &&
+        !state.blocked
+      )
+        return;
       scheduleAt(Math.max(now(), lastScanAt + wakeThrottleMs));
+    },
+    hint() {
+      if (!running || disposed || scanPromise) return;
+      const state = readState();
+      // GSI may arrive at 10 Hz. It must not turn idle discovery into packet-rate
+      // polling or queue another enumeration behind a slow native request.
+      if (!state.enabled || state.recording || paused || state.busy || state.blocked) return;
+      scheduleAt(Math.max(now(), lastScanAt + scanIntervalMs));
     },
     pause() {
       if (disposed) return getStatus();
