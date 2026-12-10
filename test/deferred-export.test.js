@@ -566,6 +566,8 @@ test(
         );
         assert.deepEqual(errors, []);
         if (deferred) {
+          // The final segment is visible before its refresh finishes pruning.
+          await engine.session.pollPromise;
           assert.equal(exportStarts, 0);
           assert.equal(clips.length, 0);
           assert.equal(engine.getStatus().deferredCount, 2);
