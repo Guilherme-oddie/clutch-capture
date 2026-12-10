@@ -177,6 +177,7 @@ export class CaptureEngine {
 
   async start({
     game,
+    gameTitle,
     preSeconds = 20,
     postSeconds = 10,
     fps = 60,
@@ -239,6 +240,10 @@ export class CaptureEngine {
       session = {
         runDir,
         game: String(game || 'dota2'),
+        gameTitle:
+          game === 'other' && typeof gameTitle === 'string'
+            ? gameTitle.trim().slice(0, 200).trimEnd().toWellFormed()
+            : '',
         preSeconds: pre,
         postSeconds: post,
         exportTiming,
@@ -792,6 +797,7 @@ export class CaptureEngine {
         id: pending.id,
         label: pending.label,
         game: pending.game,
+        ...(session.gameTitle ? { gameTitle: session.gameTitle } : {}),
         createdAt: new Date(pending.timestamp).toISOString(),
         durationSeconds: Math.round(duration * 1000) / 1000,
         path: clipPath,

@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeSettings, buildGsiConfig, isGameWindow } from '../src/core/settings.js';
+import {
+  normalizeSettings,
+  buildGsiConfig,
+  isAutomaticCaptureEnabled,
+  isGameWindow,
+} from '../src/core/settings.js';
 
 test('bounds buffer durations and ignores arbitrary settings', () => {
   const settings = normalizeSettings({
@@ -38,6 +43,17 @@ test('bounds buffer durations and ignores arbitrary settings', () => {
     webcamSize: 22,
     webcamMirror: true,
   });
+});
+
+test('Other games persists manual mode without clearing the integrated auto-start preference', () => {
+  const settings = normalizeSettings({ game: 'other', fps: 30, autoCaptureEnabled: true });
+  assert.equal(settings.game, 'other');
+  assert.equal(settings.fps, 30);
+  assert.equal(settings.autoCaptureEnabled, true);
+  assert.equal(isAutomaticCaptureEnabled(settings), false);
+  assert.equal(isAutomaticCaptureEnabled(normalizeSettings({ ...settings, game: 'cs2' })), true);
+  assert.throws(() => buildGsiConfig(settings.game, 'a'.repeat(64)), /Invalid game/);
+  assert.equal(normalizeSettings({ game: 'anything' }).game, 'dota2');
 });
 
 test('deferred exports are an explicit opt-in and preserve recording quality settings', () => {

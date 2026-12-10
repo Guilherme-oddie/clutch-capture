@@ -1,4 +1,4 @@
-import { isGameWindow } from '../core/settings.js';
+import { isGameWindow, isIntegratedGame } from '../core/settings.js';
 
 const games = ['dota2', 'cs2'];
 
@@ -19,6 +19,22 @@ function allGames(sources) {
   });
 }
 
+function manualWindows(sources, excludedIds) {
+  const seen = new Set(excludedIds);
+  return sources.filter((source) => {
+    if (
+      typeof source?.id !== 'string' ||
+      !/^window:[^:\s]+:[^:\s]+$/.test(source.id) ||
+      typeof source.name !== 'string' ||
+      !source.name.trim() ||
+      seen.has(source.id)
+    )
+      return false;
+    seen.add(source.id);
+    return true;
+  });
+}
+
 function enumerate(desktopCapturer) {
   return desktopCapturer.getSources({
     types: ['window'],
@@ -28,7 +44,7 @@ function enumerate(desktopCapturer) {
 }
 
 /** Share concurrent dashboard/automation requests, without retaining stale presence snapshots. */
-export function createGameSourceCatalog(desktopCapturer) {
+export function createGameSourceCatalog(desktopCapturer, { getExcludedWindowIds = () => [] } = {}) {
   let pending = null;
   const read = () => {
     if (!pending) {
@@ -42,8 +58,11 @@ export function createGameSourceCatalog(desktopCapturer) {
   };
   return {
     async forGame(game) {
-      if (!games.includes(game)) throw new RangeError('Invalid game.');
-      return forGame(await read(), game);
+      if (game !== 'other' && !isIntegratedGame(game)) throw new RangeError('Invalid game.');
+      const sources = await read();
+      return game === 'other'
+        ? manualWindows(sources, getExcludedWindowIds())
+        : forGame(sources, game);
     },
     async all() {
       return allGames(await read());
@@ -53,7 +72,7 @@ export function createGameSourceCatalog(desktopCapturer) {
 
 /** Enumerate only game windows, without acquiring thumbnail frames. */
 export async function listGameSources(desktopCapturer, game) {
-  if (!games.includes(game)) throw new RangeError('Invalid game.');
+  if (!isIntegratedGame(game)) throw new RangeError('Invalid game.');
   return forGame(await enumerate(desktopCapturer), game);
 }
 

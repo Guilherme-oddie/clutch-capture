@@ -37,11 +37,19 @@ export const GAME_INFO = Object.freeze({
   cs2: { name: 'Counter-Strike 2', port: 27655, configPath: 'game/csgo/cfg/', launchOption: '' },
 });
 
+export function isIntegratedGame(game) {
+  return game === 'dota2' || game === 'cs2';
+}
+
+export function isAutomaticCaptureEnabled(settings) {
+  return isIntegratedGame(settings.game) && settings.autoCaptureEnabled === true;
+}
+
 export function normalizeSettings(value = {}) {
   const integer = (key, min, max) =>
     Number.isInteger(value[key]) ? Math.max(min, Math.min(max, value[key])) : DEFAULT_SETTINGS[key];
   return {
-    game: value.game === 'cs2' ? 'cs2' : 'dota2',
+    game: isIntegratedGame(value.game) || value.game === 'other' ? value.game : 'dota2',
     startWithWindows: value.startWithWindows === true,
     autoCaptureEnabled: value.autoCaptureEnabled === true,
     fps: value.fps === 30 ? 30 : 60,
@@ -114,7 +122,7 @@ export function isGameWindow(game, name) {
 }
 
 export function buildGsiConfig(game, token) {
-  if (!GAME_INFO[game]) throw new Error('Invalid game.');
+  if (!isIntegratedGame(game)) throw new Error('Invalid game.');
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid token.');
   const fields =
     game === 'dota2'

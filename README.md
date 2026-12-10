@@ -1,14 +1,14 @@
 # Clutch Capture
 
-Save **Dota 2 and Counter-Strike 2 highlights** on Windows, automatically or with a shortcut. Capture stays local and includes the game window, system audio, microphone, and an optional webcam.
+Save replay clips from a selected game window on Windows. Mark highlights manually in **Other games**, or use automatic highlights in **Dota 2** and **Counter-Strike 2**. Capture stays local and includes system audio, microphone, and an optional webcam.
 
 ## Features
 
-- Automatic multikill and **Possible knife kill** highlights through authenticated Game State Integration (GSI).
+- Automatic Dota 2 and CS2 multikills and CS2 **Possible knife kill** highlights through authenticated Game State Integration (GSI).
 - Replay buffer with **20 seconds before and 10 seconds after** each event by default.
 - MP4 / H.264 clips, up to 1080p with a requested 30/60 FPS.
 - Separate audio controls, webcam placement, and a recording-status overlay.
-- Tray operation, optional Windows startup, and automatic capture when a game opens.
+- Tray operation, optional Windows startup, and automatic capture for Dota 2 and CS2.
 - Optional highlight export after capture stops, reducing concurrent conversion during play.
 - Batch deletion to the Recycle Bin and library refresh after manual file removal.
 
@@ -23,13 +23,12 @@ The app is unsigned and updates are manual. Uninstalling preserves settings and 
 
 ## Quick start
 
-1. Open Clutch Capture and select **Dota 2** or **CS2**.
-2. In **Integration**, use **Check integration**, then **Connect game** or **Repair configuration**.
-3. For **Dota 2**, add `-gamestateintegration` to its Steam launch options.
-4. Restart the game in **borderless windowed** mode; in CS2, select **Fullscreen Windowed**.
-5. Refresh **GAME WINDOW**, select the game, and click **Start capture**. Let the buffer fill before expecting the full replay length.
+1. Open your game. In **Capture**, choose **Other games**, **Dota 2**, or **CS2**.
+2. Select the exact game window under **GAME WINDOW**. Click **Refresh** if it is missing, and try borderless windowed mode if capture fails.
+3. Click **Start capture** and let the replay buffer fill.
+4. Click **Save highlight** or press `Ctrl+Shift+F8` to save an MP4 from the buffer. Clips in **Other games** use the selected window title in the library.
 
-Automatic highlights require configured GSI and active capture. CS2 counts kills within the same round, including late higher tiers; Dota groups multikills within its detection window. Other plays can be saved manually. Only the selected game window is captured.
+Video comes from the selected window. **Other games** uses manual start and manual highlights. For automatic event highlights in **Dota 2** or **CS2**, set up GSI and start capture. [Integration setup](docs/user-guide.md#first-time-setup)
 
 After upgrading from **1.0.0**, repair the CS2 integration and restart the game to enable [knife-kill estimates](docs/user-guide.md#cs2-knife-candidates).
 
@@ -38,7 +37,7 @@ After upgrading from **1.0.0**, repair the CS2 integration and restart the game 
 In **Settings → Background capture**, enable either or both options, which are **off by default**:
 
 - **Start with Windows:** opens the installed app in the tray when you sign in.
-- **Start capture automatically:** records a supported game window using your saved preferences. Clutch Capture must already be running.
+- **Start capture automatically:** starts recording when it finds a Dota 2 or CS2 window while Clutch Capture is running in one of those modes. Choosing **Other games** pauses automatic starts until you switch back.
 
 Closing **X** keeps the app in the tray. Manual **Stop** pauses automatic starts until you resume or close/reopen the game. Turning automatic starts off leaves a current recording running; use **Pause and stop capture** to stop it. Tray **Exit** finalizes available highlights and quits.
 

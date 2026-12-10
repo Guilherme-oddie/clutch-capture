@@ -11,7 +11,20 @@ Requires 64-bit Windows 10/11. Download the latest stable version from [GitHub R
 
 Both distributions use the same Windows user settings and highlight library. The ZIP is a portable application directory; settings still use the Windows user profile. Uninstalling the installed app preserves those settings and saved highlights. Release assets include `SHA256SUMS.txt`, source commit information, and release notes. The app is not code-signed and does not install updates automatically.
 
+## Manual capture for other games
+
+1. Open the game and choose **Other games** on the **Capture** page.
+2. Select the exact game window under **GAME WINDOW**. Click **Refresh** if it is missing.
+3. Click **Start capture**. Let the buffer fill to capture the full time before your play.
+4. Click **Save highlight** or press `Ctrl+Shift+F8` to save an MP4 using your before and after durations. The library shows the window title for each clip.
+
+**Start capture** fills the rolling replay buffer. Only marked highlights are saved as videos. **Other games** uses manual capture and manual highlights. To use automatic capture or game events, switch to **Dota 2** or **CS2**.
+
+Video comes from the chosen window. The same video quality, webcam, microphone, and system audio settings apply. With default system audio, the recorded mix includes sound from the whole PC. If the game window is missing or the video is black, keep the window open and try borderless windowed mode. Capture availability depends on the game and display mode.
+
 ## First-time setup
+
+Follow these steps for Dota 2 and CS2 event-based highlights.
 
 1. Select Dota 2 or CS2. In **Integration**, click **Check integration**. The app locates Steam libraries and the game executable, including installations on other drives. Use the executable picker if needed.
 2. Click **Connect game** or **Repair configuration** to install only `gamestate_integration_clutch_capture.cfg`. **View configuration** also lets you export a copy manually:
@@ -53,7 +66,7 @@ The app accesses game video and audio when recording starts. The webcam opens on
 In **Settings → Background capture**, two independent options are off by default:
 
 - **Start with Windows** opens the packaged app in the tray when you sign in. Enabling it registers only the current Windows user. The source/development app does not change Windows startup.
-- **Start capture automatically** watches for Dota 2 or Counter-Strike 2 and starts the matching game window using your saved video, audio, and webcam preferences. It does not enable disabled audio/camera devices. Authenticated GSI setup is still required for automatic multikill highlights.
+- **Start capture automatically** watches for Dota 2 or Counter-Strike 2 and starts the matching game window using your saved video, audio, and webcam preferences. Choosing **Other games** suspends automatic starts until you return to a supported integration mode. Authenticated GSI setup is required for automatic multikill highlights.
 
 Closing the dashboard with **X** keeps the app in the tray and lets active capture continue. Double-click its tray icon or choose **Open Clutch Capture** to restore it. The tray shows capture status, the automatic-start preference, **Pause and stop capture** / **Resume automatic capture**, and **Exit**. Exit stops capture and finalizes available highlights before quitting.
 

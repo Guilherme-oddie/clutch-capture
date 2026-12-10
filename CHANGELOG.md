@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.2
+
+- Add **Other games** for manual capture from a selected game window. Save replay highlights with **Save highlight** or **Ctrl+Shift+F8** using your existing capture settings.
+- Show the selected window title on new **Other games** clips in the library.
+- Pause automatic starts in **Other games** and restore the saved preference when returning to **Dota 2** or **CS2**.
+
+See [1.1.2 release notes](docs/releases/v1.1.2.md).
+
 ## 1.0.2
 
 - Share concurrent dashboard/automatic window enumeration and check for games every 15 seconds while idle. Keep three-second recording-presence checks, manual pause semantics, and bounded startup retries.
