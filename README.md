@@ -2,6 +2,8 @@
 
 Save replay clips from a selected game window on Windows. Mark highlights manually in **Other games**, or use automatic highlights in **Dota 2** and **Counter-Strike 2**. Capture stays local and includes system audio, microphone, and an optional webcam.
 
+[Official website and downloads](https://clutch-capture.vercel.app)
+
 ## Features
 
 - Automatic Dota 2 and CS2 multikills and CS2 **Possible knife kill** highlights through authenticated Game State Integration (GSI).
