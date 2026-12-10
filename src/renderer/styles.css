@@ -1909,6 +1909,12 @@ h2 {
   color: #738378;
   margin-top: 12px;
 }
+.highlight-shortcut-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 12px;
+}
 .library-panel {
   padding: 25px;
   min-height: 540px;

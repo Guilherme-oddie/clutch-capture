@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0
+
+- Hold **View / Select** and press **RT** on an XInput-compatible Windows controller to mark a highlight during replay capture or full gameplay recording.
+- Find the controller shortcut alongside the keyboard shortcut in **Settings → Shortcuts**.
+
+See [1.4.0 release notes](docs/releases/v1.4.0.md).
+
 ## 1.3.0
 
 - Choose a game window or explicitly select a monitor in **Other games**. Both sources support replay capture, full gameplay sessions, and the quick capture test.

@@ -44,6 +44,8 @@ import { createGameplayRecordings } from './gameplay-recordings.js';
 import { createQuickCapture } from './quick-capture.js';
 import { inspectQuickCapture } from './quick-capture-metrics.js';
 import { createCaptureHost } from './capture-host.js';
+import { createControllerShortcut } from './controller-shortcut.js';
+import { createXInputReader } from './xinput-controller.js';
 import { createSystemAudioCapture } from './system-audio-capture.js';
 import { createUiStatePublisher, overlayState } from './ui-state.js';
 import {
@@ -124,6 +126,17 @@ const automaticHighlights = new Map();
 let integrationOperations = 0;
 let gameConfigurationMutation = false;
 const systemAudioCapture = createSystemAudioCapture();
+const controllerShortcut =
+  !smoke && process.platform === 'win32'
+    ? createControllerShortcut({
+        createReader: createXInputReader,
+        onTrigger: triggerManualHighlightShortcut,
+        onError: (error) => {
+          console.warn('[Clutch controller shortcut]', error.message);
+          send('app:notice', 'The controller shortcut is unavailable for this capture.');
+        },
+      })
+    : null;
 const uiStatePublisher = createUiStatePublisher();
 const gameSourceCatalog = createGameSourceCatalog(desktopCapturer, {
   getExcludedWindowIds: () =>
@@ -390,7 +403,11 @@ function requestClose() {
   return closingPromise;
 }
 function updateState() {
-  send('app:state', publicState());
+  const state = publicState();
+  controllerShortcut?.setEnabled(
+    Boolean(state.recording && !state.busy && !closing && !quickCapture?.isActive()),
+  );
+  send('app:state', state);
   updateTray();
   if (!overlayWindow || overlayWindow.isDestroyed()) return;
   if (settings.overlayEnabled && engine?.getStatus().recording && !quickCapture?.isActive()) {
@@ -701,6 +718,15 @@ function manualHighlight() {
   send('game:event', event);
   updateState();
   return event;
+}
+
+function triggerManualHighlightShortcut() {
+  if (quickCapture?.isActive()) return;
+  try {
+    manualHighlight();
+  } catch (error) {
+    reportHighlightError(error);
+  }
 }
 
 async function saveSettings(patch) {
@@ -1508,17 +1534,7 @@ app
       }
     } else if (!smoke) {
       for (const [key, callback] of [
-        [
-          'CommandOrControl+Shift+F8',
-          () => {
-            if (quickCapture.isActive()) return;
-            try {
-              manualHighlight();
-            } catch (error) {
-              reportHighlightError(error);
-            }
-          },
-        ],
+        ['CommandOrControl+Shift+F8', triggerManualHighlightShortcut],
         [
           'CommandOrControl+Shift+F9',
           async () => {
@@ -1613,6 +1629,7 @@ app.on('before-quit', (event) => {
 });
 app.on('will-quit', () => {
   autoCapture?.dispose();
+  controllerShortcut?.setEnabled(false);
   tray?.destroy();
   clearInterval(statusTimer);
   globalShortcut.unregisterAll();

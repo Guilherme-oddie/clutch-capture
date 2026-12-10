@@ -77,6 +77,10 @@ An installed executable and a capturable window are separate checks. Finding `cs
 
 The app accesses game video and audio when recording starts. The webcam opens only when starting a recording with it enabled or clicking **Test camera**. Video buffering uses rotating temporary files, cleaned up after a normal stop. Forced termination may leave temporary session files in the Windows temporary directory. Permanent files are the selected highlights and their JSON metadata.
 
+## Controller shortcut
+
+During replay capture or a gameplay recording, hold **View / Select** and press **RT** on an XInput-compatible Windows controller to mark a highlight. The shortcut works with the game focused and Clutch Capture in the tray. Release either control before marking another clip.
+
 ## Background capture
 
 In **Settings → Background capture**, two independent options are off by default:

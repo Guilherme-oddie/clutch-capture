@@ -54,6 +54,8 @@ While waiting, automatic discovery checks every 15 seconds. Under **Video qualit
 | Save a highlight   | `Ctrl+Shift+F8` |
 | Toggle the overlay | `Ctrl+Shift+F9` |
 
+On Windows, hold **View / Select** and press **RT** on an XInput-compatible controller to mark a highlight during capture.
+
 Highlights are saved in your Windows **Videos → Clutch Capture** folder. The webcam is off by default. Actual video FPS depends on the game, devices, and system load.
 
 ## Development

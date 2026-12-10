@@ -1759,8 +1759,19 @@ export default function App({ controller }) {
                     </div>
                     <div>
                       <span>Save a highlight manually</span>
-                      <span className="key-combination">
-                        <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F8</kbd>
+                      <span className="highlight-shortcut-keys">
+                        <span className="key-combination">
+                          <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F8</kbd>
+                        </span>
+                        {state.platform === 'win32' && (
+                          <span
+                            className="key-combination"
+                            role="group"
+                            aria-label="Controller shortcut"
+                          >
+                            <kbd>View / Select</kbd> + <kbd>RT</kbd>
+                          </span>
+                        )}
                       </span>
                     </div>
                     <div>
@@ -1769,7 +1780,9 @@ export default function App({ controller }) {
                         <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F9</kbd>
                       </span>
                     </div>
-                    <p>The highlight shortcut works while capture is active.</p>
+                    <p>
+                      Save highlights with these shortcuts during capture or gameplay recording.
+                    </p>
                   </section>
                 )}
               </div>
