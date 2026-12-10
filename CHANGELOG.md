@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+- Choose a game window or explicitly select a monitor in **Other games**. Both sources support replay capture, full gameplay sessions, and the quick capture test.
+- Find **Gameplays** directly after **Overview**. Move one recording or several selected recordings to the Recycle Bin from the app.
+- Find playable recordings in the library when their metadata is missing.
+
+See [1.3.0 release notes](docs/releases/v1.3.0.md).
+
 ## 1.2.0
 
 - Record complete gameplay sessions from the selected window, with highlights marked during play and exported after capture stops.

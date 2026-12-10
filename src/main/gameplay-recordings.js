@@ -13,14 +13,19 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { createLibraryDeletion } from './library-deletion.js';
 
 const run = promisify(execFile);
 const minimumBytes = 512 * 1024 * 1024;
 const maxMetadataBytes = 8 * 1024;
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const recordingName = new RegExp(`^recording-(${uuid})\\.json$`);
+const recordingName = new RegExp(`^recording-(${uuid})\\.(json|mp4|partial\\.mp4)$`);
 const recordingId = new RegExp(`^${uuid}$`);
 const gameNames = { cs2: 'Counter-Strike 2', dota2: 'Dota 2', other: 'Gameplay' };
+
+function validRecordingId(id) {
+  return typeof id === 'string' && recordingId.test(id);
+}
 
 async function inspectRecording(ffmpegPath, video) {
   const { stdout, stderr } = await run(
@@ -77,13 +82,26 @@ async function inspectRecording(ffmpegPath, video) {
   };
 }
 
-async function ownedFile(filename, canonicalFolder) {
+async function ownedFile(filename, canonicalFolder, { rejectUnsafe = false } = {}) {
   const info = await lstat(filename).catch((error) => {
     if (error.code === 'ENOENT') return null;
     throw error;
   });
-  if (!info?.isFile() || path.dirname(await realpath(filename)) !== canonicalFolder) return null;
-  return info;
+  if (!info) return null;
+  if (info.isFile() && path.dirname(await realpath(filename)) === canonicalFolder) return info;
+  if (rejectUnsafe) throw new Error('The recording file changed. Refresh the library.');
+  return null;
+}
+
+function sameFileVersion(info, current) {
+  return (
+    current &&
+    current.dev === info.dev &&
+    current.ino === info.ino &&
+    current.size === info.size &&
+    current.mtimeMs === info.mtimeMs &&
+    current.ctimeMs === info.ctimeMs
+  );
 }
 
 function recordingDetails({
@@ -114,15 +132,10 @@ function recordingDetails({
   };
 }
 
-async function readRecording(folder, canonicalFolder, id) {
+async function readRecordingMetadata(metadata, canonicalFolder, id, video) {
   try {
-    const video = path.join(folder, `recording-${id}.mp4`);
-    const metadata = path.join(folder, `recording-${id}.json`);
-    const [info, metadataInfo] = await Promise.all([
-      ownedFile(video, canonicalFolder),
-      ownedFile(metadata, canonicalFolder),
-    ]);
-    if (!info?.size || !metadataInfo?.size || metadataInfo.size > maxMetadataBytes) return null;
+    const info = await ownedFile(metadata, canonicalFolder);
+    if (!info?.size || info.size > maxMetadataBytes) return null;
     const stored = JSON.parse(await readFile(metadata, 'utf8'));
     if (
       stored?.id !== id ||
@@ -133,9 +146,44 @@ async function readRecording(folder, canonicalFolder, id) {
       stored.durationSeconds <= 0
     )
       return null;
-    return recordingDetails({ ...stored, id, video, info });
+    return { stored, info };
+  } catch {
+    return null;
+  }
+}
+
+async function readRecording(folder, canonicalFolder, id) {
+  try {
+    const video = path.join(folder, `recording-${id}.mp4`);
+    const metadata = path.join(folder, `recording-${id}.json`);
+    const [info, sidecar] = await Promise.all([
+      ownedFile(video, canonicalFolder),
+      readRecordingMetadata(metadata, canonicalFolder, id, video),
+    ]);
+    if (!info?.size || !sidecar) return null;
+    return { item: recordingDetails({ ...sidecar.stored, id, video, info }), info };
   } catch {
     // Files that are missing, unsupported or changed during a refresh stay untouched.
+    return null;
+  }
+}
+
+async function discoverRecording(ffmpegPath, video, canonicalFolder, id, interrupted) {
+  try {
+    const info = await ownedFile(video, canonicalFolder);
+    if (!info?.size) return null;
+    const stream = await inspectRecording(ffmpegPath, video);
+    if (!stream) return null;
+    const afterProbe = await ownedFile(video, canonicalFolder);
+    // An interrupted app may still have a muxer flushing its final fragments.
+    if (!sameFileVersion(info, afterProbe)) return null;
+    const createdAt = new Date(
+      info.birthtimeMs > 0 ? info.birthtimeMs : info.mtimeMs,
+    ).toISOString();
+    const item = recordingDetails({ ...stream, id, video, info, createdAt, interrupted });
+    return { item: { ...item, recovered: true }, info };
+  } catch {
+    // The original file stays available even when a probe fails.
     return null;
   }
 }
@@ -182,11 +230,19 @@ async function publishRecording(partialPath, details, metadata) {
 }
 
 /** Own completed continuous recordings and preserve nonempty unpublished footage. */
-export function createGameplayRecordings({ recordingsDir, ffmpegPath, onChange = () => {} }) {
+export function createGameplayRecordings({
+  recordingsDir,
+  ffmpegPath,
+  onChange = () => {},
+  confirmDelete = async () => false,
+  trashItem,
+}) {
   const folder = path.resolve(recordingsDir);
   let recordings = [];
   let operationTail = Promise.resolve();
   const finishing = new Map();
+  const reserved = new Set();
+  const indexedFiles = new WeakMap();
 
   function enqueue(operation) {
     const result = operationTail.then(operation);
@@ -208,9 +264,44 @@ export function createGameplayRecordings({ recordingsDir, ffmpegPath, onChange =
     return { availableBytes, minimumBytes, hasSpace: availableBytes >= minimumBytes };
   }
 
+  async function trashRecording(item) {
+    const { id, path: video } = item;
+    const stem = path.join(folder, `recording-${id}`);
+    const indexed = indexedFiles.get(item);
+    if (
+      !validRecordingId(id) ||
+      reserved.has(id) ||
+      !indexed ||
+      (video !== `${stem}.mp4` && !(item.recovered && video === `${stem}.partial.mp4`))
+    )
+      throw new Error('The file does not belong to the gameplay recordings library.');
+    const canonicalFolder = await realpath(folder);
+    if (canonicalFolder !== indexed.canonicalFolder)
+      throw new Error('The recordings folder changed. Refresh the library.');
+    const metadata = `${stem}.json`;
+    const sidecar = await readRecordingMetadata(metadata, canonicalFolder, id, video);
+    const info = await ownedFile(video, canonicalFolder, { rejectUnsafe: true });
+    if (info && !sameFileVersion(indexed.info, info))
+      throw new Error('The recording file changed. Refresh the library.');
+    if (info) await trashItem(video);
+
+    let warning = '';
+    if (sidecar) {
+      try {
+        const current = await ownedFile(metadata, canonicalFolder, { rejectUnsafe: true });
+        if (current && !sameFileVersion(sidecar.info, current))
+          throw new Error('The recording metadata changed.');
+        if (current) await trashItem(metadata);
+      } catch {
+        warning = 'The video was moved to the Recycle Bin, but its metadata could not be moved.';
+      }
+    }
+    return { deleted: true, warning };
+  }
+
   async function complete({ id, partialPath }, options) {
     const existing = recordings.find((recording) => recording.id === id);
-    if (existing) return existing;
+    if (existing && existing.path !== partialPath) return existing;
     const canonicalFolder = await realpath(folder);
     const info = await ownedFile(partialPath, canonicalFolder);
     if (!info) return null;
@@ -240,7 +331,10 @@ export function createGameplayRecordings({ recordingsDir, ffmpegPath, onChange =
       interrupted: options.failed,
     });
     await publishRecording(partialPath, details, path.join(folder, `recording-${id}.json`));
-    update([details, ...recordings]);
+    const saved = await ownedFile(details.path, canonicalFolder).catch(() => null);
+    if (saved?.dev === info.dev && saved.ino === info.ino)
+      indexedFiles.set(details, { info: saved, canonicalFolder });
+    update([details, ...recordings.filter((recording) => recording.id !== id)]);
     return details;
   }
 
@@ -254,22 +348,25 @@ export function createGameplayRecordings({ recordingsDir, ffmpegPath, onChange =
         throw new Error('At least 512 MiB of free storage is needed to start a recording.');
       const id = randomUUID();
       const partialPath = path.join(folder, `recording-${id}.partial.mp4`);
-      const reservation = await open(partialPath, 'wx');
-      await reservation.close();
-      return { id, partialPath };
+      reserved.add(id);
+      try {
+        const reservation = await open(partialPath, 'wx');
+        await reservation.close();
+        return { id, partialPath };
+      } catch (error) {
+        reserved.delete(id);
+        throw error;
+      }
     },
     finish(spec, options = {}) {
       const { id, partialPath } = spec ?? {};
-      if (
-        typeof id !== 'string' ||
-        !recordingId.test(id) ||
-        partialPath !== path.join(folder, `recording-${id}.partial.mp4`)
-      )
+      if (!validRecordingId(id) || partialPath !== path.join(folder, `recording-${id}.partial.mp4`))
         return Promise.reject(new Error('Invalid gameplay recording file.'));
       if (!finishing.has(id)) {
-        const result = enqueue(() => complete({ id, partialPath }, options)).finally(() =>
-          finishing.delete(id),
-        );
+        const result = enqueue(() => complete({ id, partialPath }, options)).finally(() => {
+          finishing.delete(id);
+          reserved.delete(id);
+        });
         finishing.set(id, result);
       }
       return finishing.get(id);
@@ -278,19 +375,58 @@ export function createGameplayRecordings({ recordingsDir, ffmpegPath, onChange =
       return enqueue(async () => {
         await mkdir(folder, { recursive: true });
         const canonicalFolder = await realpath(folder);
-        const ids = (await readdir(folder, { withFileTypes: true }))
-          .filter((entry) => entry.isFile())
-          .map((entry) => recordingName.exec(entry.name)?.[1])
-          .filter(Boolean);
-        const next = [];
-        for (let offset = 0; offset < ids.length; offset += 16) {
-          const batch = await Promise.all(
-            ids.slice(offset, offset + 16).map((id) => readRecording(folder, canonicalFolder, id)),
-          );
-          next.push(...batch.filter(Boolean));
+        const candidates = new Map();
+        for (const entry of await readdir(folder, { withFileTypes: true })) {
+          const match = entry.isFile() && recordingName.exec(entry.name);
+          if (!match) continue;
+          const [, id, extension] = match;
+          if (!candidates.has(id)) candidates.set(id, new Map());
+          candidates.get(id).set(extension, path.join(folder, entry.name));
         }
-        return update(next);
+        const pairedIds = [...candidates.keys()].filter((id) => {
+          const files = candidates.get(id);
+          return files.has('json') && files.has('mp4') && !reserved.has(id);
+        });
+        const next = new Map();
+        for (let offset = 0; offset < pairedIds.length; offset += 16) {
+          const batch = await Promise.all(
+            pairedIds
+              .slice(offset, offset + 16)
+              .map((id) => readRecording(folder, canonicalFolder, id)),
+          );
+          for (const result of batch) if (result) next.set(result.item.id, result);
+        }
+        for (const [id, files] of candidates) {
+          if (next.has(id) || reserved.has(id)) continue;
+          const finalPath = files.get('mp4');
+          const partialPath = files.get('partial.mp4');
+          const recovered =
+            (finalPath &&
+              (await discoverRecording(ffmpegPath, finalPath, canonicalFolder, id, false))) ||
+            (partialPath &&
+              (await discoverRecording(ffmpegPath, partialPath, canonicalFolder, id, true)));
+          if (recovered && !reserved.has(id)) next.set(id, recovered);
+        }
+        const items = [];
+        for (const { item, info } of next.values()) {
+          indexedFiles.set(item, { info, canonicalFolder });
+          items.push(item);
+        }
+        return update(items);
       });
     },
+    ...createLibraryDeletion({
+      collection: 'recordings',
+      label: 'Gameplay recording',
+      validId: validRecordingId,
+      enqueue,
+      getItems: () => recordings,
+      setItems: (next) => {
+        recordings = next;
+      },
+      notify: () => onChange(recordings),
+      confirmDelete,
+      trashEntry: trashRecording,
+    }),
   };
 }

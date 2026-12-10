@@ -1468,6 +1468,19 @@ h2 {
   padding-top: 17px;
   padding-bottom: 17px;
 }
+.source-type-picker {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: 13px;
+}
+.source-type-picker > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  font-size: 10px;
+}
 .audio-group {
   padding-top: 17px;
   padding-bottom: 17px;

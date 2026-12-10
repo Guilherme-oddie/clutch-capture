@@ -449,7 +449,21 @@ export async function runBackgroundSmoke({
 
     stage = 'other-games-manual-highlight';
     const other = { id: 'window:77015:0', game: 'other', name: 'Synthetic Racing Game' };
+    const display = { id: 'screen:1:0', game: 'other', name: 'Synthetic Screen 1' };
     const dashboard = (script) => mainWindow.webContents.executeJavaScript(script);
+    setSources([cs2, other, display]);
+    for (const script of [
+      "window.clutch.getSources('screen')",
+      `window.clutch.beginCapture({ sourceId: ${JSON.stringify(display.id)} })`,
+    ]) {
+      let rejected = false;
+      try {
+        await bounded(dashboard(script), 'Integrated screen request did not respond.');
+      } catch (error) {
+        rejected = /screen capture is available only in other games/i.test(error.message);
+      }
+      assert(rejected && idle(), 'An integrated game accepted a screen capture request.');
+    }
     const manualState = await bounded(
       dashboard("window.clutch.saveSettings({ game: 'other' })"),
       'The dashboard could not switch to manual capture.',
@@ -458,15 +472,23 @@ export async function runBackgroundSmoke({
       manualState.game === 'other' && manualState.autoCaptureEnabled && !manualState.setupInfo,
       'Manual mode did not retain the integrated preference or remove its setup.',
     );
-    setSources([cs2, other]);
     await until(
       () => idle() && getState().autoCapture.phase === 'disabled',
       'Manual mode did not suspend automatic starts.',
     );
     const windows = await bounded(dashboard('window.clutch.getSources()'), 'Manual list failed.');
     assert(
-      windows.some((source) => source.id === other.id),
-      'The manual window was not listed.',
+      windows.some((source) => source.id === other.id) &&
+        windows.every((source) => !source.id.startsWith('screen:')),
+      'Window enumeration did not keep screens separate.',
+    );
+    const screens = await bounded(
+      dashboard("window.clutch.getSources('screen')"),
+      'Screen list failed.',
+    );
+    assert(
+      screens.length === 1 && screens[0].id === display.id && idle(),
+      'Screen enumeration did not list the explicit display or started capture.',
     );
     let missingSourceRejected = false;
     try {
@@ -574,16 +596,16 @@ export async function runBackgroundSmoke({
     hidden();
     checks.push('quick-capture-sample-outside-library', 'app-player-decodes-and-seeks');
 
-    stage = 'gameplay-with-highlight';
+    stage = 'screen-gameplay-with-highlight';
     const priorRecordings = new Set(getState().recordings.map(({ id }) => id));
     await bounded(
-      dashboard(`window.clutch.beginGameplayCapture({ sourceId: ${JSON.stringify(other.id)} })`),
+      dashboard(`window.clutch.beginGameplayCapture({ sourceId: ${JSON.stringify(display.id)} })`),
       'The dashboard could not start gameplay capture.',
     );
     await until(
       () =>
         recording('other') &&
-        getState().sourceId === other.id &&
+        getState().sourceId === display.id &&
         getState().gameplayRecording &&
         getState().gameplayStartedAt > 0,
       'Gameplay capture did not start with the selected source.',
@@ -613,14 +635,29 @@ export async function runBackgroundSmoke({
     );
     const gameplayRecording = getState().recordings.find(({ id }) => !priorRecordings.has(id));
     assert(
-      gameplayRecording?.gameTitle === other.name &&
+      gameplayRecording?.gameTitle === display.name &&
         gameplayRecording.durationSeconds >= 5 &&
         getState().clips.some((clip) => clip.id === gameplayMark.id),
       'Stopping gameplay did not save both the recording and the marked highlight.',
     );
     await seekInPlayer(gameplayRecording.id);
+    const libraryUi = await bounded(
+      dashboard(`(() => {
+        const nav = Array.from(document.querySelectorAll('[aria-label="Main navigation"] button'));
+        return nav[0]?.textContent.includes('Overview') && nav[1]?.textContent.includes('Gameplays') &&
+          typeof window.clutch.deleteRecording === 'function' &&
+          typeof window.clutch.deleteRecordings === 'function';
+      })()`),
+      'The updated Gameplays navigation did not respond.',
+    );
+    assert(libraryUi, 'The Gameplays navigation or delete bridge is missing.');
     hidden();
-    checks.push('gameplay-recording-decodes-and-seeks', 'gameplay-highlights-export-on-stop');
+    checks.push(
+      'explicit-screen-other-games-only',
+      'gameplay-recording-decodes-and-seeks',
+      'gameplay-highlights-export-on-stop',
+      'gameplays-second-and-delete-bridge',
+    );
 
     await bounded(configure({ autoCaptureEnabled: false }), 'Automatic capture was not disabled.');
     setSources([]);

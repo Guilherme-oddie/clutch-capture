@@ -15,6 +15,10 @@ export function isQuickCaptureActive(test) {
   return ['starting', 'recording', 'finishing'].includes(test?.phase);
 }
 
+export function isScreenSource(id) {
+  return typeof id === 'string' && id.startsWith('screen:');
+}
+
 const initialState = {
   ...DEFAULT_SETTINGS,
   platform: 'browser',
@@ -26,8 +30,10 @@ const initialState = {
   recordings: [],
   recordingsFolder: '',
   recordingsRefreshing: false,
+  deletingRecordingIds: [],
   quickCapture: INITIAL_QUICK_CAPTURE,
   quickCaptureCancelling: false,
+  sourceType: 'window',
   sourceId: '',
   sources: [],
   sourcesBusy: false,
@@ -64,9 +70,31 @@ const initialState = {
 
 function mergeState(previous, update) {
   if (update.game && update.game !== previous.game) {
-    return { ...previous, sources: [], sourceId: '', sourceStatus: 'idle', ...update };
+    return {
+      ...previous,
+      sources: [],
+      sourceType: 'window',
+      sourceId: '',
+      sourceStatus: 'idle',
+      ...update,
+    };
   }
   return { ...previous, ...update };
+}
+
+function batchDeleteFeedback({ deletedIds, failed, warnings }, itemName) {
+  const countLabel = (count) => `${count} ${itemName}${count === 1 ? '' : 's'}`;
+  return {
+    notice: [
+      deletedIds.length > 0 && `${countLabel(deletedIds.length)} moved to the Recycle Bin.`,
+      ...warnings,
+    ]
+      .filter(Boolean)
+      .join(' '),
+    error: failed.length
+      ? `${countLabel(failed.length)} could not be deleted. ${failed[0].message}`
+      : '',
+  };
 }
 
 export function useController() {
@@ -84,6 +112,7 @@ export function useController() {
   const recordingsPending = useRef(false);
   const recordingsRevision = useRef(0);
   const automationPending = useRef(false);
+  const sourceContext = useRef(null);
   const sourceRequest = useRef(0);
   const sourceRefresh = useRef(null);
   const stopRef = useRef(null);
@@ -93,6 +122,10 @@ export function useController() {
       // Other IPC responses can carry a library snapshot older than the latest publication.
       value = { ...value };
       delete value.recordings;
+    }
+    if (value.game || value.sourceType) {
+      current.current = mergeState(current.current, value);
+      getSourceContext();
     }
     setState((previous) => mergeState(previous, value));
   };
@@ -181,34 +214,38 @@ export function useController() {
       !current.current.integrationBusy,
     );
 
-  async function performSourceRefresh(game) {
+  function getSourceContext() {
+    const { game, sourceType } = current.current;
+    if (sourceContext.current?.game !== game || sourceContext.current?.sourceType !== sourceType) {
+      sourceContext.current = { game, sourceType };
+    }
+    return sourceContext.current;
+  }
+
+  async function performSourceRefresh(context) {
+    const { game, sourceType } = context;
     const request = ++sourceRequest.current;
+    const isCurrent = () =>
+      request === sourceRequest.current && context === getSourceContext() && canRefreshSources();
     patch({ sourcesBusy: true, sourceStatus: 'loading' });
     try {
-      const sources = await bridge.getSources();
-      if (
-        request !== sourceRequest.current ||
-        game !== current.current.game ||
-        !canRefreshSources()
-      )
-        return;
+      const available = await bridge.getSources(sourceType);
+      if (!isCurrent()) return;
+      const sources = available.filter(
+        (source) => isScreenSource(source.id) === (sourceType === 'screen'),
+      );
       const previous = current.current.sourceId;
       patch({
         sources,
         sourceStatus: sources.length ? 'ready' : 'empty',
         sourceId: sources.some((source) => source.id === previous)
           ? previous
-          : isIntegratedGame(game)
+          : sourceType === 'window' && isIntegratedGame(game)
             ? sources[0]?.id || ''
             : '',
       });
     } catch (error) {
-      if (
-        request !== sourceRequest.current ||
-        game !== current.current.game ||
-        !canRefreshSources()
-      )
-        return;
+      if (!isCurrent()) return;
       patch({ sourceStatus: 'error' });
       fail(error);
     } finally {
@@ -219,7 +256,7 @@ export function useController() {
     if (!bridge) return needDesktop();
     if (!sourceRefresh.current) {
       sourceRefresh.current = createSourceRefresh({
-        getGame: () => current.current.game,
+        getGame: getSourceContext,
         canRefresh: canRefreshSources,
         refresh: performSourceRefresh,
       });
@@ -244,6 +281,30 @@ export function useController() {
       sourceRequest.current++;
     };
   }, []);
+
+  function selectSourceType(sourceType) {
+    if (
+      current.current.game !== 'other' ||
+      !['window', 'screen'].includes(sourceType) ||
+      sourceType === current.current.sourceType ||
+      !canRefreshSources()
+    )
+      return;
+    patch({ sourceType, sourceId: '', sources: [], sourceStatus: 'idle', error: '' });
+    void refreshSources();
+  }
+
+  function selectedCaptureSource() {
+    const { game, sourceType, sourceId, sources } = current.current;
+    if (sourceType === 'screen') {
+      return game === 'other' &&
+        isScreenSource(sourceId) &&
+        sources.some((source) => source.id === sourceId)
+        ? sourceId
+        : '';
+    }
+    return isScreenSource(sourceId) ? '' : sourceId;
+  }
 
   async function integrationTask(method) {
     const game = current.current.game;
@@ -556,12 +617,37 @@ export function useController() {
     patch({ recordingsRefreshing: true, error: '', notice: '' });
     try {
       const { recordings, recordingsFolder } = await bridge.refreshRecordings();
-      patch({ recordings, recordingsFolder }, revision);
+      patch({ recordings, recordingsFolder, notice: 'Gameplays refreshed.' }, revision);
     } catch (error) {
       fail(error);
     } finally {
       recordingsPending.current = false;
       patch({ recordingsRefreshing: false });
+    }
+  }
+
+  async function removeRecordings(ids, multiple) {
+    if (!needDesktop() || recordingsPending.current || !ids?.length) return;
+    recordingsPending.current = true;
+    const revision = recordingsRevision.current;
+    patch({ deletingRecordingIds: [...ids], error: '', notice: '' });
+    try {
+      if (!multiple) {
+        const result = await bridge.deleteRecording(ids[0]);
+        if (result.deleted)
+          patch({ notice: result.warning || 'Gameplay recording moved to the Recycle Bin.' });
+        return result;
+      }
+
+      const result = await bridge.deleteRecordings(ids);
+      if (Array.isArray(result.recordings)) patch({ recordings: result.recordings }, revision);
+      if (!result.cancelled) patch(batchDeleteFeedback(result, 'gameplay recording'));
+      return result;
+    } catch (error) {
+      fail(error);
+    } finally {
+      recordingsPending.current = false;
+      patch({ deletingRecordingIds: [] });
     }
   }
 
@@ -572,19 +658,7 @@ export function useController() {
     try {
       const result = await bridge.deleteClips(ids);
       if (Array.isArray(result.clips)) patch({ clips: result.clips });
-      if (result.cancelled) return result;
-      const deletedCount = result.deletedIds.length;
-      const failedCount = result.failed.length;
-      const warnings = result.warnings.join(' ');
-      patch({
-        notice:
-          (deletedCount
-            ? `${deletedCount} ${deletedCount === 1 ? 'highlight moved' : 'highlights moved'} to the Recycle Bin.`
-            : '') + (warnings ? ` ${warnings}` : ''),
-        error: failedCount
-          ? `${failedCount} ${failedCount === 1 ? 'highlight could not be deleted' : 'highlights could not be deleted'}. ${result.failed[0].message}`
-          : '',
-      });
+      if (!result.cancelled) patch(batchDeleteFeedback(result, 'highlight'));
       return result;
     } catch (error) {
       fail(error);
@@ -628,9 +702,15 @@ export function useController() {
   async function startCapture(method) {
     const gameplay = method === 'beginGameplayCapture';
     if (!needDesktop() || captureStartBlocked() || (gameplay && automationPending.current)) return;
-    const sourceId = current.current.sourceId;
+    const sourceId = selectedCaptureSource();
     if (!sourceId)
-      return fail(new Error('Open the game, refresh the windows, and select your game window.'));
+      return fail(
+        new Error(
+          current.current.sourceType === 'screen'
+            ? 'Refresh the monitor list and select a monitor.'
+            : 'Open the game, refresh the windows, and select your game window.',
+        ),
+      );
     const active = { stopping: false, startPromise: null, stopPromise: null };
     capture.current = active;
     stopCameraPreview();
@@ -657,7 +737,7 @@ export function useController() {
 
   async function startQuickCapture() {
     if (!needDesktop() || captureStartBlocked() || automationPending.current) return;
-    const { sourceId } = current.current;
+    const sourceId = selectedCaptureSource();
     if (!sourceId) return;
     const requests = quickRequests.current;
     const revision = ++requests.revision;
@@ -712,6 +792,7 @@ export function useController() {
       installIntegration: () => integrationTask('installIntegration'),
       selectGameExecutable: () => integrationTask('selectGameExecutable'),
       refreshSources,
+      selectSourceType,
       selectSource: (sourceId) => {
         const { recording, busy, settingsBusy, sources } = current.current;
         if (
@@ -799,6 +880,8 @@ export function useController() {
       deleteClips,
       refreshClips,
       refreshRecordings: bridge?.refreshRecordings ? refreshRecordings : null,
+      deleteRecording: bridge?.deleteRecording ? (id) => removeRecordings([id], false) : null,
+      deleteRecordings: bridge?.deleteRecordings ? (ids) => removeRecordings(ids, true) : null,
       openClipsFolder: async () => {
         if (needDesktop())
           try {

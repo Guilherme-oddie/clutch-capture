@@ -1,6 +1,6 @@
 # Clutch Capture
 
-Save replay clips from a selected game window on Windows. Mark highlights manually in **Other games**, or use automatic highlights in **Dota 2** and **Counter-Strike 2**. Capture stays local and includes system audio, microphone, and an optional webcam.
+Save gameplay and replay clips from a selected game window on Windows. **Other games** also lets you explicitly select a screen. Mark highlights manually, or use automatic highlights in **Dota 2** and **Counter-Strike 2**. Capture stays local and includes system audio, microphone, and an optional webcam.
 
 [Official website and downloads](https://clutch-capture.vercel.app)
 
@@ -14,7 +14,7 @@ Save replay clips from a selected game window on Windows. Mark highlights manual
 - Separate audio controls, webcam placement, and a recording-status overlay.
 - Tray operation, optional Windows startup, and automatic capture for Dota 2 and CS2.
 - Optional highlight export after capture stops, reducing concurrent conversion during play.
-- Batch deletion to the Recycle Bin and library refresh after manual file removal.
+- Individual and batch deletion to the Recycle Bin in **My highlights** and **Gameplays**.
 
 ## Install
 
@@ -28,11 +28,11 @@ The app is unsigned and updates are manual. Uninstalling preserves settings and 
 ## Quick start
 
 1. Open your game. In **Capture**, choose **Other games**, **Dota 2**, or **CS2**.
-2. Select the exact game window under **GAME WINDOW**. Click **Refresh** if it is missing, and try borderless windowed mode if capture fails.
+2. Select the game window. In **Other games**, choose **Screen** to select a monitor. Click **Refresh** if the source is missing.
 3. Click **Start capture** and let the replay buffer fill.
 4. Click **Save highlight** or press `Ctrl+Shift+F8` to save an MP4 from the buffer. Clips in **Other games** use the selected window title in the library.
 
-Video comes from the selected window. **Other games** uses manual start and manual highlights. For automatic event highlights in **Dota 2** or **CS2**, set up GSI and start capture. [Integration setup](docs/user-guide.md#first-time-setup)
+Video comes from the selected source. **Other games** uses manual start and manual highlights. For automatic event highlights in **Dota 2** or **CS2**, set up GSI and start capture. [Integration setup](docs/user-guide.md#first-time-setup)
 
 After upgrading from **1.0.0**, repair the CS2 integration and restart the game to enable [knife-kill estimates](docs/user-guide.md#cs2-knife-candidates).
 

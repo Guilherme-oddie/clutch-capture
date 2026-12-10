@@ -1,6 +1,7 @@
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { trashHighlight } from './highlight-files.js';
+import { createLibraryDeletion } from './library-deletion.js';
 
 const METADATA_NAME = /^highlight-[a-f0-9-]{36}\.json$/i;
 
@@ -61,7 +62,6 @@ export function createClipLibrary({
 }) {
   let clips = [];
   let operationTail = Promise.resolve();
-  const deletingOne = new Set();
   function enqueue(operation) {
     const result = operationTail.then(operation);
     operationTail = result.catch(() => {});
@@ -69,43 +69,6 @@ export function createClipLibrary({
   }
   function notify() {
     onChange(clips);
-  }
-  async function remove(ids, multiple) {
-    const selected = [];
-    const failed = [];
-    const deletedIds = [];
-    const warnings = [];
-    for (const id of ids) {
-      const clip = clips.find((item) => item.id === id);
-      if (clip) selected.push(clip);
-      else failed.push({ id, message: 'The highlight was not found.' });
-    }
-    if (!multiple && failed.length) throw new Error(failed[0].message);
-    const result = (cancelled) => ({ deletedIds, failed, warnings, cancelled, clips });
-    if (!selected.length) return result(false);
-    if (!(await confirmDelete(selected, { multiple }))) return result(true);
-    for (const clip of selected) {
-      try {
-        if (clips.find((item) => item.id === clip.id) !== clip)
-          throw new Error('The highlight changed during confirmation. Refresh the library.');
-        const outcome = await trashClip(clip);
-        if (!outcome?.deleted) throw new Error('Could not delete the highlight.');
-        clips = clips.filter((item) => item.id !== clip.id);
-        deletedIds.push(clip.id);
-        if (outcome.warning)
-          warnings.push(
-            multiple ? `“${clip.label || 'Highlight'}”: ${outcome.warning}` : outcome.warning,
-          );
-      } catch (error) {
-        failed.push({
-          id: clip.id,
-          message: error.message || 'Could not delete the highlight.',
-        });
-      }
-    }
-    if (deletedIds.length) notify();
-    if (!multiple && failed.length) throw new Error(failed[0].message);
-    return result(false);
   }
   return {
     getClips: () => clips,
@@ -127,22 +90,18 @@ export function createClipLibrary({
         return { clips, removedCount, addedCount };
       });
     },
-    async deleteMany(ids) {
-      if (!Array.isArray(ids) || ids.some((id) => !validId(id)))
-        throw new Error('Select valid highlight IDs to delete.');
-      const uniqueIds = [...new Set(ids)];
-      return enqueue(() => remove(uniqueIds, true));
-    },
-    async deleteOne(id) {
-      if (!validId(id) || deletingOne.has(id)) return { deleted: false };
-      deletingOne.add(id);
-      try {
-        const result = await enqueue(() => remove([id], false));
-        if (result.cancelled) return { deleted: false };
-        return { deleted: result.deletedIds.length > 0, warning: result.warnings[0] || '' };
-      } finally {
-        deletingOne.delete(id);
-      }
-    },
+    ...createLibraryDeletion({
+      collection: 'clips',
+      label: 'Highlight',
+      validId,
+      enqueue,
+      getItems: () => clips,
+      setItems: (next) => {
+        clips = next;
+      },
+      notify,
+      confirmDelete,
+      trashEntry: trashClip,
+    }),
   };
 }

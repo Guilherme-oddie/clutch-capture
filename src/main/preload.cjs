@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld(
     deleteClip: invoke('clips:delete'),
     deleteClips: invoke('clips:delete-many'),
     refreshClips: invoke('clips:refresh'),
+    deleteRecording: invoke('recordings:delete'),
+    deleteRecordings: invoke('recordings:delete-many'),
     refreshRecordings: invoke('recordings:refresh'),
     openRecordingsFolder: invoke('recordings:folder'),
     exportGsiConfig: invoke('gsi:export'),

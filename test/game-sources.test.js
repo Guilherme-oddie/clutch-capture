@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createGameSourceCatalog,
+  isScreenSourceId,
   listGameSources,
   listAllGameSources,
 } from '../src/main/game-sources.js';
@@ -104,6 +105,78 @@ test('manual mode lists external named windows with their original source object
   assert.equal(manual[0], arbitrary, 'preserve the native source for the capture request');
   assert.deepEqual(automatic, [{ ...cs, game: 'cs2' }]);
   assert.deepEqual(csSources, [cs]);
+});
+
+test('only explicit Other games requests enumerate monitors, with a separate shared query', async () => {
+  const windowQuery = deferred();
+  const screenQuery = deferred();
+  const calls = [];
+  const game = { id: 'window:2:0', name: 'CS2' };
+  const monitors = [
+    { id: 'screen:0:0', name: 'Entire Screen', display_id: '100' },
+    {
+      id: 'screen:72057594037927939:0',
+      name: 'Screen 2',
+      get thumbnail() {
+        throw new Error('No thumbnail access');
+      },
+    },
+  ];
+  const catalog = createGameSourceCatalog({
+    getSources({ types, thumbnailSize, fetchWindowIcons }) {
+      assert.equal(types.length, 1);
+      assert.deepEqual(thumbnailSize, { width: 0, height: 0 });
+      assert.equal(fetchWindowIcons, false);
+      calls.push(types[0]);
+      return types[0] === 'window' ? windowQuery.promise : screenQuery.promise;
+    },
+  });
+
+  const manualWindows = catalog.forGame('other');
+  const automatic = catalog.all();
+  await assert.rejects(catalog.forGame('cs2', 'screen'), /only for Other games/);
+  await assert.rejects(catalog.forGame('dota2', 'screen'), /only for Other games/);
+  await assert.rejects(catalog.forGame('other', 'display'), /Invalid capture source type/);
+  assert.deepEqual(calls, ['window']);
+
+  const screens = [catalog.forGame('other', 'screen'), catalog.forGame('other', 'screen')];
+  await Promise.resolve();
+  assert.deepEqual(calls, ['window', 'screen']);
+  screenQuery.resolve([
+    ...monitors,
+    { ...monitors[0], name: 'Duplicate' },
+    { id: 'screen:8:1', name: 'Malformed ID' },
+    { id: 'screen:9:0', name: ' ' },
+    game,
+    null,
+  ]);
+  for (const result of await Promise.all(screens)) {
+    assert.deepEqual(result, monitors);
+    assert.equal(result[0], monitors[0], 'retain the Electron source object for display capture');
+  }
+  windowQuery.resolve([game, ...monitors]);
+  assert.deepEqual(await manualWindows, [game]);
+  assert.deepEqual(await automatic, [{ ...game, game: 'cs2' }]);
+  assert.deepEqual(await catalog.forGame('other', 'screen'), monitors);
+  assert.deepEqual(calls, ['window', 'screen', 'screen']);
+});
+
+test('screen IDs follow the Electron format used by explicitly selected displays', () => {
+  for (const id of ['screen:0:0', 'screen:15:0', 'screen:-1:0'])
+    assert.equal(isScreenSourceId(id), true);
+  for (const id of [
+    undefined,
+    null,
+    123,
+    'window:1:0',
+    'screen:1',
+    'screen:1:1',
+    'screen:not-a-number:0',
+    'screen:+1:0',
+    'screen:1:0\n',
+  ]) {
+    assert.equal(isScreenSourceId(id), false);
+  }
 });
 
 test('shared failure reaches UI and automation and the next request can recover', async () => {

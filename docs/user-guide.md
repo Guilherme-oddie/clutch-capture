@@ -14,13 +14,13 @@ Both distributions use the same Windows user settings and highlight library. The
 ## Manual capture for other games
 
 1. Open the game and choose **Other games** on the **Capture** page.
-2. Select the exact game window under **GAME WINDOW**. Click **Refresh** if it is missing.
+2. Select the game window, or choose **Screen** and select which monitor to record. Click **Refresh** if the source is missing.
 3. Click **Start capture**. Let the buffer fill to capture the full time before your play.
 4. Click **Save highlight** or press `Ctrl+Shift+F8` to save an MP4 using your before and after durations. The library shows the window title for each clip.
 
 **Start capture** fills the rolling replay buffer. Only marked highlights are saved as videos. **Other games** uses manual capture and manual highlights. To use automatic capture or game events, switch to **Dota 2** or **CS2**.
 
-Video comes from the chosen window. The same video quality, webcam, microphone, and system audio settings apply. With default system audio, the recorded mix includes sound from the whole PC. If the game window is missing or the video is black, keep the window open and try borderless windowed mode. Capture availability depends on the game and display mode.
+Video comes from the chosen source. The same video quality, webcam, microphone, and system audio settings apply. Screen mode records what appears on the selected monitor, including visible apps and notifications. Window mode is the default. With default system audio, the recorded mix includes sound from the whole PC. If the game window is missing or the video is black, keep the window open and try borderless windowed mode. Capture availability depends on the game and display mode.
 
 ## Quick capture test
 
@@ -30,11 +30,13 @@ Use **Cancel test** to discard a test in progress. A finished sample is temporar
 
 ## Record a complete gameplay session
 
-1. With capture stopped, select the game window in **Overview** and click **Record gameplay**.
+1. With capture stopped, select your source in **Overview** and click **Record gameplay**.
 2. Use **Save highlight** or press `Ctrl+Shift+F8` to mark clips during the recording. Supported automatic highlights also work with an active game integration. Up to 12 highlights can be queued for export.
-3. Click **Stop and save** when you finish. The saved MP4 appears in **Recordings**, where you can play it, seek through it, or open its folder. Marked highlights appear in **My highlights** as they finish saving.
+3. Click **Stop and save** when you finish. Open **Gameplays** under **Your Studio** to play the saved MP4, seek through it, or open its folder. Marked highlights appear in **My highlights** as they finish saving.
 
 Gameplay recordings keep the selected video, audio, and webcam settings. The app writes the recording to disk as you play and exports marked highlights after you stop. Recordings are stored in **Videos → Clutch Capture Recordings**. An hour at the requested rates takes about 2.8 GB at 720p/60 or 5.5 GB at 1080p/60. Actual sizes depend on the encoder and content. The app stops the recording and tries to save the captured portion if the recordings drive runs low on space.
+
+In **Gameplays**, click **Delete** on a recording or select several and click **Delete selected**. Confirm to move the selected recordings and their matching metadata to the Windows Recycle Bin.
 
 ## First-time setup
 
