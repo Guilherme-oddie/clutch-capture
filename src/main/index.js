@@ -1101,6 +1101,11 @@ function installHandlers() {
     const error = await shell.openPath(video.path);
     if (error) throw new Error(error);
   });
+  handle('clips:reveal', async (id) => {
+    const saved = clips.some((item) => item.id === id) || recordings.some((item) => item.id === id);
+    if (!saved || quickCapture.getClip(id)) throw new Error('The saved video was not found.');
+    shell.showItemInFolder(await clipPlayback.getLocalPath(id));
+  });
   handle('clips:playback-url', (id) => clipPlayback.getUrl(id));
   handle('gsi:export', async () => {
     const game = settings.game;

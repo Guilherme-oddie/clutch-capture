@@ -901,6 +901,7 @@ export function useController() {
         : null,
       getClipPlaybackUrl: bridge?.getClipPlaybackUrl ? getClipPlaybackUrl : null,
       openClipExternally: bridge?.openClip ? openClipExternally : null,
+      revealClip: bridge?.revealClip ? (id) => bridge.revealClip(id) : null,
       exportGsiConfig: async () => {
         const game = current.current.game;
         if (!isIntegratedGame(game) || !needDesktop()) return;

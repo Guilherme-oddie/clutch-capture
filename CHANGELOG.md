@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.1
+
+- Use **Next clip** to move through saved highlights or gameplay recordings without closing the player.
+- Use **Show in folder** to select the current video in Windows File Explorer.
+
+See [1.4.1 release notes](docs/releases/v1.4.1.md).
+
 ## 1.4.0
 
 - Hold **View / Select** and press **RT** on an XInput-compatible Windows controller to mark a highlight during replay capture or full gameplay recording.

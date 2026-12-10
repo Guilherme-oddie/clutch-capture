@@ -40,6 +40,30 @@ function readRange(header, size) {
   return start <= end ? { start, end } : null;
 }
 
+function sameFile(entry, current) {
+  return current.isFile() && current.dev === entry.dev && current.ino === entry.ino;
+}
+
+async function openMedia({ root, video }) {
+  const [canonicalRoot, canonicalVideo, entry] = await Promise.all([
+    realpath(root),
+    realpath(video),
+    lstat(video, { bigint: true }),
+  ]);
+  if (!entry.isFile() || path.dirname(canonicalVideo) !== canonicalRoot)
+    throw new Error('The clip is outside the library or is not a regular file.');
+
+  const file = await open(canonicalVideo, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const info = await file.stat({ bigint: true });
+    if (!sameFile(entry, info)) throw new Error('The clip file changed.');
+    return { file, info, canonicalVideo };
+  } catch (error) {
+    await file.close().catch(() => {});
+    throw error;
+  }
+}
+
 /** Serve only clip IDs approved by the main process, with byte ranges for seeking. */
 export function createClipPlayback({ findClip }) {
   function findMedia(id) {
@@ -64,6 +88,33 @@ export function createClipPlayback({ findClip }) {
       if (!findMedia(id)) throw new Error('The clip was not found.');
       return `${MEDIA_URL}/${encodeURIComponent(id)}`;
     },
+    async getLocalPath(id) {
+      const media = findMedia(id);
+      if (!media) throw new Error('The clip was not found.');
+      try {
+        const { file, info, canonicalVideo } = await openMedia(media);
+        try {
+          // Explorer acts on the path, so confirm it still identifies the open file.
+          const [currentPath, current] = await Promise.all([
+            realpath(media.video),
+            lstat(media.video, { bigint: true }),
+          ]);
+          const approved = findMedia(id);
+          if (
+            currentPath !== canonicalVideo ||
+            !sameFile(info, current) ||
+            approved?.root !== media.root ||
+            approved.video !== media.video
+          )
+            throw new Error('The clip file changed.');
+          return canonicalVideo;
+        } finally {
+          await file.close();
+        }
+      } catch {
+        throw new Error('The clip file is unavailable. Refresh the library and try again.');
+      }
+    },
     async handle(request) {
       if (request.method !== 'GET' && request.method !== 'HEAD')
         return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
@@ -74,23 +125,11 @@ export function createClipPlayback({ findClip }) {
       let file;
       try {
         request.signal.throwIfAborted();
-        const { root, video } = media;
-        const [canonicalRoot, canonicalVideo, entry] = await Promise.all([
-          realpath(root),
-          realpath(video),
-          lstat(video, { bigint: true }),
-        ]);
-        if (!entry.isFile() || path.dirname(canonicalVideo) !== canonicalRoot)
-          return new Response(null, { status: 404 });
-
-        file = await open(canonicalVideo, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-        const opened = await file.stat({ bigint: true });
-        // Verify the opened file's identity in case the directory entry changed.
-        if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino)
-          return new Response(null, { status: 404 });
+        const opened = await openMedia(media);
+        file = opened.file;
         request.signal.throwIfAborted();
 
-        const size = Number(opened.size);
+        const size = Number(opened.info.size);
         if (!Number.isSafeInteger(size)) return new Response(null, { status: 404 });
         const headers = new Headers({
           'Accept-Ranges': 'bytes',
