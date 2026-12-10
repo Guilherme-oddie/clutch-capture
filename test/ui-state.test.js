@@ -32,6 +32,7 @@ const initialState = () => ({
   bufferSeconds: 4.25,
   pendingCount: 0,
   clips: [{ id: 'old-clip', label: 'Ace' }],
+  recordings: [{ id: 'old-recording', label: 'Counter-Strike 2 gameplay' }],
   events: [{ id: 'old-event', type: 'double-kill' }],
   captureDiagnostics: { video: { gameFrames: 60 } },
 });
@@ -45,15 +46,20 @@ test('dashboard deltas preserve the library while capture diagnostics advance', 
   const next = { ...state, captureDiagnostics: { video: { gameFrames: 120 } } };
   publisher.publish({ dashboard }, next);
   assert.equal('clips' in messages[1].value, false);
+  assert.equal('recordings' in messages[1].value, false);
   assert.equal('events' in messages[1].value, false);
   Object.assign(consumer, messages[1].value);
   assert.deepEqual(consumer, next);
 
-  const saved = { ...next, clips: [{ id: 'new-clip' }, ...next.clips] };
+  const saved = {
+    ...next,
+    clips: [{ id: 'new-clip' }, ...next.clips],
+    recordings: [{ id: 'new-recording' }, ...next.recordings],
+  };
   publisher.publish({ dashboard }, saved);
   Object.assign(consumer, messages[2].value);
   assert.deepEqual(consumer, saved);
-  const deleted = { ...saved, clips: [], events: [] };
+  const deleted = { ...saved, clips: [], recordings: [], events: [] };
   publisher.publish({ dashboard }, deleted);
   Object.assign(consumer, messages[3].value);
   assert.deepEqual(consumer, deleted);
@@ -113,6 +119,7 @@ test('overlay receives only meaningful progress changes even while dashboard sle
       ...state,
       bufferSeconds: 4.75,
       clips: [],
+      recordings: [],
       captureDiagnostics: null,
     },
   );
@@ -123,6 +130,7 @@ test('overlay receives only meaningful progress changes even while dashboard sle
   assert.equal(messages.length, 4);
   assert.equal(mainMessages.length, 0);
   assert.equal('clips' in overlayState(state), false);
+  assert.equal('recordings' in overlayState(state), false);
 });
 
 test('steady-state payload stays small with a thousand saved highlights', () => {

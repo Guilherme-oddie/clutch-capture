@@ -13,6 +13,7 @@ import {
   Download,
   ExternalLink,
   Film,
+  FlaskConical,
   FolderOpen,
   Gamepad2,
   Keyboard,
@@ -34,13 +35,21 @@ import {
 } from 'lucide-react';
 import './styles.css';
 import { CapturePreview } from './CapturePreview.jsx';
+import { ClipPlayer } from './ClipPlayer.jsx';
 import { CAPTURE_PREVIEW_FPS } from '../core/capture-preview.js';
 import { describeGameDetection } from './gsi-status.js';
 import { IntegrationStatus } from './IntegrationStatus.jsx';
 import { INTEGRATION_TIMEOUT_MS } from '../core/integration-status.js';
 import { isIntegratedGame } from '../core/settings.js';
+import { INITIAL_QUICK_CAPTURE, isQuickCaptureActive } from './use-controller.js';
 
 const gameNames = { dota2: 'Dota 2', cs2: 'Counter-Strike 2', other: 'Other games' };
+const pageNames = {
+  capture: 'Overview',
+  library: 'My highlights',
+  recordings: 'Recordings',
+  settings: 'Settings',
+};
 const gameFolders = {
   dota2: 'Steam\\steamapps\\common\\dota 2 beta\\game\\dota\\cfg\\gamestate_integration',
   cs2: 'Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\cfg',
@@ -82,7 +91,26 @@ function Switch({ checked, onChange, label, disabled = false }) {
 
 function formatTime(value = 0) {
   const seconds = Math.max(0, Math.floor(Number(value) || 0));
-  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  const remainder = String(seconds % 60).padStart(2, '0');
+  return hours ? `${hours}:${minutes}:${remainder}` : `${minutes}:${remainder}`;
+}
+
+function GameplayTimer({ startedAt, finishing }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!startedAt || finishing) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [startedAt, finishing]);
+  const elapsed = startedAt ? (now - startedAt) / 1000 : 0;
+  return (
+    <>
+      <strong>{formatTime(elapsed)}</strong>
+      <p>Gameplay duration</p>
+    </>
+  );
 }
 
 function dateLabel(value) {
@@ -128,7 +156,12 @@ function ClipCard({
           <span>{selected ? 'Selected' : 'Select'}</span>
         </label>
       )}
-      <button className="clip-open" disabled={disabled || deleting} onClick={() => onOpen(clip.id)}>
+      <button
+        className="clip-open"
+        disabled={disabled || deleting}
+        onClick={() => onOpen(clip.id)}
+        aria-haspopup="dialog"
+      >
         <div className={`clip-cover ${clip.game}`}>
           <GameMark game={clip.game} />
           <span className="clip-play">
@@ -138,22 +171,132 @@ function ClipCard({
         </div>
         <div className="clip-details">
           <strong>{clip.label || 'Highlight'}</strong>
-          <ArrowUpRight size={16} />
+          <ChevronRight size={16} />
           <span title={gameLabel}>
             {gameLabel} · {dateLabel(clip.createdAt)}
           </span>
+          {clip.interrupted && <span className="clip-recovered">Recovered recording</span>}
         </div>
       </button>
-      <button
-        className="clip-delete"
-        disabled={disabled || deleting || !onDelete}
-        onClick={() => onDelete?.(clip.id)}
-        aria-label={`Delete highlight ${clip.label || 'Highlight'}`}
-      >
-        {deleting ? <LoaderCircle size={13} className="spin" /> : <Trash2 size={13} />}
-        {deleting ? 'Deleting…' : 'Delete'}
-      </button>
+      {onDelete && (
+        <button
+          className="clip-delete"
+          disabled={disabled || deleting}
+          onClick={() => onDelete(clip.id)}
+          aria-label={`Delete highlight ${clip.label || 'Highlight'}`}
+        >
+          {deleting ? <LoaderCircle size={13} className="spin" /> : <Trash2 size={13} />}
+          {deleting ? 'Deleting…' : 'Delete'}
+        </button>
+      )}
     </article>
+  );
+}
+
+function RecordingsLibrary({ recordings, refreshing, onRefresh, onOpen, onGoToCapture }) {
+  return (
+    <section
+      className="library-panel panel"
+      aria-label="Saved gameplay recordings"
+      aria-busy={refreshing}
+    >
+      <div className="section-heading">
+        <p>
+          {recordings.length} {recordings.length === 1 ? 'saved recording' : 'saved recordings'}
+        </p>
+        <button
+          className="button library-refresh-button"
+          disabled={refreshing || !onRefresh}
+          onClick={onRefresh}
+          aria-label="Refresh recordings"
+        >
+          <RefreshCw size={14} className={refreshing ? 'spin' : ''} />
+          {refreshing ? 'Refreshing…' : 'Refresh recordings'}
+        </button>
+      </div>
+      {recordings.length ? (
+        <div className="clips-grid">
+          {recordings.map((recording) => (
+            <ClipCard key={recording.id} clip={recording} onOpen={onOpen} disabled={refreshing} />
+          ))}
+        </div>
+      ) : (
+        <div className="library-empty">
+          <span className="empty-icon">
+            <Video size={32} />
+          </span>
+          <h3>No gameplay recordings yet</h3>
+          <p>Choose Record gameplay in Overview to save a full session.</p>
+          <button className="button primary" onClick={onGoToCapture}>
+            <Video size={17} /> Go to capture
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function QuickCaptureControls({
+  test,
+  disabled,
+  hasSource,
+  recording,
+  cancelling,
+  onStart,
+  onCancel,
+  onReview,
+}) {
+  const { phase, durationSeconds, elapsedSeconds, error } = test;
+  const canCancel = phase === 'starting' || phase === 'recording';
+  const status = {
+    idle: recording
+      ? 'Stop capture before running a quick test.'
+      : hasSource
+        ? `Record a ${durationSeconds}-second sample with your current capture settings.`
+        : 'Select a game window to run a quick capture test.',
+    starting: 'Preparing the selected game window…',
+    recording: 'Recording the test clip…',
+    finishing: 'Preparing the test video…',
+    ready: 'Preview the test clip here. Test clips stay outside your highlights.',
+    error: error || 'The test could not finish. Select the game window and try again.',
+  };
+
+  return (
+    <div className="quick-capture">
+      <div className="quick-capture-copy">
+        <p role={phase === 'error' && !cancelling ? 'alert' : 'status'}>
+          {cancelling ? 'Cancelling the test…' : status[phase]}
+        </p>
+        {(phase === 'recording' || phase === 'finishing') && (
+          <div className="quick-capture-progress">
+            <progress
+              value={elapsedSeconds}
+              max={durationSeconds}
+              aria-label="Test recording progress"
+            />
+            <span aria-hidden="true">
+              {Math.floor(elapsedSeconds)} / {durationSeconds}s
+            </span>
+          </div>
+        )}
+      </div>
+      <div className="quick-capture-actions">
+        {phase === 'ready' && test.clipId && (
+          <button className="button" onClick={onReview} aria-haspopup="dialog">
+            <Play size={15} /> Watch test clip
+          </button>
+        )}
+        {canCancel ? (
+          <button className="button" onClick={onCancel} disabled={cancelling}>
+            <X size={15} /> Cancel test
+          </button>
+        ) : (
+          <button className="button" onClick={onStart} disabled={disabled}>
+            <FlaskConical size={15} /> Quick capture test
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -654,7 +797,11 @@ function AutomationStatus({ state, actions, onOpenSettings }) {
         <h2>Automatic capture</h2>
         <div role="status" aria-live="polite">
           <strong>{labels[phase] || 'Waiting for automatic capture'}</strong>
-          <p>{details[phase] || 'Check your capture settings for more information.'}</p>
+          <p>
+            {state.gameplayRecording
+              ? 'Automatic starts wait while you record gameplay.'
+              : details[phase] || 'Check your capture settings for more information.'}
+          </p>
         </div>
         {autoCapture.error && (
           <p role="alert" className="automation-error">
@@ -668,6 +815,9 @@ function AutomationStatus({ state, actions, onOpenSettings }) {
           disabled={
             state.automationBusy ||
             state.settingsBusy ||
+            state.gameplayRecording ||
+            isQuickCaptureActive(state.quickCapture || INITIAL_QUICK_CAPTURE) ||
+            state.quickCaptureCancelling ||
             !(paused ? actions.resumeAutomation : actions.pauseAutomation)
           }
           onClick={paused ? actions.resumeAutomation : actions.pauseAutomation}
@@ -765,8 +915,15 @@ export default function App({ controller }) {
   const { state, actions } = controller;
   const {
     game = 'dota2',
-    recording = false,
-    busy = false,
+    recording: captureRecording = false,
+    busy: captureBusy = false,
+    gameplayRecording = false,
+    gameplayStartedAt = null,
+    recordings = [],
+    recordingsRefreshing = false,
+    recordingsFolder = '',
+    quickCapture = INITIAL_QUICK_CAPTURE,
+    quickCaptureCancelling = false,
     sourceId = '',
     sources = [],
     sourcesBusy = false,
@@ -795,6 +952,26 @@ export default function App({ controller }) {
   const [page, setPage] = useState('capture');
   const [showSetup, setShowSetup] = useState(false);
   const [selectedClipIds, setSelectedClipIds] = useState([]);
+  const [playerSelection, setPlayerSelection] = useState(null);
+  const quickCaptureActive = isQuickCaptureActive(quickCapture);
+  const recording = captureRecording && !quickCaptureActive;
+  const hasCapture = recording || gameplayRecording;
+  const recordingTest = quickCapture.phase === 'recording';
+  const busy = captureBusy || quickCaptureActive || quickCaptureCancelling;
+  const gameplayFinishing = gameplayRecording && gameplayStartedAt !== null && busy;
+  const canStartCapture = Boolean(
+    sourceId && !sourcesBusy && !state.settingsBusy && !state.integrationBusy,
+  );
+  const showCaptureSettings = page === 'capture' || page === 'settings';
+  const captureSettingsState =
+    quickCaptureActive || quickCaptureCancelling ? { ...state, recording, busy } : state;
+  const testClipId = quickCapture.phase === 'ready' ? quickCapture.clipId : null;
+  const playerKind = playerSelection?.kind;
+  const playableLibrary = playerKind === 'recording' ? recordings : clips;
+  const playerClip =
+    playerKind === 'test'
+      ? playerSelection.id === testClipId && { id: testClipId, label: 'Test capture' }
+      : playableLibrary.find((clip) => clip.id === playerSelection?.id);
   const clipIds = new Set(clips.map((clip) => clip.id));
   const selectedIds = selectedClipIds.filter((id) => clipIds.has(id));
   const selectedIdSet = new Set(selectedIds);
@@ -819,6 +996,23 @@ export default function App({ controller }) {
     signalAge >= 0 &&
     signalAge <= INTEGRATION_TIMEOUT_MS;
   const bufferPercent = Math.min(100, (bufferSeconds / Math.max(1, preSeconds)) * 100);
+  const captureButtonLabel = gameplayRecording
+    ? gameplayFinishing
+      ? 'Saving gameplay…'
+      : gameplayStartedAt === null
+        ? 'Starting recording…'
+        : 'Stop and save'
+    : captureBusy && !quickCaptureActive && !quickCaptureCancelling
+      ? pendingCount > 0
+        ? 'Saving highlights…'
+        : 'Preparing…'
+      : recording
+        ? 'Stop capture'
+        : 'Start capture';
+
+  useEffect(() => {
+    if (playerSelection && !playerClip) setPlayerSelection(null);
+  }, [playerSelection, playerClip]);
 
   useEffect(() => {
     void actions.setPreviewEnabled?.(page === 'capture');
@@ -840,6 +1034,10 @@ export default function App({ controller }) {
     setSelectedClipIds((selected) =>
       selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id],
     );
+  }
+
+  function openClip(id) {
+    setPlayerSelection({ id, kind: 'highlight' });
   }
 
   function openSetup() {
@@ -933,6 +1131,14 @@ export default function App({ controller }) {
             <Film size={19} /> My highlights <span className="nav-count">{clips.length}</span>
           </button>
           <button
+            className={page === 'recordings' ? 'active' : ''}
+            onClick={() => setPage('recordings')}
+            aria-current={page === 'recordings' ? 'page' : undefined}
+            title="Recordings"
+          >
+            <Video size={19} /> Recordings
+          </button>
+          <button
             className={page === 'settings' ? 'active' : ''}
             onClick={() => setPage('settings')}
           >
@@ -977,9 +1183,7 @@ export default function App({ controller }) {
         <header className="topbar">
           <div className="breadcrumb">
             Your studio <ChevronRight size={14} />
-            <span>
-              {page === 'library' ? 'My highlights' : page === 'settings' ? 'Settings' : 'Overview'}
-            </span>
+            <span>{pageNames[page]}</span>
           </div>
           <span className="privacy-badge">
             <ShieldCheck size={14} /> Your clips stay on your PC
@@ -988,14 +1192,16 @@ export default function App({ controller }) {
         <div className="page-content">
           <div className="page-heading">
             <div>
-              <div className="eyebrow">
-                {page === 'capture'
-                  ? 'FEWER DISTRACTIONS. MORE PLAYS.'
-                  : page === 'library'
-                    ? 'YOUR BEST MOMENTS'
-                    : 'YOUR WAY'}
-              </div>
-              <h1>
+              {page !== 'recordings' && (
+                <div className="eyebrow">
+                  {page === 'capture'
+                    ? 'FEWER DISTRACTIONS. MORE PLAYS.'
+                    : page === 'library'
+                      ? 'YOUR BEST MOMENTS'
+                      : 'YOUR WAY'}
+                </div>
+              )}
+              <h1 id="dashboard-view-title" tabIndex={-1}>
                 {page === 'capture' ? (
                   <>
                     You play. We capture<span>.</span>
@@ -1003,6 +1209,10 @@ export default function App({ controller }) {
                 ) : page === 'library' ? (
                   <>
                     My highlights<span>.</span>
+                  </>
+                ) : page === 'recordings' ? (
+                  <>
+                    Recordings<span>.</span>
                   </>
                 ) : (
                   <>
@@ -1015,22 +1225,35 @@ export default function App({ controller }) {
                   ? 'Turn your best plays into moments worth keeping.'
                   : page === 'library'
                     ? 'Every play has a story. Relive yours here.'
-                    : 'Set up your capture before the next match.'}
+                    : page === 'recordings'
+                      ? 'Watch full gameplay sessions saved on your PC.'
+                      : 'Set up your capture before the next match.'}
               </p>
             </div>
-            <button className="button folder-button" onClick={actions.openClipsFolder}>
+            <button
+              className="button folder-button"
+              onClick={
+                page === 'recordings' ? actions.openRecordingsFolder : actions.openClipsFolder
+              }
+              disabled={page === 'recordings' && !actions.openRecordingsFolder}
+              title={page === 'recordings' && recordingsFolder ? recordingsFolder : undefined}
+            >
               <FolderOpen size={16} />
-              <span>Open folder</span>
+              <span>{page === 'recordings' ? 'Open recordings folder' : 'Open folder'}</span>
               <ArrowUpRight size={14} />
             </button>
           </div>
 
-          {page !== 'library' && integratedGame && (
-            <IntegrationStatus state={state} actions={actions} onOpenSetup={openSetup} />
+          {showCaptureSettings && integratedGame && (
+            <IntegrationStatus
+              state={captureSettingsState}
+              actions={actions}
+              onOpenSetup={openSetup}
+            />
           )}
-          {page !== 'library' && integratedGame && (
+          {showCaptureSettings && integratedGame && (
             <AutomationStatus
-              state={state}
+              state={captureSettingsState}
               actions={actions}
               onOpenSettings={page === 'capture' ? () => setPage('settings') : null}
             />
@@ -1052,7 +1275,15 @@ export default function App({ controller }) {
             </div>
           )}
 
-          {page === 'library' ? (
+          {page === 'recordings' ? (
+            <RecordingsLibrary
+              recordings={recordings}
+              refreshing={recordingsRefreshing}
+              onRefresh={actions.refreshRecordings}
+              onOpen={(id) => setPlayerSelection({ id, kind: 'recording' })}
+              onGoToCapture={() => setPage('capture')}
+            />
+          ) : page === 'library' ? (
             <section className="library-panel panel" aria-busy={libraryBusy}>
               <div className="section-heading">
                 <div>
@@ -1120,7 +1351,7 @@ export default function App({ controller }) {
                       <ClipCard
                         key={clip.id}
                         clip={clip}
-                        onOpen={actions.openClip}
+                        onOpen={openClip}
                         onDelete={actions.deleteClip}
                         deleting={pendingDeleteIds.has(clip.id)}
                         disabled={libraryBusy}
@@ -1158,9 +1389,21 @@ export default function App({ controller }) {
                           <Monitor size={17} />
                           <h2>Capture preview</h2>
                         </div>
-                        <span className={`capture-status ${recording ? 'is-live' : ''}`}>
+                        <span
+                          className={`capture-status ${recording || recordingTest ? 'is-live' : ''}`}
+                        >
                           <span className="status-dot" />
-                          {recording ? 'Capture active' : 'Standby'}
+                          {quickCaptureActive
+                            ? 'Quick test'
+                            : gameplayRecording
+                              ? gameplayFinishing
+                                ? 'Saving gameplay'
+                                : recording
+                                  ? 'Recording gameplay'
+                                  : 'Preparing gameplay'
+                              : recording
+                                ? 'Capture active'
+                                : 'Standby'}
                         </span>
                       </div>
                       <CapturePreview
@@ -1179,11 +1422,19 @@ export default function App({ controller }) {
                                 <Sparkles size={15} />
                               </span>
                             </div>
-                            <h3>{recording ? 'Capture active' : 'The next highlight is yours.'}</h3>
+                            <h3>
+                              {quickCaptureActive
+                                ? 'Testing capture'
+                                : recording
+                                  ? 'Capture active'
+                                  : 'The next highlight is yours.'}
+                            </h3>
                             <p>
-                              {recording
-                                ? 'Your game is still being recorded. The preview is reduced to save resources.'
-                                : 'Select your game window and start capture.'}
+                              {quickCaptureActive
+                                ? 'Watch the test clip here when it is ready.'
+                                : recording
+                                  ? 'Your game is still being recorded. The preview is reduced to save resources.'
+                                  : 'Select your game window and start capture.'}
                             </p>
                           </div>
                         }
@@ -1193,9 +1444,11 @@ export default function App({ controller }) {
                           <span>{gameNames[game]}</span>
                         </div>
                         <div className="preview-bottom-label">
-                          <span className={`preview-indicator ${recording ? 'active' : ''}`} />
+                          <span
+                            className={`preview-indicator ${recording || recordingTest ? 'active' : ''}`}
+                          />
                           <span className="preview-source-name" title={selectedSource?.name}>
-                            {recording
+                            {recording || quickCaptureActive
                               ? selectedSource?.name || 'Capturing game window'
                               : 'Waiting for capture to start'}
                           </span>
@@ -1217,17 +1470,26 @@ export default function App({ controller }) {
                             <Clock3 size={19} />
                           </span>
                           <div>
-                            <div>
-                              <strong>{formatTime(bufferSeconds)}</strong>
-                              <span> / {formatTime(preSeconds)}</span>
-                            </div>
-                            <p>
-                              {recording
-                                ? bufferSeconds >= preSeconds
-                                  ? 'Buffer ready to save'
-                                  : 'Preparing your replay'
-                                : 'Buffer available'}
-                            </p>
+                            {gameplayRecording ? (
+                              <GameplayTimer
+                                startedAt={gameplayStartedAt}
+                                finishing={gameplayFinishing}
+                              />
+                            ) : (
+                              <>
+                                <div>
+                                  <strong>{formatTime(bufferSeconds)}</strong>
+                                  <span> / {formatTime(preSeconds)}</span>
+                                </div>
+                                <p>
+                                  {recording
+                                    ? bufferSeconds >= preSeconds
+                                      ? 'Buffer ready to save'
+                                      : 'Preparing your replay'
+                                    : 'Buffer available'}
+                                </p>
+                              </>
+                            )}
                           </div>
                         </div>
                         <div className="control-actions">
@@ -1235,47 +1497,67 @@ export default function App({ controller }) {
                             className="button save-button"
                             onClick={actions.saveHighlight}
                             disabled={!recording || busy}
+                            aria-label="Save highlight"
+                            title="Save highlight (Ctrl+Shift+F8)"
                           >
                             <ArrowDownToLine size={17} />
                             <span>Save highlight</span>
                           </button>
+                          {!gameplayRecording && (
+                            <button
+                              className="button"
+                              disabled={
+                                !actions.startGameplay ||
+                                !canStartCapture ||
+                                busy ||
+                                recording ||
+                                state.automationBusy ||
+                                state.cameraPreviewBusy
+                              }
+                              onClick={actions.startGameplay}
+                              title={
+                                recording
+                                  ? 'Stop capture before recording gameplay'
+                                  : 'Save the full gameplay session'
+                              }
+                            >
+                              <Video size={16} />
+                              <span>Record gameplay</span>
+                            </button>
+                          )}
                           <button
-                            className={`button ${recording ? 'stop-button' : 'primary'}`}
-                            disabled={
-                              busy ||
-                              (!recording &&
-                                (!sourceId ||
-                                  sourcesBusy ||
-                                  state.settingsBusy ||
-                                  state.integrationBusy))
-                            }
-                            onClick={recording ? actions.stop : actions.start}
+                            className={`button ${hasCapture ? 'stop-button' : 'primary'}`}
+                            disabled={busy || (!hasCapture && !canStartCapture)}
+                            onClick={hasCapture ? actions.stop : actions.start}
                           >
-                            {busy ? (
+                            {captureBusy && !quickCaptureActive && !quickCaptureCancelling ? (
                               <LoaderCircle className="spin" size={17} />
-                            ) : recording ? (
+                            ) : hasCapture ? (
                               <Square size={14} fill="currentColor" />
                             ) : (
                               <span className="record-dot" />
                             )}
-                            <span>
-                              {busy
-                                ? pendingCount > 0
-                                  ? 'Saving highlights…'
-                                  : 'Preparing…'
-                                : recording
-                                  ? 'Stop capture'
-                                  : 'Start capture'}
-                            </span>
+                            <span>{captureButtonLabel}</span>
                           </button>
                         </div>
                       </div>
-                      {exportTiming === 'after-capture' && pendingCount > 0 && (
-                        <p className="field-help" role="status">
-                          {busy
-                            ? `Saving ${pendingCount} queued highlight${pendingCount === 1 ? '' : 's'}. Keep Clutch Capture open until saving finishes.`
-                            : `${pendingCount} of 12 highlights queued. Stop capture to save them as videos.`}
+                      {gameplayRecording ? (
+                        <p className="gameplay-capture-status" role="status">
+                          {gameplayFinishing
+                            ? 'Saving gameplay and queued highlights. Keep Clutch Capture open.'
+                            : pendingCount > 0
+                              ? `${pendingCount} ${pendingCount === 1 ? 'highlight' : 'highlights'} queued. Stop and save to export.`
+                              : 'Mark highlights with Ctrl+Shift+F8 or Save highlight. They export when you stop.'}
                         </p>
+                      ) : (
+                        exportTiming === 'after-capture' &&
+                        pendingCount > 0 && (
+                          <p className="field-help" role="status">
+                            {busy
+                              ? `Saving ${pendingCount} queued highlight${pendingCount === 1 ? '' : 's'}. Keep Clutch Capture open until saving finishes.`
+                              : `${pendingCount} of 12 highlights queued. Stop capture to save them as videos.`}
+                          </p>
+                        )
                       )}
                       <div
                         className="buffer-progress"
@@ -1287,6 +1569,27 @@ export default function App({ controller }) {
                       >
                         <span style={{ width: `${bufferPercent}%` }} />
                       </div>
+                      <QuickCaptureControls
+                        test={quickCapture}
+                        hasSource={Boolean(sourceId)}
+                        recording={recording}
+                        cancelling={quickCaptureCancelling}
+                        disabled={
+                          !state.desktopReady ||
+                          !actions.startQuickCapture ||
+                          !sourceId ||
+                          sourcesBusy ||
+                          state.settingsBusy ||
+                          state.integrationBusy ||
+                          state.automationBusy ||
+                          state.cameraPreviewBusy ||
+                          recording ||
+                          busy
+                        }
+                        onStart={actions.startQuickCapture}
+                        onCancel={actions.cancelQuickCapture}
+                        onReview={() => setPlayerSelection({ id: testClipId, kind: 'test' })}
+                      />
                     </section>
 
                     <div className="stats-row">
@@ -1358,7 +1661,7 @@ export default function App({ controller }) {
                             <ClipCard
                               key={clip.id}
                               clip={clip}
-                              onOpen={actions.openClip}
+                              onOpen={openClip}
                               onDelete={actions.deleteClip}
                               deleting={pendingDeleteIds.has(clip.id)}
                               disabled={libraryBusy}
@@ -1538,8 +1841,8 @@ export default function App({ controller }) {
                       </div>
                     )}
                   </div>
-                  <AudioSettings state={state} actions={actions} />
-                  <CameraSettings state={state} actions={actions} />
+                  <AudioSettings state={captureSettingsState} actions={actions} />
+                  <CameraSettings state={captureSettingsState} actions={actions} />
                   <div className="settings-group quality-group">
                     <div className="field-label-row">
                       <label className="field-label">VIDEO QUALITY</label>
@@ -1619,9 +1922,11 @@ export default function App({ controller }) {
                       <ChevronDown size={14} />
                     </div>
                     <p className="field-help">
-                      {exportTiming === 'after-capture'
-                        ? 'Queue up to 12 highlights without converting them during play. Stop capture to save the videos; temporary files use more disk space. New marks are not queued while the queue is full.'
-                        : 'Save videos while recording continues, with one export at a time.'}
+                      {gameplayRecording
+                        ? 'Gameplay recordings export queued highlights when you stop.'
+                        : exportTiming === 'after-capture'
+                          ? 'Queue up to 12 highlights without converting them during play. Stop capture to save the videos; temporary files use more disk space. New marks are not queued while the queue is full.'
+                          : 'Save videos while recording continues, with one export at a time.'}
                     </p>
                   </div>
                   <div className="settings-group timing-group">
@@ -1745,6 +2050,17 @@ export default function App({ controller }) {
           </footer>
         </div>
       </main>
+      {playerClip && (
+        <ClipPlayer
+          key={playerClip.id}
+          clip={playerClip}
+          test={playerKind === 'test' ? quickCapture : null}
+          recording={playerKind === 'recording'}
+          getPlaybackUrl={actions.getClipPlaybackUrl}
+          openExternally={playerKind === 'test' ? null : actions.openClipExternally}
+          onClose={() => setPlayerSelection(null)}
+        />
+      )}
     </div>
   );
 }

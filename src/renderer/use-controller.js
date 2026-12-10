@@ -1,7 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_SETTINGS, GAME_INFO, isIntegratedGame } from '../core/settings.js';
 import { getCameraConstraints } from './camera-source.js';
 import { createSourceRefresh, observeSourceActivation } from './source-refresh.js';
+
+export const INITIAL_QUICK_CAPTURE = {
+  phase: 'idle',
+  elapsedSeconds: 0,
+  durationSeconds: 10,
+  clipId: null,
+  error: null,
+};
+
+export function isQuickCaptureActive(test) {
+  return ['starting', 'recording', 'finishing'].includes(test?.phase);
+}
 
 const initialState = {
   ...DEFAULT_SETTINGS,
@@ -9,6 +21,13 @@ const initialState = {
   desktopReady: false,
   recording: false,
   busy: false,
+  gameplayRecording: false,
+  gameplayStartedAt: null,
+  recordings: [],
+  recordingsFolder: '',
+  recordingsRefreshing: false,
+  quickCapture: INITIAL_QUICK_CAPTURE,
+  quickCaptureCancelling: false,
   sourceId: '',
   sources: [],
   sourcesBusy: false,
@@ -55,19 +74,41 @@ export function useController() {
   const current = useRef(state);
   current.current = state;
   const capture = useRef(null);
+  const quickRequests = useRef({ revision: 0, starting: null, cancelling: false });
   const cameraPreview = useRef(null);
   const cameraPreviewLeases = useRef(new Set());
   const stopCameraPreviewRef = useRef(null);
   const pendingSettings = useRef(0);
   const integrationPending = useRef(false);
   const libraryPending = useRef(false);
+  const recordingsPending = useRef(false);
+  const recordingsRevision = useRef(0);
   const automationPending = useRef(false);
   const sourceRequest = useRef(0);
   const sourceRefresh = useRef(null);
   const stopRef = useRef(null);
   const bridge = window.clutch;
-  const patch = (value) => setState((previous) => mergeState(previous, value));
+  const patch = (value, revision) => {
+    if (Object.hasOwn(value, 'recordings') && revision !== recordingsRevision.current) {
+      // Other IPC responses can carry a library snapshot older than the latest publication.
+      value = { ...value };
+      delete value.recordings;
+    }
+    setState((previous) => mergeState(previous, value));
+  };
   const fail = (error) => patch({ error: error?.message || String(error) });
+  const quickCaptureBusy = () =>
+    isQuickCaptureActive(current.current.quickCapture) ||
+    Boolean(quickRequests.current.starting) ||
+    quickRequests.current.cancelling;
+  const getClipPlaybackUrl = useCallback((id) => bridge.getClipPlaybackUrl(id), [bridge]);
+  const openClipExternally = (id) => bridge.openClip(id);
+
+  function patchQuickCapture(quickCapture) {
+    current.current = mergeState(current.current, { quickCapture });
+    patch({ quickCapture });
+  }
+
   const needDesktop = () => {
     if (bridge) return true;
     patch({
@@ -78,16 +119,27 @@ export function useController() {
   };
   useEffect(() => {
     if (!bridge) return;
+    const revision = recordingsRevision.current;
     bridge
       .getInitialState()
-      .then((value) => patch({ ...value, desktopReady: true }))
+      .then((value) => patch({ ...value, desktopReady: true }, revision))
       .catch(fail);
     const unsubscribers = [
       bridge.onState((value) => {
-        if ((value.recording || value.busy) && cameraPreview.current)
+        if (value.quickCapture) {
+          quickRequests.current.revision++;
+          current.current = mergeState(current.current, { quickCapture: value.quickCapture });
+        }
+        if ((value.recording || value.busy || quickCaptureBusy()) && cameraPreview.current)
           stopCameraPreviewRef.current?.();
-        patch(value);
-        if (!value.recording && !value.busy) {
+        if (Array.isArray(value.recordings)) recordingsRevision.current++;
+        patch(value, recordingsRevision.current);
+        if (
+          !value.recording &&
+          !value.busy &&
+          !value.gameplayRecording &&
+          !capture.current?.startPromise
+        ) {
           capture.current = null;
         }
       }),
@@ -119,6 +171,7 @@ export function useController() {
       !capture.current &&
       !current.current.recording &&
       !current.current.busy &&
+      !quickCaptureBusy() &&
       !cameraPreview.current &&
       !current.current.cameraPreviewBusy &&
       !current.current.cameraPreviewActive &&
@@ -251,7 +304,7 @@ export function useController() {
   }, []);
 
   async function refreshSystemAudioDevices() {
-    if (!bridge || current.current.recording || current.current.busy) return;
+    if (!bridge || current.current.recording || current.current.busy || quickCaptureBusy()) return;
     patch({ systemAudioDevicesBusy: true });
     try {
       const devices = await bridge.getSystemAudioDevices();
@@ -315,6 +368,7 @@ export function useController() {
       capture.current ||
       current.current.recording ||
       current.current.busy ||
+      quickCaptureBusy() ||
       document.hidden ||
       current.current.integrationBusy ||
       pendingSettings.current ||
@@ -378,7 +432,7 @@ export function useController() {
 
   async function saveSettings(value) {
     if (
-      (current.current.recording || current.current.busy) &&
+      (current.current.recording || current.current.busy || quickCaptureBusy()) &&
       Object.keys(value).some(
         (key) => !['overlayEnabled', 'startWithWindows', 'autoCaptureEnabled'].includes(key),
       )
@@ -404,17 +458,25 @@ export function useController() {
   }
 
   async function stop() {
-    if (!bridge) return;
+    if (!bridge || quickCaptureBusy()) return;
     const active = capture.current;
     if (active?.stopPromise) return active.stopPromise;
-    if (!active && !current.current.recording && !current.current.busy) return;
+    if (
+      !active &&
+      !current.current.recording &&
+      !current.current.busy &&
+      !current.current.gameplayRecording
+    )
+      return;
     const operation = active || { stopping: false };
+    const revision = recordingsRevision.current;
     capture.current = operation;
     operation.stopping = true;
     patch({ busy: true });
     operation.stopPromise = (async () => {
       try {
-        await bridge.endCapture();
+        const result = await bridge.endCapture();
+        if (result && capture.current === operation) patch(result, revision);
       } catch (error) {
         fail(error);
       } finally {
@@ -423,6 +485,8 @@ export function useController() {
           patch({
             busy: false,
             recording: false,
+            gameplayRecording: false,
+            gameplayStartedAt: null,
             bufferSeconds: 0,
             captureDiagnostics: null,
             cameraInfo: null,
@@ -439,6 +503,8 @@ export function useController() {
       !isIntegratedGame(current.current.game) ||
       !needDesktop() ||
       automationPending.current ||
+      quickCaptureBusy() ||
+      current.current.gameplayRecording ||
       !bridge[method]
     )
       return;
@@ -480,6 +546,22 @@ export function useController() {
     } finally {
       libraryPending.current = false;
       patch({ clipsRefreshing: false });
+    }
+  }
+
+  async function refreshRecordings() {
+    if (!needDesktop() || recordingsPending.current) return;
+    recordingsPending.current = true;
+    const revision = recordingsRevision.current;
+    patch({ recordingsRefreshing: true, error: '', notice: '' });
+    try {
+      const { recordings, recordingsFolder } = await bridge.refreshRecordings();
+      patch({ recordings, recordingsFolder }, revision);
+    } catch (error) {
+      fail(error);
+    } finally {
+      recordingsPending.current = false;
+      patch({ recordingsRefreshing: false });
     }
   }
 
@@ -529,35 +611,96 @@ export function useController() {
     }
   }
 
-  async function start() {
-    if (
-      !needDesktop() ||
+  function captureStartBlocked() {
+    return (
       capture.current ||
       current.current.recording ||
       current.current.busy ||
+      current.current.gameplayRecording ||
       current.current.sourcesBusy ||
       integrationPending.current ||
       current.current.cameraPreviewBusy ||
+      quickCaptureBusy() ||
       pendingSettings.current
-    )
-      return;
+    );
+  }
+
+  async function startCapture(method) {
+    const gameplay = method === 'beginGameplayCapture';
+    if (!needDesktop() || captureStartBlocked() || (gameplay && automationPending.current)) return;
     const sourceId = current.current.sourceId;
     if (!sourceId)
       return fail(new Error('Open the game, refresh the windows, and select your game window.'));
     const active = { stopping: false, startPromise: null, stopPromise: null };
     capture.current = active;
     stopCameraPreview();
-    patch({ busy: true, error: '', notice: '' });
-    active.startPromise = bridge.beginCapture({ sourceId });
+    patch({
+      busy: true,
+      error: '',
+      notice: '',
+      ...(gameplay ? { gameplayRecording: true, gameplayStartedAt: null } : {}),
+    });
     try {
+      active.startPromise = bridge[method]({ sourceId });
       const result = await active.startPromise;
       if (capture.current === active && !active.stopping) patch({ ...result, busy: false });
     } catch (error) {
       if (!active.stopping && error.name !== 'AbortError') fail(error);
       if (capture.current === active && !active.stopping) {
         capture.current = null;
-        patch({ busy: false, recording: false });
+        patch({ busy: false, recording: false, gameplayRecording: false, gameplayStartedAt: null });
       }
+    } finally {
+      active.startPromise = null;
+    }
+  }
+
+  async function startQuickCapture() {
+    if (!needDesktop() || captureStartBlocked() || automationPending.current) return;
+    const { sourceId } = current.current;
+    if (!sourceId) return;
+    const requests = quickRequests.current;
+    const revision = ++requests.revision;
+    const operation = { cancelled: false };
+    requests.starting = operation;
+    stopCameraPreview();
+    patch({ error: '', notice: '' });
+    patchQuickCapture({ ...INITIAL_QUICK_CAPTURE, phase: 'starting' });
+    try {
+      const result = await bridge.startQuickCapture({ sourceId });
+      if (revision === requests.revision) patchQuickCapture(result.quickCapture);
+    } catch (error) {
+      if (operation.cancelled) return;
+      if (revision === requests.revision) {
+        patchQuickCapture({
+          ...INITIAL_QUICK_CAPTURE,
+          phase: 'error',
+          error: error.message || String(error),
+        });
+      } else if (current.current.quickCapture.phase !== 'error') {
+        fail(error);
+      }
+    } finally {
+      requests.starting = null;
+    }
+  }
+
+  async function cancelQuickCapture() {
+    if (!needDesktop() || !isQuickCaptureActive(current.current.quickCapture)) return;
+    const requests = quickRequests.current;
+    if (requests.cancelling) return;
+    const revision = ++requests.revision;
+    requests.cancelling = true;
+    if (requests.starting) requests.starting.cancelled = true;
+    patch({ quickCaptureCancelling: true });
+    try {
+      const result = await bridge.cancelQuickCapture();
+      if (revision === requests.revision) patchQuickCapture(result.quickCapture);
+    } catch (error) {
+      fail(error);
+    } finally {
+      requests.cancelling = false;
+      patch({ quickCaptureCancelling: false });
     }
   }
 
@@ -574,6 +717,7 @@ export function useController() {
         if (
           !recording &&
           !busy &&
+          !quickCaptureBusy() &&
           !settingsBusy &&
           (!sourceId || sources.some((source) => source.id === sourceId))
         )
@@ -596,8 +740,13 @@ export function useController() {
       resumeAutomation: () => automationTask('resumeAutomation'),
       pauseAutomation: () => automationTask('pauseAutomation'),
       setTiming: (timing) => saveSettings(timing),
-      start,
+      start: () => startCapture('beginCapture'),
+      startGameplay: bridge?.beginGameplayCapture
+        ? () => startCapture('beginGameplayCapture')
+        : null,
       stop,
+      startQuickCapture,
+      cancelQuickCapture,
       setFps: (fps) => saveSettings({ fps }),
       setVideoResolution: (videoResolution) => saveSettings({ videoResolution }),
       setVideoEncoder: (videoEncoder) => saveSettings({ videoEncoder }),
@@ -632,11 +781,15 @@ export function useController() {
       startCameraPreview,
       stopCameraPreview,
       saveHighlight: async () => {
-        if (!needDesktop()) return;
+        if (!needDesktop() || quickCaptureBusy()) return;
+        const deferred =
+          current.current.gameplayRecording || current.current.exportTiming === 'after-capture';
         try {
           await bridge.triggerHighlight();
           patch({
-            notice: 'Play marked. The clip will be saved after the post-play recording period.',
+            notice: deferred
+              ? 'Play marked. Stop capture to export your highlights.'
+              : 'Play marked. The clip will be saved after the post-play recording period.',
           });
         } catch (error) {
           fail(error);
@@ -645,6 +798,7 @@ export function useController() {
       deleteClip,
       deleteClips,
       refreshClips,
+      refreshRecordings: bridge?.refreshRecordings ? refreshRecordings : null,
       openClipsFolder: async () => {
         if (needDesktop())
           try {
@@ -653,14 +807,17 @@ export function useController() {
             fail(error);
           }
       },
-      openClip: async (id) => {
-        if (needDesktop())
-          try {
-            await bridge.openClip(id);
-          } catch (error) {
-            fail(error);
+      openRecordingsFolder: bridge?.openRecordingsFolder
+        ? async () => {
+            try {
+              await bridge.openRecordingsFolder();
+            } catch (error) {
+              fail(error);
+            }
           }
-      },
+        : null,
+      getClipPlaybackUrl: bridge?.getClipPlaybackUrl ? getClipPlaybackUrl : null,
+      openClipExternally: bridge?.openClip ? openClipExternally : null,
       exportGsiConfig: async () => {
         const game = current.current.game;
         if (!isIntegratedGame(game) || !needDesktop()) return;

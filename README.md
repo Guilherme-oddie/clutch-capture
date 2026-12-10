@@ -8,6 +8,8 @@ Save replay clips from a selected game window on Windows. Mark highlights manual
 
 - Automatic Dota 2 and CS2 multikills and CS2 **Possible knife kill** highlights through authenticated Game State Integration (GSI).
 - Replay buffer with **20 seconds before and 10 seconds after** each event by default.
+- Full gameplay recording with in-app playback and highlight marking during the session.
+- A 10-second capture test and an in-app player for saved highlights.
 - MP4 / H.264 clips, up to 1080p with a requested 30/60 FPS.
 - Separate audio controls, webcam placement, and a recording-status overlay.
 - Tray operation, optional Windows startup, and automatic capture for Dota 2 and CS2.

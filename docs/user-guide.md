@@ -22,6 +22,20 @@ Both distributions use the same Windows user settings and highlight library. The
 
 Video comes from the chosen window. The same video quality, webcam, microphone, and system audio settings apply. With default system audio, the recorded mix includes sound from the whole PC. If the game window is missing or the video is black, keep the window open and try borderless windowed mode. Capture availability depends on the game and display mode.
 
+## Quick capture test
+
+With capture stopped, select the game window on **Capture** and click **Quick capture test**. Clutch Capture records for about 10 seconds using the selected video, webcam, microphone, and system audio settings. Click **Watch test clip** to review the picture and sound and see the output resolution, average video frame rate, and whether the video has an audio track.
+
+Use **Cancel test** to discard a test in progress. A finished sample is temporary and stays outside the highlights library. The next test or app exit clears it. The reported frame rate is for the video file.
+
+## Record a complete gameplay session
+
+1. With capture stopped, select the game window in **Overview** and click **Record gameplay**.
+2. Use **Save highlight** or press `Ctrl+Shift+F8` to mark clips during the recording. Supported automatic highlights also work with an active game integration. Up to 12 highlights can be queued for export.
+3. Click **Stop and save** when you finish. The saved MP4 appears in **Recordings**, where you can play it, seek through it, or open its folder. Marked highlights appear in **My highlights** as they finish saving.
+
+Gameplay recordings keep the selected video, audio, and webcam settings. The app writes the recording to disk as you play and exports marked highlights after you stop. Recordings are stored in **Videos → Clutch Capture Recordings**. An hour at the requested rates takes about 2.8 GB at 720p/60 or 5.5 GB at 1080p/60. Actual sizes depend on the encoder and content. The app stops the recording and tries to save the captured portion if the recordings drive runs low on space.
+
 ## First-time setup
 
 Follow these steps for Dota 2 and CS2 event-based highlights.
@@ -137,6 +151,8 @@ The estimate requires exactly one new local kill and the same, uniquely active k
 GSI weapon state identifies what you are holding, not what caused the kill. A grenade that kills while you hold the knife can still produce a candidate. The label remains **Possible knife kill**, and no image recognition or game-process access is used.
 
 ## Managing highlights
+
+Click **Play** on a clip in Overview or **My highlights** to watch and seek through it inside Clutch Capture.
 
 Click **Delete** on a card in Overview or **My highlights**. After confirmation, the MP4 and its metadata move to the Windows **Recycle Bin**. Canceling preserves the clip; a video deletion failure keeps its library entry.
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+- Record complete gameplay sessions from the selected window, with highlights marked during play and exported after capture stops.
+- Review and seek through recordings and replay clips inside the app.
+- Run a 10-second capture test with the current camera, audio, and video settings. The temporary result shows output resolution, video frame rate, and audio-track presence.
+
+See [1.2.0 release notes](docs/releases/v1.2.0.md).
+
 ## 1.1.2
 
 - Add **Other games** for manual capture from a selected game window. Save replay highlights with **Save highlight** or **Ctrl+Shift+F8** using your existing capture settings.
