@@ -38,12 +38,13 @@ assert.equal(packedPackage.name, pkg.name);
 assert.ok(fs.statSync(path.join(unpacked, 'ClutchCapture.exe')).size > 0);
 assert.equal(hash(path.join(resources, 'tray.png')), hash(path.join(root, 'build/tray.png')));
 
-// Verify the native binaries are bundled unchanged; do not open audio hardware.
+// Verify the native binaries are bundled unchanged.
 const binaries = [
   'audify/build/Release/audify.node',
   'audify/build/Release/opus.dll',
   'audify/build/Release/rtaudio.dll',
   'ffmpeg-static/ffmpeg.exe',
+  '@koromix/koffi-win32-x64/win32_x64/koffi.node',
 ];
 for (const file of binaries) {
   assert.equal(hash(path.join(bundled, file)), hash(path.join(root, 'node_modules', file)), file);
