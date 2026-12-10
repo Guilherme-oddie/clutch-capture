@@ -150,11 +150,11 @@ Each follow-up uses the configured before/after window around the newer kill. Ea
 
 ## CS2 knife candidates
 
-Clutch Capture can save **Possible knife kill** clips independently of Double/Triple/Ace highlights. If the integration panel reports **CS2 knife highlights unavailable**, choose **Repair configuration** and restart CS2. The repair enables the `player_weapons` field needed for the estimate.
+Clutch Capture can save **Possible knife kill** and **Possible Zeus kill** clips independently of Double/Triple/Ace highlights. If the integration panel reports that these highlights are unavailable, choose **Repair configuration** and restart CS2. The repair enables the `player_weapons` field needed for the estimates.
 
-The estimate requires exactly one new local kill and the same, uniquely active knife in consecutive trusted snapshots no more than six seconds apart. Missing weapon data, a weapon switch, spectator data, grouped kill updates, or an interrupted source do not produce a candidate. These conservative checks can miss real knife kills.
+The estimate requires exactly one new local kill and the same uniquely active knife or Zeus in consecutive trusted snapshots no more than six seconds apart. Missing weapon data, a weapon switch, spectator data, grouped kill updates, or an interrupted source can prevent the app from marking the highlight.
 
-GSI weapon state identifies what you are holding, not what caused the kill. A grenade that kills while you hold the knife can still produce a candidate. The label remains **Possible knife kill**, and no image recognition or game-process access is used.
+GSI provides the equipped weapon and the kill counter separately. A delayed grenade kill while you hold a knife or Zeus can also match the estimate.
 
 ## Managing highlights
 

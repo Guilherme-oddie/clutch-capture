@@ -44,6 +44,22 @@ function csKnife(kills, overrides = {}) {
 
 const knifeCandidates = (events) => events.filter((event) => event.type === 'knife-kill-candidate');
 
+function zeusWeapons(overrides = {}) {
+  return {
+    ...knifeWeapons('weapon_knife', { state: 'holstered' }),
+    weapon_1: { name: 'weapon_taser', type: 'Taser', state: 'active', ...overrides },
+  };
+}
+
+function csZeus(kills, overrides = {}) {
+  const snapshot = cs(kills);
+  return {
+    ...snapshot,
+    ...overrides,
+    player: { ...snapshot.player, weapons: zeusWeapons(), ...overrides.player },
+  };
+}
+
 test('Dota establishes a baseline, emits increasing tiers and deduplicates snapshots', () => {
   let time = 1000;
   const detector = new GameEventDetector({ game: 'dota2', now: () => time });
@@ -1230,6 +1246,75 @@ test('possible knife detection explicitly cannot rule out delayed grenade damage
   const [candidate] = knifeCandidates(events);
   assert.equal(candidate?.label, 'Possible knife kill');
   assert.notEqual(candidate?.label, 'Knife kill');
+});
+
+test('CS2 estimates Zeus kills without ammo data and keeps them separate from multikills', () => {
+  const detector = new GameEventDetector({ game: 'cs2' });
+  assert.deepEqual(detector.ingest(csZeus(0)), []);
+  const [candidate] = detector.ingest(csZeus(1));
+  assert.equal(candidate?.type, 'zeus-kill-candidate');
+  assert.equal(candidate.label, 'Possible Zeus kill');
+  assert.equal(candidate.game, 'cs2');
+  assert.equal(candidate.kills, 1);
+  assert.equal(candidate.sequenceId, undefined);
+  assert.equal(candidate.sequenceKind, undefined);
+  assert.equal(candidate.sequenceClosed, true);
+  assert.equal(candidate.waitForClose, false);
+  assert.deepEqual(detector.ingest(csZeus(1)), []);
+
+  const [double, second] = detector.ingest(csZeus(2));
+  assert.equal(double.type, 'double-kill');
+  assert.equal(double.sequenceKind, 'cs2-round');
+  assert.ok(double.sequenceId);
+  assert.equal(second.type, 'zeus-kill-candidate');
+  assert.notEqual(second.id, candidate.id);
+  assert.equal(second.sequenceId, undefined);
+  assert.deepEqual(
+    detector.ingest(csZeus(4)).map((event) => event.type),
+    ['ultra-kill'],
+    'a batched kill increment cannot attribute a Zeus kill',
+  );
+});
+
+test('CS2 requires the same uniquely active Zeus both before and after a new kill', () => {
+  const unsupported = [
+    undefined,
+    zeusWeapons({ state: 'holstered' }),
+    zeusWeapons({ name: 'weapon_zeus' }),
+    { ...zeusWeapons(), ...knifeWeapons() },
+    knifeWeapons(),
+    { weapon_2: zeusWeapons().weapon_1 },
+  ];
+  for (const weapons of unsupported) {
+    const detector = new GameEventDetector({ game: 'cs2' });
+    assert.deepEqual(detector.ingest(csZeus(0)), []);
+    assert.deepEqual(detector.ingest(csZeus(1, { player: { weapons } })), []);
+    assert.deepEqual(
+      detector.ingest(csZeus(2)).map((event) => event.type),
+      ['double-kill'],
+    );
+  }
+});
+
+test('CS2 Zeus evidence expires and does not carry across stale, spectator or new-round snapshots', () => {
+  const newRound = { map: { name: 'de_dust2', round: 3, phase: 'live' } };
+  for (const disruption of [
+    csZeus(0, { provider: { appid: 730, steamid: LOCAL, timestamp: 9 } }),
+    csZeus(0, { player: { steamid: OTHER } }),
+    csZeus(0, newRound),
+  ]) {
+    const detector = new GameEventDetector({ game: 'cs2' });
+    detector.ingest(csZeus(0));
+    assert.deepEqual(detector.ingest(disruption), []);
+    assert.deepEqual(detector.ingest(csZeus(1)), []);
+  }
+  let time = 1000;
+  const detector = new GameEventDetector({ game: 'cs2', now: () => time });
+  detector.ingest(csZeus(0));
+  time += 6001;
+  assert.deepEqual(detector.ingest(csZeus(1)), []);
+  const fresh = detector.ingest(csZeus(2, newRound));
+  assert.deepEqual(fresh, [], 'entering a new round cannot attribute its baseline');
 });
 
 test('Dota weapon-like payloads do not enable CS2 knife detection', () => {

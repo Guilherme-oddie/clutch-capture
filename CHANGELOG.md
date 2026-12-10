@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.3
+
+- Save standalone **Possible Zeus kill** highlights in CS2. The same kill can also contribute to a Double, Triple, 4K, or Ace in the round.
+- If an older CS2 integration lacks weapon data, the warning now applies to both knife and Zeus highlights.
+
+See [1.4.3 release notes](docs/releases/v1.4.3.md).
+
 ## 1.4.2
 
 - Use **Previous clip** and **Next clip** to move through saved highlights and gameplay recordings inside the player.

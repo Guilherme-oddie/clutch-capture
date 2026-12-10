@@ -6,7 +6,7 @@ Save gameplay and replay clips from a selected game window on Windows. **Other g
 
 ## Features
 
-- Automatic Dota 2 and CS2 multikills and CS2 **Possible knife kill** highlights through authenticated Game State Integration (GSI).
+- Automatic Dota 2 and CS2 multikills, plus CS2 **Possible knife kill** and **Possible Zeus kill** highlights through authenticated Game State Integration (GSI).
 - Replay buffer with **20 seconds before and 10 seconds after** each event by default.
 - Full gameplay recording with in-app playback and highlight marking during the session.
 - A 10-second capture test and an in-app player for saved highlights.
@@ -34,7 +34,7 @@ The app is unsigned and updates are manual. Uninstalling preserves settings and 
 
 Video comes from the selected source. **Other games** uses manual start and manual highlights. For automatic event highlights in **Dota 2** or **CS2**, set up GSI and start capture. [Integration setup](docs/user-guide.md#first-time-setup)
 
-After upgrading from **1.0.0**, repair the CS2 integration and restart the game to enable [knife-kill estimates](docs/user-guide.md#cs2-knife-candidates).
+After upgrading from **1.0.0**, repair the CS2 integration and restart the game to enable [knife and Zeus highlights](docs/user-guide.md#cs2-knife-candidates).
 
 ## Background capture
 
