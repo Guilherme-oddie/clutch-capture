@@ -292,6 +292,7 @@ function publicState() {
             ['ready', 'outdated', 'unreadable'].includes(installation.configStatus) &&
             installation.found,
           matches: installation.configured,
+          missingWeaponData: installation.missingWeaponData,
           restartRequired: Boolean(
             installation.installedAt &&
             (!gsi.lastAcceptedAt || gsi.lastAcceptedAt < installation.installedAt),

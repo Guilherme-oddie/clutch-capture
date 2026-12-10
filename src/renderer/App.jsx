@@ -125,10 +125,13 @@ function dateLabel(value) {
   });
 }
 
-function findNextClipId(remainingIds, clips) {
-  if (!remainingIds?.length) return null;
+function adjacentClipIds(selection, clips) {
+  if (!selection?.orderedIds?.length) return {};
   const availableIds = new Set(clips.map((clip) => clip.id));
-  return remainingIds.find((id) => availableIds.has(id)) ?? null;
+  const playbackOrder = selection.orderedIds.filter((id) => availableIds.has(id));
+  const index = playbackOrder.indexOf(selection.id);
+  if (index < 0) return {};
+  return { previousClipId: playbackOrder[index - 1], nextClipId: playbackOrder[index + 1] };
 }
 
 function ClipCard({
@@ -1104,7 +1107,7 @@ export default function App({ controller }) {
     playerKind === 'test'
       ? playerSelection.id === testClipId && { id: testClipId, label: 'Test capture' }
       : playableLibrary.find((clip) => clip.id === playerSelection?.id);
-  const nextClipId = findNextClipId(playerSelection?.remainingIds, playableLibrary);
+  const { previousClipId, nextClipId } = adjacentClipIds(playerSelection, playableLibrary);
   const pendingDeleteIds = new Set(deletingClipIds);
   if (deletingClipId) pendingDeleteIds.add(deletingClipId);
   const libraryBusy = clipsRefreshing || pendingDeleteIds.size > 0;
@@ -1151,8 +1154,7 @@ export default function App({ controller }) {
   }, [page]);
 
   function openClip(id, kind, orderedIds) {
-    const index = orderedIds.indexOf(id);
-    setPlayerSelection({ id, kind, remainingIds: index >= 0 ? orderedIds.slice(index + 1) : [] });
+    setPlayerSelection({ id, kind, orderedIds });
   }
 
   function openRecentClip(id) {
@@ -1173,16 +1175,10 @@ export default function App({ controller }) {
     );
   }
 
-  function openNextClip() {
-    setPlayerSelection((selection) => {
-      if (selection !== playerSelection || !nextClipId) return selection;
-      const nextIndex = selection.remainingIds.indexOf(nextClipId);
-      return {
-        ...selection,
-        id: nextClipId,
-        remainingIds: selection.remainingIds.slice(nextIndex + 1),
-      };
-    });
+  function navigateToClip(id) {
+    setPlayerSelection((selection) =>
+      selection === playerSelection ? { ...selection, id } : selection,
+    );
   }
 
   function openSetup() {
@@ -2179,7 +2175,8 @@ export default function App({ controller }) {
           getPlaybackUrl={actions.getClipPlaybackUrl}
           openExternally={playerKind === 'test' ? null : actions.openClipExternally}
           revealClip={playerKind === 'test' ? null : actions.revealClip}
-          onNext={nextClipId ? openNextClip : null}
+          onPrevious={previousClipId ? () => navigateToClip(previousClipId) : null}
+          onNext={nextClipId ? () => navigateToClip(nextClipId) : null}
           onClose={() => setPlayerSelection(null)}
         />
       )}

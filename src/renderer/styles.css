@@ -2177,7 +2177,16 @@ h2 {
   justify-content: flex-end;
   gap: 8px;
 }
-.clip-player-buttons > .button[aria-disabled='true'] {
+.clip-player-navigation {
+  display: flex;
+  min-width: 0;
+  gap: 8px;
+}
+.clip-player-navigation > .button {
+  min-width: 0;
+  white-space: normal;
+}
+.clip-player-buttons .button[aria-disabled='true'] {
   cursor: not-allowed;
   opacity: 0.4;
 }

@@ -239,8 +239,10 @@ test('a pre-knife CS2 integration needs repair before weapon candidates can be d
   const outdated = await inspectGameInstallation('cs2', options);
   assert.equal(outdated.configStatus, 'outdated');
   assert.equal(outdated.configured, false);
+  assert.equal(outdated.missingWeaponData, true);
   const repaired = await installGameIntegration('cs2', TOKEN, options);
   assert.equal(repaired.configStatus, 'ready');
+  assert.equal(repaired.missingWeaponData, false);
   assert.equal(repaired.requiresRestart, true);
   assert.match(await fs.readFile(repaired.configFile, 'utf8'), /"player_weapons" "1"/);
   assert.equal(JSON.stringify(repaired).includes(TOKEN), false);

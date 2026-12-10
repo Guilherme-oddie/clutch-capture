@@ -41,6 +41,22 @@ test('a recent authenticated packet, local counter and recording confirm automat
   assert.match(result.detail, /next multikill/);
 });
 
+test('a healthy CS2 kill counter cannot hide a configuration missing weapon data', () => {
+  const state = ready({ game: 'cs2' });
+  state.integrationConfiguration.matches = false;
+  state.integrationConfiguration.missingWeaponData = true;
+  const result = describeIntegrationStatus(state, NOW);
+  assert.equal(result.code, 'cs2-weapon-data-missing');
+  assert.equal(result.tone, 'warning');
+  assert.equal(result.steps[0].state, 'error');
+  assert.ok(result.steps.slice(1, 4).every((step) => step.state === 'ok'));
+  assert.match(result.detail, /Repair configuration and restart CS2/);
+
+  state.integrationConfiguration.matches = true;
+  state.integrationConfiguration.missingWeaponData = false;
+  assert.equal(describeIntegrationStatus(state, NOW).code, 'automatic-ready');
+});
+
 test('a saved configuration or stale connected flag cannot hide missing authenticated data', () => {
   for (const lastAcceptedAt of [null, undefined, NOW - 30_001, Infinity, NOW + 3000]) {
     const state = ready();

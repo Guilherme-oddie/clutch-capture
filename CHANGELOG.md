@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.2
+
+- Use **Previous clip** and **Next clip** to move through saved highlights and gameplay recordings inside the player.
+- The CS2 integration panel warns when an older configuration lacks weapon data for **Possible knife kill** highlights. Choose **Repair configuration** and restart CS2 to enable it.
+
+See [1.4.2 release notes](docs/releases/v1.4.2.md).
+
 ## 1.4.1
 
 - Use **Next clip** to move through saved highlights or gameplay recordings without closing the player.

@@ -289,8 +289,10 @@ async function configStatus(game, found, token, fs) {
     const hash = (value) => createHash('sha256').update(value).digest();
     if (!timingSafeEqual(hash(token), hash(suppliedToken)) || actual.uri !== expected.uri)
       return 'outdated';
-    if (!Object.keys(expected.data).every((key) => actual.data?.[key] === '1')) return 'outdated';
-    return 'ready';
+    const missingFields = Object.keys(expected.data).filter((key) => actual.data?.[key] !== '1');
+    if (game === 'cs2' && missingFields.length === 1 && missingFields[0] === 'player_weapons')
+      return 'missing-weapon-data';
+    return missingFields.length ? 'outdated' : 'ready';
   } catch (error) {
     if (error.code === 'ENOENT') return 'missing';
     if (error instanceof TypeError) return 'outdated';
@@ -374,7 +376,14 @@ export async function inspectGameInstallation(game, options = {}) {
   };
   if (!found) return { ...base, source: null, configStatus: 'not-found', configured: false };
   const status = await configStatus(game, found, deps.token, deps.fs);
-  return { ...base, ...found, configStatus: status, configured: status === 'ready' };
+  const missingWeaponData = status === 'missing-weapon-data';
+  return {
+    ...base,
+    ...found,
+    configStatus: missingWeaponData ? 'outdated' : status,
+    configured: status === 'ready',
+    missingWeaponData,
+  };
 }
 
 /** Install only Clutch's local GSI config inside a verified selected game installation. */

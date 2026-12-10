@@ -107,6 +107,10 @@ export function describeIntegrationStatus(state = {}, now = Date.now()) {
   const missingGame = configuration.gameFound === false;
   const missingConfig = configuration.installed === false;
   const mismatchedConfig = configuration.installed === true && configuration.matches === false;
+  const missingWeaponData = game === 'cs2' && mismatchedConfig && configuration.missingWeaponData;
+  const mismatchDetail = missingWeaponData
+    ? 'The installed configuration is missing weapon data. Choose Repair configuration and restart CS2.'
+    : 'The installed file differs from the current configuration. Configure the game again.';
   const configError = !missingGame && !missingConfig && (mismatchedConfig || launchOptionMissing);
   const steps = [
     {
@@ -118,7 +122,7 @@ export function describeIntegrationStatus(state = {}, now = Date.now()) {
         : missingConfig
           ? 'The configuration is not installed yet. Configure the game to receive events.'
           : mismatchedConfig
-            ? 'The installed file differs from the current configuration. Configure the game again.'
+            ? mismatchDetail
             : launchOptionMissing
               ? 'Enable -gamestateintegration in the Dota 2 launch options and restart the game.'
               : configuration.restartRequired && !transportReady
@@ -215,6 +219,11 @@ export function describeIntegrationStatus(state = {}, now = Date.now()) {
     tone = 'error';
     label = 'Integration not confirmed';
     detail = steps[1].detail;
+  } else if (missingWeaponData && !saveFailed && !triggerFailed && !queueFull) {
+    code = 'cs2-weapon-data-missing';
+    tone = 'warning';
+    label = 'CS2 knife highlights unavailable';
+    detail = steps[0].detail;
   } else if (!recentPacket) {
     code = lastPacketAt === null ? 'waiting-handshake' : 'signal-lost';
     tone = 'warning';
