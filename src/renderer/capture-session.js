@@ -54,6 +54,7 @@ export function createCaptureSession(api) {
   function setPreviewEnabled(enabled) {
     previewEnabled = Boolean(enabled);
     if (active) {
+      active.pipeline?.setAudioMeteringEnabled(previewEnabled);
       if (previewEnabled) enablePreview(active);
       else releasePreview(active);
     }
@@ -87,7 +88,7 @@ export function createCaptureSession(api) {
         await releaseInputs(session);
         await session.queue;
         await session.engineStartPromise?.catch(() => {});
-        await api.stopCapture();
+        await api.stopCapture({ releaseWorker: session.exportTiming === 'after-capture' });
       } catch (error) {
         lastError = error?.message || String(error);
       } finally {
@@ -158,6 +159,7 @@ export function createCaptureSession(api) {
       pendingBytes: 0,
       stopping: false,
       recording: false,
+      exportTiming: config.exportTiming,
       sawEngineRecording: false,
       preparing: new AbortController(),
     };
@@ -247,12 +249,14 @@ export function createCaptureSession(api) {
         cameraStream: session.camera,
         systemAudioStream: session.systemAudioSource?.stream,
         settings: config,
+        audioMeteringEnabled: previewEnabled,
       });
       if (active !== session || session.stopping) {
         await pipeline.stop();
         assertActive();
       }
       session.pipeline = pipeline;
+      pipeline.setAudioMeteringEnabled(previewEnabled);
       session.videoInfo = pipeline.stream.getVideoTracks()[0]?.getSettings() || null;
       const hasAudio = pipeline.stream.getAudioTracks().length > 0;
       let compatibility =

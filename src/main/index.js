@@ -29,9 +29,10 @@ import {
 import { GameEventDetector } from '../core/game-events.js';
 import { createGsiServer } from './gsi-server.js';
 import { CaptureEngine } from './capture-engine.js';
+import { createCaptureFinalizer } from './capture-finalizer.js';
 import { createHighlightErrorReporter } from './highlight-errors.js';
 import { inspectGameInstallation, installGameIntegration } from './game-installation.js';
-import { listGameSources, listAllGameSources } from './game-sources.js';
+import { createGameSourceCatalog } from './game-sources.js';
 import { createAutoCapture } from './auto-capture.js';
 import { createLoginStartup, BACKGROUND_ARGUMENT } from './login-startup.js';
 import { createClipLibrary } from './clip-library.js';
@@ -107,6 +108,23 @@ let integrationOperations = 0;
 let gameConfigurationMutation = false;
 const systemAudioCapture = createSystemAudioCapture();
 const uiStatePublisher = createUiStatePublisher();
+const gameSourceCatalog = createGameSourceCatalog(desktopCapturer);
+const captureFinalizer = createCaptureFinalizer({
+  stopAudio: () => systemAudioCapture.stop(),
+  stopEngine: () => engine?.stop(),
+  waitForInputClosed: () => engine?.waitForInputClosed(),
+  onSettled: () => {
+    selectedSource = null;
+    stopBlocker();
+    updateState();
+    const worker = captureHost?.getWindow();
+    // Never await host.stop() inside the worker's own stop IPC handler.
+    queueMicrotask(() => {
+      if (captureHost?.getWindow() === worker) void captureHost?.stop().catch(reportError);
+    });
+  },
+  onError: reportError,
+});
 
 function automaticState(game, patch = {}) {
   const value = { ...automaticHighlights.get(game), ...patch };
@@ -263,11 +281,7 @@ async function endCapture() {
       await captureHost?.stop();
     } finally {
       try {
-        try {
-          await systemAudioCapture.stop();
-        } finally {
-          await engine.stop();
-        }
+        await captureFinalizer.stop();
       } finally {
         selectedSource = null;
         stopBlocker();
@@ -532,7 +546,7 @@ function handleCapture(channel, callback) {
 async function gameSources() {
   if (backgroundSmoke)
     return backgroundSmokeSources.filter((source) => source.game === settings.game);
-  return listGameSources(desktopCapturer, settings.game);
+  return gameSourceCatalog.forGame(settings.game);
 }
 function stopBlocker() {
   if (blocker !== null && powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker);
@@ -856,18 +870,11 @@ function installHandlers() {
       throw new Error('Invalid capture chunk.');
     await engine.writeChunk(data);
   });
-  handleCapture('capture:stop', async () => {
-    try {
-      try {
-        await systemAudioCapture.stop();
-      } finally {
-        await engine.stop();
-      }
-    } finally {
-      selectedSource = null;
-      stopBlocker();
-      updateState();
-    }
+  handleCapture('capture:stop', async (options = {}) => {
+    const releaseWorker =
+      options?.releaseWorker === true && engine.getStatus().exportTiming === 'after-capture';
+    // Deferred conversion remains owned by main; input release is already complete.
+    await captureFinalizer.stop({ releaseWorker });
     return publicState();
   });
   handle('capture:trigger', manualHighlight);
@@ -1061,7 +1068,7 @@ async function startGsi() {
         updateState();
       },
       onPayload: (payload) => {
-        autoCapture?.wake();
+        autoCapture?.hint();
         const detected = detectors.get(game).ingest(payload);
         for (const event of detected) {
           events = [event, ...events].slice(0, 50);
@@ -1128,8 +1135,7 @@ app
     await startGsi();
     if (!smoke || backgroundSmoke) {
       autoCapture = createAutoCapture({
-        listSources: () =>
-          backgroundSmoke ? backgroundSmokeSources : listAllGameSources(desktopCapturer),
+        listSources: () => (backgroundSmoke ? backgroundSmokeSources : gameSourceCatalog.all()),
         getState: () => {
           const recording = Boolean(engine.getStatus().recording);
           return {

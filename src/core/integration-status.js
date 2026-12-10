@@ -186,7 +186,9 @@ export function describeIntegrationStatus(state = {}, now = Date.now()) {
           : queueFull
             ? 'The last multikill was not queued because the queue was full. Capture continues; new requests will be accepted when space becomes available.'
             : pendingCount > 0
-              ? `${pendingCount} highlight${pendingCount > 1 ? 's' : ''} waiting for the sequence to end, the post-event window or export.`
+              ? state.exportTiming === 'after-capture' && recording
+                ? `${pendingCount} highlight${pendingCount > 1 ? 's' : ''} queued. Stop capture to finish and save the videos.`
+                : `${pendingCount} highlight${pendingCount > 1 ? 's' : ''} waiting for the sequence to end, the post-event window or export.`
               : savedForCapture
                 ? 'An automatic highlight from this capture is saved in the library.'
                 : eventForCapture
@@ -246,7 +248,7 @@ export function describeIntegrationStatus(state = {}, now = Date.now()) {
   } else if (pendingCount > 0) {
     code = 'highlight-pending';
     tone = 'success';
-    label = 'Preparing highlight';
+    label = state.exportTiming === 'after-capture' ? 'Highlights queued' : 'Preparing highlight';
     detail = steps[4].detail;
   } else if (bufferSeconds < preSeconds) {
     code = 'buffering';

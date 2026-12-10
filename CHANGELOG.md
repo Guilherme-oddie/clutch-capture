@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.2
+
+- Share concurrent dashboard/automatic window enumeration and check for games every 15 seconds while idle. Keep three-second recording-presence checks, manual pause semantics, and bounded startup retries.
+- Suspend audio-meter analysis with the inactive dashboard while keeping the recorded audio mix connected.
+- Add opt-in **After capture stops** highlight export. Queue up to 12 requests, retain their required source intervals, and finalize videos sequentially on stop. Live export remains the default.
+- Release capture inputs and the worker independently of deferred conversion, while the main process waits for all queued exports before shutdown completes.
+
 ## 1.0.1
 
 - Save standalone **Possible knife kill** CS2 highlights from a fresh local kill increase while the same knife is active in consecutive trusted GSI snapshots. This is an estimate, not confirmation of the killing weapon; delayed grenade damage can also match.

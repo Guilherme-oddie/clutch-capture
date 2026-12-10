@@ -18,6 +18,7 @@ test('bounds buffer durations and ignores arbitrary settings', () => {
     videoResolution: '1080p',
     gameExecutablePaths: { dota2: '', cs2: '' },
     videoEncoder: 'auto',
+    exportTiming: 'live',
     preSeconds: 60,
     postSeconds: 5,
     micEnabled: false,
@@ -37,6 +38,22 @@ test('bounds buffer durations and ignores arbitrary settings', () => {
     webcamSize: 22,
     webcamMirror: true,
   });
+});
+
+test('deferred exports are an explicit opt-in and preserve recording quality settings', () => {
+  assert.equal(normalizeSettings().exportTiming, 'live');
+  for (const exportTiming of [undefined, null, '', 'later', true, {}, []]) {
+    assert.equal(normalizeSettings({ exportTiming }).exportTiming, 'live');
+  }
+  const saved = normalizeSettings({
+    exportTiming: 'after-capture',
+    fps: 60,
+    videoResolution: '1080p',
+  });
+  assert.equal(saved.exportTiming, 'after-capture');
+  assert.equal(saved.fps, 60);
+  assert.equal(saved.videoResolution, '1080p');
+  assert.deepEqual(normalizeSettings(JSON.parse(JSON.stringify(saved))), saved);
 });
 
 test('Windows startup and automatic capture are independent, explicit opt-ins', () => {

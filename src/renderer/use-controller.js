@@ -572,6 +572,7 @@ export function useController() {
       setFps: (fps) => saveSettings({ fps }),
       setVideoResolution: (videoResolution) => saveSettings({ videoResolution }),
       setVideoEncoder: (videoEncoder) => saveSettings({ videoEncoder }),
+      setExportTiming: (exportTiming) => saveSettings({ exportTiming }),
       setPreviewEnabled: (enabled) => bridge?.setCapturePreviewEnabled(Boolean(enabled)),
       setWebcamEnabled: async (webcamEnabled) => {
         if (!webcamEnabled) stopCameraPreview();

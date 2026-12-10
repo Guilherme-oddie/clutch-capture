@@ -178,7 +178,12 @@ test('segment lists accept closed timestamps and reject paths outside the record
 
 test('inactive engines reject chunks and triggers and validate durations before starting', async () => {
   const engine = new CaptureEngine({ ffmpegPath, clipsDir: os.tmpdir(), tempDir: os.tmpdir() });
-  assert.deepEqual(engine.getStatus(), { recording: false, bufferSeconds: 0, pendingCount: 0 });
+  assert.deepEqual(engine.getStatus(), {
+    recording: false,
+    bufferSeconds: 0,
+    pendingCount: 0,
+    deferredCount: 0,
+  });
   assert.throws(() => engine.trigger(), /Start recording/);
   await assert.rejects(engine.writeChunk(new Uint8Array([1])), /not accepting/);
   await assert.rejects(engine.start({ preSeconds: -1 }), /between 0 and 120/);
@@ -245,7 +250,12 @@ test('stop during an unresolved encoder probe cancels startup before any encoder
     resolveProbe({ available: false, reason: 'Synthetic driver result' });
     await Promise.all([selection, stopping, rejected]);
     assert.equal(engine.isBusy(), false);
-    assert.deepEqual(engine.getStatus(), { recording: false, bufferSeconds: 0, pendingCount: 0 });
+    assert.deepEqual(engine.getStatus(), {
+      recording: false,
+      bufferSeconds: 0,
+      pendingCount: 0,
+      deferredCount: 0,
+    });
     assert.deepEqual(errors, [], 'an intentional cancellation is not an encoder error');
     assert.deepEqual(await readdir(path.join(root, 'buffer')), []);
     // A new attempt reaches spawn/ENOENT, rather than a stale startup lock.
@@ -792,6 +802,7 @@ for (const withAudio of [false, true]) {
           recording: false,
           bufferSeconds: 0,
           pendingCount: 0,
+          deferredCount: 0,
         });
         await assert.rejects(engine.writeChunk(new Uint8Array([1])), /not accepting/);
       } finally {

@@ -16,6 +16,9 @@
 - [x] English interface, messages, documentation, and contributor guidance.
 - [x] Tray operation, independent opt-in Windows startup and automatic game-window capture, and pause/resume controls.
 - [x] A per-user NSIS installer, portable directory ZIP, and checksummed release workflow gated on a validated main version change.
+- [x] Shared in-flight window discovery, 15-second idle scans, bounded retries, and three-second recording-presence checks.
+- [x] Suspend audio-meter analysis with the inactive dashboard without interrupting the recorded mix.
+- [x] Optional deferred highlight export with bounded requests, selective retention and main-owned finalization after capture stops.
 
 ## Evidence collected
 

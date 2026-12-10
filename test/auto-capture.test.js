@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAutoCapture } from '../src/main/auto-capture.js';
+import { createGameSourceCatalog } from '../src/main/game-sources.js';
 
 const CS = { game: 'cs2', id: 'window:cs2:0', name: 'Counter-Strike 2' };
 const DOTA = { game: 'dota2', id: 'window:dota:0', name: 'Dota 2' };
@@ -163,7 +164,7 @@ test('an existing recording keeps its game and source while other windows appear
   assert.equal(h.controller.getStatus().game, 'dota2');
 });
 
-test('discovery stays serialized across timers and frequent GSI wakes', async (t) => {
+test('slow discovery stays serialized and GSI hints cannot queue another native request', async (t) => {
   const gate = deferred();
   let active = 0,
     maximum = 0,
@@ -181,26 +182,93 @@ test('discovery stays serialized across timers and frequent GSI wakes', async (t
   });
   const pending = h.controller.start();
   await settle();
-  for (let i = 0; i < 100; i++) h.controller.wake();
+  for (let i = 0; i < 100; i++) h.controller.hint();
   await h.clock.advance(15_000);
   assert.equal(calls, 1);
   gate.resolve([]);
   await pending;
   await h.clock.advance(0);
   assert.equal(maximum, 1);
-  assert.equal(calls, 2, 'one deferred hint may revisit after a slow discovery');
+  assert.equal(calls, 1, 'GSI hints cannot queue a back-to-back query after a slow discovery');
+  await h.clock.advance(15_000);
+  assert.equal(calls, 2);
   assert.equal(h.clock.timerCount(), 1);
 });
 
-test('GSI wakes are throttled instead of enumerating at the packet rate', async (t) => {
+test('idle discovery makes four queries per minute despite frequent GSI hints', async (t) => {
   const h = harness(t);
   await h.controller.start();
-  for (let i = 0; i < 100; i++) {
-    h.controller.wake();
-    await h.clock.advance(10);
+  for (let i = 0; i < 599; i++) {
+    h.controller.hint();
+    await h.clock.advance(100);
   }
-  assert.equal(h.lists.length, 2);
-  assert.deepEqual(h.lists, [0, 1000]);
+  await h.clock.advance(99);
+  assert.deepEqual(h.lists, [0, 15_000, 30_000, 45_000]);
+});
+
+test('a newly discovered window starts immediately once, then uses three-second presence checks', async (t) => {
+  const h = harness(t);
+  await h.controller.start();
+  h.setSources([CS]);
+  await h.clock.advance(14_999);
+  assert.equal(h.starts.length, 0);
+  await h.clock.advance(1);
+  assert.deepEqual(h.starts, [{ game: 'cs2', sourceId: CS.id, at: 15_000 }]);
+  h.setSources([CS, DOTA]);
+  await h.clock.advance(9000);
+  assert.equal(h.starts.length, 1, 'a valid recording never restarts for another open game');
+  assert.deepEqual(h.lists, [0, 15_000, 18_000, 21_000, 24_000]);
+});
+
+test('shared dashboard refreshes cannot create stale or duplicate absence observations', async (t) => {
+  const gate = deferred();
+  let calls = 0;
+  let sources = [{ id: CS.id, name: CS.name }];
+  const catalog = createGameSourceCatalog({
+    getSources: () => {
+      calls++;
+      return calls === 1 ? gate.promise : sources;
+    },
+  });
+  const h = harness(t, { listSources: () => catalog.all() });
+  const dashboard = catalog.forGame('cs2');
+  const automatic = h.controller.start();
+  await settle();
+  assert.equal(calls, 1, 'concurrent UI and automatic requests share native work');
+  gate.resolve(sources);
+  await Promise.all([dashboard, automatic]);
+  assert.equal(h.starts.length, 1);
+  sources = [];
+  assert.deepEqual(await catalog.forGame('cs2'), [], 'manual refresh reads the closed window');
+  assert.equal(h.stops.length, 0, 'a UI snapshot alone cannot count as automatic absence');
+  await h.clock.advance(3000);
+  assert.equal(h.stops.length, 0, 'the first automatic observation starts the grace period');
+  await h.clock.advance(2999);
+  assert.equal(h.stops.length, 0);
+  await h.clock.advance(1);
+  assert.deepEqual(h.stops, [6000]);
+  assert.equal(calls, 4, 'each later observation reads current native data');
+});
+
+test('explicit wake bursts cannot bypass the startup retry delay or limited budget', async (t) => {
+  const h = harness(t, {
+    sources: [CS],
+    start: () => {
+      throw new Error('Encoder unavailable');
+    },
+  });
+  await h.controller.start();
+  for (let i = 0; i < 600; i++) {
+    h.controller.wake();
+    h.controller.hint();
+    await h.clock.advance(100);
+  }
+  assert.deepEqual(
+    h.starts.map((value) => value.at),
+    [0, 15_000, 45_000],
+  );
+  assert.equal(h.controller.getStatus().phase, 'error');
+  assert.deepEqual(h.errors, ['Encoder unavailable']);
 });
 
 test('GSI traffic does not accelerate regular presence checks during recording or pause', async (t) => {
@@ -212,7 +280,7 @@ test('GSI traffic does not accelerate regular presence checks during recording o
       Object.assign(h.state, { recording: false, sourceId: '' });
     }
     for (let i = 0; i < 600; i++) {
-      h.controller.wake();
+      h.controller.hint();
       await h.clock.advance(10);
     }
     assert.deepEqual(h.lists, [0, 3000, 6000]);
@@ -282,7 +350,7 @@ test('a manual stop stays paused for that window until it disappears and reopens
   await h.clock.advance(3000);
   assert.equal(h.controller.getStatus().paused, false);
   h.setSources([CS]);
-  await h.clock.advance(3000);
+  await h.clock.advance(15_000);
   assert.equal(h.starts.length, 2);
 });
 
@@ -357,7 +425,7 @@ test('a recording without a known source ID is never stopped from guessed absenc
   assert.equal(h.starts.length, 0);
 });
 
-test('start failures use bounded exponential retries and deduplicated error notifications', async (t) => {
+test('start failures wait at least fifteen seconds with bounded exponential retries', async (t) => {
   const h = harness(t, {
     sources: [CS],
     start: () => {
@@ -365,10 +433,10 @@ test('start failures use bounded exponential retries and deduplicated error noti
     },
   });
   await h.controller.start();
-  await h.clock.advance(30_000);
+  await h.clock.advance(60_000);
   assert.deepEqual(
     h.starts.map((value) => value.at),
-    [0, 3000, 9000],
+    [0, 15_000, 45_000],
   );
   assert.deepEqual(h.errors, ['Camera unavailable']);
   assert.equal(h.controller.getStatus().phase, 'error');
@@ -381,7 +449,7 @@ test('successful starts that immediately die consume the same bounded source bud
   await h.clock.advance(60_000);
   assert.deepEqual(
     h.starts.map((value) => value.at),
-    [0, 3000, 9000],
+    [0, 15_000, 45_000],
   );
   assert.equal(h.controller.getStatus().phase, 'error');
   assert.equal(h.errors.length, 1);
@@ -392,7 +460,7 @@ test('recordings that end between scans cannot restart forever after successful 
   await h.controller.start();
   for (let i = 0; i < 3; i++) {
     Object.assign(h.state, { recording: false, sourceId: '' });
-    await h.clock.advance(12_000);
+    await h.clock.advance(30_000);
   }
   assert.equal(h.starts.length, 3);
   assert.equal(h.controller.getStatus().phase, 'error');
@@ -424,16 +492,16 @@ test('only confirmed disappearance resets a failed source budget', async (t) => 
     policy: { maxAttempts: 2 },
   });
   await h.controller.start();
-  await h.clock.advance(3000);
+  await h.clock.advance(15_000);
   h.setSources([]);
-  await h.clock.advance(3000);
+  await h.clock.advance(15_000);
   h.setSources([CS]);
-  await h.clock.advance(3000);
+  await h.clock.advance(15_000);
   assert.equal(h.starts.length, 2, 'one absent snapshot cannot grant another retry');
   h.setSources([]);
-  await h.clock.advance(6000);
+  await h.clock.advance(30_000);
   h.setSources([CS]);
-  await h.clock.advance(3000);
+  await h.clock.advance(15_000);
   assert.equal(h.starts.length, 3);
 });
 
@@ -444,7 +512,8 @@ test('disabling and re-enabling clears the old manual pause and retry budget', a
   Object.assign(h.state, { recording: false, sourceId: '', enabled: false });
   await h.clock.advance(3000);
   h.state.enabled = true;
-  await h.clock.advance(3000);
+  h.controller.wake();
+  await h.clock.advance(1000);
   assert.equal(h.starts.length, 2);
   assert.equal(h.controller.getStatus().paused, false);
 });
@@ -524,7 +593,7 @@ test('a pending stop prevents overlapping scans and never starts another game be
   assert.equal(h.starts.length, 1);
   gate.resolve();
   await settle();
-  await h.clock.advance(3000);
+  await h.clock.advance(15_000);
   assert.equal(h.starts.length, 2);
   assert.equal(h.starts[1].game, 'dota2');
 });

@@ -85,6 +85,19 @@ test('buffering permits short clips while a marked clip explains its pending wor
   assert.match(pending.detail, /2 highlights.*post-event window/);
 });
 
+test('deferred highlights tell the user to stop capture instead of claiming a live export', () => {
+  const pending = describeIntegrationStatus(
+    ready({ pendingCount: 3, exportTiming: 'after-capture' }),
+    NOW,
+  );
+  assert.equal(pending.code, 'highlight-pending');
+  assert.equal(pending.label, 'Highlights queued');
+  assert.match(pending.detail, /3 highlights queued.*Stop capture/);
+  const step = pending.steps.find((entry) => entry.id === 'highlights');
+  assert.equal(step.state, 'waiting');
+  assert.equal(step.detail, pending.detail);
+});
+
 test('queue rejection and trigger failures remain visible without leaking raw errors', () => {
   for (const [lastTriggerStatus, expectedCode, tone] of [
     ['queue-full', 'highlight-queue-full', 'warning'],

@@ -8,19 +8,47 @@ export async function createRecordingStream({
   cameraStream,
   systemAudioStream,
   settings,
+  audioMeteringEnabled = true,
 }) {
   let compositor;
   let context;
   let destination;
   let meterTimer;
   let stopped = false;
+  let meteringEnabled = false;
   const nodes = [];
   const meters = [];
   const sampleMeters = () => {
-    if (stopped) return;
+    if (stopped || !meteringEnabled) return;
     for (const meter of meters) {
       meter.analyser.getFloatTimeDomainData(meter.data);
       for (const sample of meter.data) meter.peak = Math.max(meter.peak, Math.abs(sample));
+    }
+  };
+  const setAudioMeteringEnabled = (enabled) => {
+    if (stopped) return;
+    const next = enabled === true;
+    if (next === meteringEnabled) return;
+    meteringEnabled = next;
+    clearInterval(meterTimer);
+    meterTimer = undefined;
+    for (const meter of meters) {
+      meter.peak = 0;
+      if (next) {
+        if (!meter.analyser) {
+          meter.analyser = context.createAnalyser();
+          meter.analyser.fftSize = 2048;
+          meter.data = new Float32Array(meter.analyser.fftSize);
+          nodes.push(meter.analyser);
+        }
+        meter.gain.connect(meter.analyser);
+      } else {
+        meter.gain.disconnect(meter.analyser);
+      }
+    }
+    if (next && meters.length) {
+      sampleMeters();
+      meterTimer = setInterval(sampleMeters, 40);
     }
   };
   try {
@@ -99,24 +127,24 @@ export async function createRecordingStream({
         gain.gain.value = Number.isFinite(input.volume)
           ? Math.max(0, Math.min(100, input.volume)) / 100
           : 0.8;
-        const analyser = context.createAnalyser();
-        analyser.fftSize = 2048;
-        source.connect(gain).connect(analyser).connect(compressor);
+        // Meter analysis is a removable branch, never part of the recorded mix.
+        source.connect(gain).connect(compressor);
         meters.push({
           key: input.key,
-          analyser,
-          data: new Float32Array(analyser.fftSize),
+          gain,
+          analyser: null,
+          data: null,
           peak: 0,
         });
-        nodes.push(source, gain, analyser);
+        nodes.push(source, gain);
       }
       stream.addTrack(destination.stream.getAudioTracks()[0]);
       // Cover the interval between UI reads without publishing React state at audio cadence.
-      sampleMeters();
-      meterTimer = setInterval(sampleMeters, 40);
+      setAudioMeteringEnabled(audioMeteringEnabled);
     }
     return {
       stream,
+      setAudioMeteringEnabled,
       getStats() {
         const audio = {};
         if (!stopped) {
