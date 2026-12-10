@@ -48,6 +48,7 @@ test('a healthy CS2 kill counter cannot hide a configuration missing weapon data
   const result = describeIntegrationStatus(state, NOW);
   assert.equal(result.code, 'cs2-weapon-data-missing');
   assert.equal(result.tone, 'warning');
+  assert.match(result.label, /knife and Zeus/);
   assert.equal(result.steps[0].state, 'error');
   assert.ok(result.steps.slice(1, 4).every((step) => step.state === 'ok'));
   assert.match(result.detail, /Repair configuration and restart CS2/);
@@ -55,6 +56,17 @@ test('a healthy CS2 kill counter cannot hide a configuration missing weapon data
   state.integrationConfiguration.matches = true;
   state.integrationConfiguration.missingWeaponData = false;
   assert.equal(describeIntegrationStatus(state, NOW).code, 'automatic-ready');
+});
+
+test('the latest Zeus event keeps its candidate label in integration diagnostics', () => {
+  const result = describeIntegrationStatus(
+    ready({
+      game: 'cs2',
+      automaticHighlights: { lastEventAt: NOW - 50, label: 'Possible Zeus kill' },
+    }),
+    NOW,
+  );
+  assert.equal(result.lastEvent.label, 'Possible Zeus kill');
 });
 
 test('a saved configuration or stale connected flag cannot hide missing authenticated data', () => {

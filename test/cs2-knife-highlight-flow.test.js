@@ -12,7 +12,10 @@ import { CaptureEngine } from '../src/main/capture-engine.js';
 
 const ffmpeg = createRequire(import.meta.url)('ffmpeg-static');
 const START = 1_700_000_000_000;
-const CANDIDATE = 'knife-kill-candidate';
+const KNIFE_CANDIDATE = 'knife-kill-candidate';
+const ZEUS_CANDIDATE = 'zeus-kill-candidate';
+const KNIFE = { name: 'weapon_knife', type: 'Knife', state: 'active' };
+const ZEUS = { name: 'weapon_taser', type: 'Taser', state: 'active' };
 
 function run(args, cwd) {
   return new Promise((resolve, reject) => {
@@ -96,7 +99,7 @@ async function inspectClip(clip, root) {
 }
 
 test(
-  'authenticated possible knife kills save independent MP4s without replacing the round Double',
+  'authenticated knife and Zeus candidates save independent MP4s alongside the round Double',
   { timeout: 45_000 },
   async (t) => {
     const temporaryRoot = path.resolve(os.tmpdir());
@@ -169,7 +172,7 @@ test(
     const post = async (
       seconds,
       kills,
-      { phase = 'live', rawRound = 2, suppliedToken = token } = {},
+      { phase = 'live', rawRound = 2, suppliedToken = token, weapon = KNIFE } = {},
     ) => {
       now = START + Math.round(seconds * 1000);
       const response = await fetch(`http://127.0.0.1:${address.port}/gsi`, {
@@ -184,7 +187,7 @@ test(
             steamid: '76561198000000001',
             activity: 'playing',
             state: { round_kills: kills, health: 100 },
-            weapons: { weapon_0: { name: 'weapon_knife', type: 'Knife', state: 'active' } },
+            weapons: { weapon_0: weapon },
           },
         }),
       });
@@ -206,7 +209,7 @@ test(
     await post(3, 1);
     assert.deepEqual(
       events.map((event) => event.type),
-      [CANDIDATE],
+      [KNIFE_CANDIDATE],
     );
     assert.equal(events[0].label, 'Possible knife kill');
     assert.equal(events[0].kills, 1);
@@ -225,16 +228,17 @@ test(
     const originalMetadataPath = original.path.replace(/\.mp4$/, '.json');
     const originalMetadata = await readFile(originalMetadataPath);
 
-    await post(8, 2);
+    await post(7.9, 1, { weapon: ZEUS });
+    await post(8, 2, { weapon: ZEUS });
     assert.deepEqual(
       events.map((event) => event.type),
-      [CANDIDATE, 'double-kill', CANDIDATE],
+      [KNIFE_CANDIDATE, 'double-kill', ZEUS_CANDIDATE],
     );
     const doubleEvent = events[1];
     assert.equal(doubleEvent.sequenceKind, 'cs2-round');
     assert.ok(doubleEvent.sequenceId);
-    await post(8.1, 2);
-    assert.equal(events.length, 3, 'The second knife snapshot is also deduplicated.');
+    await post(8.1, 2, { weapon: ZEUS });
+    assert.equal(events.length, 3, 'A repeated Zeus snapshot is also deduplicated.');
     await post(8.2, 2, { phase: 'over', rawRound: 3 });
     assert.equal(closures.length, 1);
     assert.equal(closures[0].reason, 'round-ended');
@@ -242,11 +246,18 @@ test(
     await saved(3);
     assert.equal(new Set(clips.map((clip) => clip.id)).size, 3);
     assert.equal(new Set(clips.map((clip) => clip.path)).size, 3);
-    const candidates = clips.filter((clip) => clip.label === 'Possible knife kill');
-    assert.equal(candidates.length, 2);
+    const candidates = clips.filter((clip) => !clip.sequenceKind);
+    assert.deepEqual(
+      new Set(candidates.map((clip) => clip.label)),
+      new Set(['Possible knife kill', 'Possible Zeus kill']),
+    );
     assert.deepEqual(
       new Set(candidates.map((clip) => clip.id)),
-      new Set(events.filter((event) => event.type === CANDIDATE).map((event) => event.id)),
+      new Set(
+        events
+          .filter((event) => [KNIFE_CANDIDATE, ZEUS_CANDIDATE].includes(event.type))
+          .map((event) => event.id),
+      ),
     );
     for (const candidate of candidates) {
       for (const field of ['sequenceId', 'sequenceKind', 'kills', 'closureReason'])

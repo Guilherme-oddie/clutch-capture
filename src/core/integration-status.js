@@ -7,6 +7,7 @@ const EVENT_LABELS = Object.freeze({
   'ultra-kill': 'Ultra kill',
   rampage: 'Rampage',
   ace: 'Ace',
+  'zeus-kill-candidate': 'Possible Zeus kill',
   manual: 'Manual highlight',
 });
 
@@ -222,7 +223,7 @@ export function describeIntegrationStatus(state = {}, now = Date.now()) {
   } else if (missingWeaponData && !saveFailed && !triggerFailed && !queueFull) {
     code = 'cs2-weapon-data-missing';
     tone = 'warning';
-    label = 'CS2 knife highlights unavailable';
+    label = 'CS2 knife and Zeus highlights unavailable';
     detail = steps[0].detail;
   } else if (!recentPacket) {
     code = lastPacketAt === null ? 'waiting-handshake' : 'signal-lost';
