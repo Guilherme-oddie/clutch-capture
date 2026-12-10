@@ -35,7 +35,7 @@ import { CaptureEngine } from './capture-engine.js';
 import { createCaptureFinalizer } from './capture-finalizer.js';
 import { createHighlightErrorReporter } from './highlight-errors.js';
 import { inspectGameInstallation, installGameIntegration } from './game-installation.js';
-import { createGameSourceCatalog } from './game-sources.js';
+import { createGameSourceCatalog, isScreenSourceId } from './game-sources.js';
 import { createAutoCapture } from './auto-capture.js';
 import { createLoginStartup, BACKGROUND_ARGUMENT } from './login-startup.js';
 import { createClipLibrary } from './clip-library.js';
@@ -79,6 +79,7 @@ if (smoke) app.setPath('userData', path.join(os.tmpdir(), `clutch-smoke-${random
 let mainWindow, overlayWindow, engine, clipsDir, settingsFile, authToken;
 let settings = { ...DEFAULT_SETTINGS };
 let selectedSource = null;
+let requestedSourceId = null;
 let clips = [];
 let clipLibrary;
 let clipPlayback;
@@ -521,6 +522,8 @@ function assertCanStartCapture(sourceId, automaticGame) {
   if (captureStarting || captureStopping || engine.isBusy() || captureHost.getPhase() !== 'idle')
     throw new Error('A capture is already active or shutting down.');
   if (typeof sourceId !== 'string' || !sourceId.trim()) throw new Error('Select the game window.');
+  if (isScreenSourceId(sourceId) && (settings.game !== 'other' || automaticGame))
+    throw new Error('Screen capture is available only in Other games.');
   if (automaticGame && (!isAutomaticCaptureEnabled(settings) || autoCaptureStatus.paused))
     throw new Error('Automatic capture is paused.');
 }
@@ -532,6 +535,7 @@ async function beginCapture({ sourceId } = {}, automaticGame = null, { testSpec,
   const request = gameplay ? { spec: null, startedAt: null } : null;
   if (request) gameplayCapture = request;
   captureStarting = true;
+  requestedSourceId = sourceId;
   const preparationGeneration = captureGeneration;
   captureDiagnostics = null;
   updateState();
@@ -568,6 +572,7 @@ async function beginCapture({ sourceId } = {}, automaticGame = null, { testSpec,
     }
     throw error;
   } finally {
+    requestedSourceId = null;
     captureStarting = false;
     updateState();
   }
@@ -582,6 +587,26 @@ function persistSettings() {
   persistenceTail = operation.catch(() => {});
   return operation;
 }
+
+async function confirmLibraryTrash(selected, { multiple }, itemLabel) {
+  const item = itemLabel.toLowerCase();
+  const count = selected.length;
+  const confirmation = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    title: `Delete ${item}${multiple ? 's' : ''}`,
+    message: multiple
+      ? `Move ${count} selected ${item}${count === 1 ? '' : 's'} to the Recycle Bin?`
+      : `Move “${selected[0].label || itemLabel}” to the Recycle Bin?`,
+    detail:
+      'The videos and their metadata will be removed from the library. You can restore them from the Windows Recycle Bin.',
+    buttons: ['Cancel', 'Move to Recycle Bin'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  });
+  return confirmation.response === 1;
+}
+
 async function loadSettings() {
   await mkdir(app.getPath('userData'), { recursive: true });
   settingsFile = path.join(app.getPath('userData'), 'settings.json');
@@ -606,23 +631,7 @@ async function loadSettings() {
       if (engine) updateState();
     },
     trashItem: (file) => shell.trashItem(file),
-    confirmDelete: async (selected, { multiple }) => {
-      const count = selected.length;
-      const confirmation = await dialog.showMessageBox(mainWindow, {
-        type: 'warning',
-        title: multiple ? 'Delete highlights' : 'Delete highlight',
-        message: multiple
-          ? `Move ${count} selected ${count === 1 ? 'highlight' : 'highlights'} to the Recycle Bin?`
-          : `Move “${selected[0].label || 'Highlight'}” to the Recycle Bin?`,
-        detail:
-          'The videos and their metadata will be removed from the library. You can restore them from the Windows Recycle Bin.',
-        buttons: ['Cancel', 'Move to Recycle Bin'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
-      });
-      return confirmation.response === 1;
-    },
+    confirmDelete: (selected, options) => confirmLibraryTrash(selected, options, 'Highlight'),
   });
   await clipLibrary.refresh();
 }
@@ -657,13 +666,22 @@ function handleCapture(channel, callback) {
     return callback(...args);
   });
 }
-async function gameSources() {
+function captureSourceType(id) {
+  return isScreenSourceId(id) ? 'screen' : 'window';
+}
+async function gameSources(sourceType = 'window') {
+  if (sourceType !== 'window' && sourceType !== 'screen')
+    throw new Error('Invalid capture source type.');
+  if (sourceType === 'screen' && settings.game !== 'other')
+    throw new Error('Screen capture is available only in Other games.');
   if (backgroundSmoke) {
-    return settings.game === 'other'
-      ? backgroundSmokeSources
-      : backgroundSmokeSources.filter((source) => source.game === settings.game);
+    return backgroundSmokeSources.filter(
+      (source) =>
+        captureSourceType(source.id) === sourceType &&
+        (settings.game === 'other' || source.game === settings.game),
+    );
   }
-  return gameSourceCatalog.forGame(settings.game);
+  return gameSourceCatalog.forGame(settings.game, sourceType);
 }
 function stopBlocker() {
   if (blocker !== null && powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker);
@@ -801,8 +819,8 @@ function installHandlers() {
       gameInstallations.set(game, installation);
     }),
   );
-  handle('capture:sources', async () =>
-    (await gameSources()).map((source) => ({
+  handle('capture:sources', async (sourceType = 'window') =>
+    (await gameSources(sourceType)).map((source) => ({
       id: source.id,
       name: source.name.slice(0, 200),
     })),
@@ -811,6 +829,8 @@ function installHandlers() {
   handle('clips:delete', (id) => clipLibrary.deleteOne(id));
   handle('clips:delete-many', (ids) => clipLibrary.deleteMany(ids));
   handle('clips:refresh', () => clipLibrary.refresh());
+  handle('recordings:delete', (id) => gameplayRecordings.deleteOne(id));
+  handle('recordings:delete-many', (ids) => gameplayRecordings.deleteMany(ids));
   handle('recordings:refresh', async () => {
     await gameplayRecordings.refresh();
     return publicState();
@@ -955,13 +975,21 @@ function installHandlers() {
   handleCapture('audio:ack', (metadata) => systemAudioCapture.ack(metadata));
   handleCapture('capture:prepare', async (id) => {
     if (engine.getStatus().recording) throw new Error('A capture is already active.');
+    if ((!smoke || backgroundSmoke) && id !== requestedSourceId)
+      throw new Error('Capture can open only the selected source.');
     const generation = captureGeneration;
-    const sources = workerSmoke && id === 'synthetic-dota' ? [{ id }] : await gameSources();
+    const sourceType = captureSourceType(id);
+    const sources =
+      workerSmoke && id === 'synthetic-dota' ? [{ id }] : await gameSources(sourceType);
     if (generation !== captureGeneration) throw new Error('Capture preparation was cancelled.');
     const source = sources.find((item) => item.id === id);
     if (!source) {
       selectedSource = null;
-      throw new Error('Open the game and select its window again.');
+      throw new Error(
+        sourceType === 'screen'
+          ? 'Connect the display and select its screen again.'
+          : 'Open the game and select its window again.',
+      );
     }
     // Probe before the worker opens media sources or starts producing encoded chunks.
     await engine.prepareEncoder({ videoEncoder: settings.videoEncoder });
@@ -974,10 +1002,15 @@ function installHandlers() {
     if (!selectedSource) throw new Error('Select the game window.');
     const generation = captureGeneration;
     const source = selectedSource;
-    const sources = workerSmoke ? [source] : await gameSources();
+    const sourceType = captureSourceType(source.id);
+    const sources = workerSmoke ? [source] : await gameSources(sourceType);
     if (generation !== captureGeneration) throw new Error('Capture preparation was cancelled.');
     if (!sources.some((item) => item.id === source.id))
-      throw new Error('The game window was closed.');
+      throw new Error(
+        sourceType === 'screen'
+          ? 'The selected screen was disconnected.'
+          : 'The game window was closed.',
+      );
     const recordingFormat = options.recordingFormat || 'webm-vp8';
     if (!['webm-vp8', 'mp4-h264'].includes(recordingFormat))
       throw new Error('Invalid capture format.');
@@ -1166,30 +1199,37 @@ async function createWindows() {
   overlayWindow.setAlwaysOnTop(true, 'screen-saver');
   overlayWindow.setIgnoreMouseEvents(true, { forward: true });
   secureWindow(overlayWindow);
-  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
+  const canUseMedia = (contents, permission, details) => {
+    if (!contents || details?.isMainFrame === false) return false;
+    const worker = contents === captureHost.getWindow()?.webContents;
+    const dashboard = contents === mainWindow.webContents;
+    if (permission === 'media') return worker || dashboard;
     return (
-      (contents === mainWindow.webContents || contents === captureHost.getWindow()?.webContents) &&
-      details?.isMainFrame !== false &&
-      (permission === 'media' || (permission === 'display-capture' && selectedSource !== null))
+      permission === 'display-capture' &&
+      (worker || (smoke && dashboard)) &&
+      Boolean(selectedSource)
     );
-  });
-  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-    const allowed =
-      (contents === mainWindow.webContents || contents === captureHost.getWindow()?.webContents) &&
-      details.isMainFrame !== false &&
-      (permission === 'media' || (permission === 'display-capture' && selectedSource !== null));
-    callback(allowed);
-  });
+  };
+  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+    canUseMedia(contents, permission, details),
+  );
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(canUseMedia(contents, permission, details)),
+  );
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     try {
       const allowedFrame =
-        request.frame === captureHost.getWindow()?.webContents.mainFrame ||
-        (smoke && request.frame === mainWindow.webContents.mainFrame);
+        request.frame &&
+        (request.frame === captureHost.getWindow()?.webContents.mainFrame ||
+          (smoke && request.frame === mainWindow.webContents.mainFrame));
       if (!allowedFrame || !selectedSource) return callback({});
       const generation = captureGeneration;
       const sourceId = selectedSource.id;
-      const source = (await gameSources()).find((item) => item.id === sourceId);
-      if (!source || generation !== captureGeneration) return callback({});
+      const source = (await gameSources(captureSourceType(sourceId))).find(
+        (item) => item.id === sourceId,
+      );
+      if (!source || generation !== captureGeneration || selectedSource?.id !== sourceId)
+        return callback({});
       callback({
         video: source,
         ...(settings.systemAudioEnabled && !settings.systemAudioDeviceKey && request.audioRequested
@@ -1277,6 +1317,9 @@ app
         recordings = next;
         if (engine) updateState();
       },
+      trashItem: (file) => shell.trashItem(file),
+      confirmDelete: (selected, options) =>
+        confirmLibraryTrash(selected, options, 'Gameplay recording'),
     });
     await gameplayRecordings
       .refresh()
@@ -1360,7 +1403,10 @@ app
     await startGsi();
     if (!smoke || backgroundSmoke) {
       autoCapture = createAutoCapture({
-        listSources: () => (backgroundSmoke ? backgroundSmokeSources : gameSourceCatalog.all()),
+        listSources: () =>
+          backgroundSmoke
+            ? backgroundSmokeSources.filter((source) => !isScreenSourceId(source.id))
+            : gameSourceCatalog.all(),
         getState: () => {
           const testing = quickCapture.isActive();
           const recording = !testing && !gameplayCapture && Boolean(engine.getStatus().recording);

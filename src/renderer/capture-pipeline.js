@@ -53,7 +53,7 @@ export async function createRecordingStream({
   };
   try {
     if (!displayStream?.getVideoTracks().some((track) => track.readyState === 'live')) {
-      throw new Error('The game window has no active image. Select the window again.');
+      throw new Error('The selected source has no active image. Select it again.');
     }
     if (settings.webcamEnabled) {
       if (!cameraStream?.getVideoTracks().some((track) => track.readyState === 'live')) {

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 
 const MEDIA_URL = 'clutch-clip://media';
-const VIDEO_NAME = /^(?:highlight|recording)-[a-f0-9-]{36}\.mp4$/i;
+const VIDEO_NAME = /^(?:highlight-[a-f0-9-]{36}|recording-[a-f0-9-]{36}(?:\.partial)?)\.mp4$/i;
 
 function mediaId(url) {
   try {

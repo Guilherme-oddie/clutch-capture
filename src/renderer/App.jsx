@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  AppWindow,
   ArrowDownToLine,
   ArrowUpRight,
   AudioLines,
@@ -41,13 +42,13 @@ import { describeGameDetection } from './gsi-status.js';
 import { IntegrationStatus } from './IntegrationStatus.jsx';
 import { INTEGRATION_TIMEOUT_MS } from '../core/integration-status.js';
 import { isIntegratedGame } from '../core/settings.js';
-import { INITIAL_QUICK_CAPTURE, isQuickCaptureActive } from './use-controller.js';
+import { INITIAL_QUICK_CAPTURE, isQuickCaptureActive, isScreenSource } from './use-controller.js';
 
 const gameNames = { dota2: 'Dota 2', cs2: 'Counter-Strike 2', other: 'Other games' };
 const pageNames = {
   capture: 'Overview',
+  recordings: 'Gameplays',
   library: 'My highlights',
-  recordings: 'Recordings',
   settings: 'Settings',
 };
 const gameFolders = {
@@ -126,6 +127,7 @@ function dateLabel(value) {
 
 function ClipCard({
   clip,
+  kind = 'highlight',
   onOpen,
   onDelete,
   deleting = false,
@@ -138,6 +140,8 @@ function ClipCard({
       ? clip.gameTitle.trim().slice(0, 200)
       : '';
   const gameLabel = windowTitle || gameNames[clip.game] || 'Game';
+  const itemName = kind === 'recording' ? 'gameplay recording' : 'highlight';
+  const itemLabel = clip.label ? `${itemName} ${clip.label}` : itemName;
   return (
     <article
       className={`clip-card ${selected ? 'is-selected' : ''}`}
@@ -151,7 +155,7 @@ function ClipCard({
             checked={selected}
             disabled={disabled}
             onChange={() => onSelect(clip.id)}
-            aria-label={`Select highlight ${clip.label || 'Highlight'} from ${dateLabel(clip.createdAt)}`}
+            aria-label={`Select ${itemLabel} from ${dateLabel(clip.createdAt)}`}
           />
           <span>{selected ? 'Selected' : 'Select'}</span>
         </label>
@@ -170,7 +174,9 @@ function ClipCard({
           <span className="clip-duration">{formatTime(clip.durationSeconds)}</span>
         </div>
         <div className="clip-details">
-          <strong>{clip.label || 'Highlight'}</strong>
+          <strong>
+            {clip.label || (kind === 'recording' ? 'Gameplay recording' : 'Highlight')}
+          </strong>
           <ChevronRight size={16} />
           <span title={gameLabel}>
             {gameLabel} · {dateLabel(clip.createdAt)}
@@ -183,7 +189,7 @@ function ClipCard({
           className="clip-delete"
           disabled={disabled || deleting}
           onClick={() => onDelete(clip.id)}
-          aria-label={`Delete highlight ${clip.label || 'Highlight'}`}
+          aria-label={`Delete ${itemLabel}`}
         >
           {deleting ? <LoaderCircle size={13} className="spin" /> : <Trash2 size={13} />}
           {deleting ? 'Deleting…' : 'Delete'}
@@ -193,40 +199,146 @@ function ClipCard({
   );
 }
 
-function RecordingsLibrary({ recordings, refreshing, onRefresh, onOpen, onGoToCapture }) {
+function useLibrarySelection(clips) {
+  const [selection, setSelection] = useState([]);
+  useEffect(() => {
+    const available = new Set(clips.map((clip) => clip.id));
+    setSelection((previous) => {
+      const remaining = previous.filter((id) => available.has(id));
+      return remaining.length === previous.length ? previous : remaining;
+    });
+  }, [clips]);
+  return [selection, setSelection];
+}
+
+function MediaLibrary({
+  kind,
+  clips,
+  refreshing,
+  pendingDeleteIds,
+  selection,
+  setSelection,
+  onRefresh,
+  onDelete,
+  onDeleteMany,
+  onOpen,
+  onGoToCapture,
+}) {
+  const gameplay = kind === 'recording';
+  const busy = refreshing || pendingDeleteIds.size > 0;
+  const availableIds = new Set(clips.map((clip) => clip.id));
+  const selectedIds = selection.filter((id) => availableIds.has(id));
+  const selectedIdSet = new Set(selectedIds);
+  const refreshLabel = gameplay ? 'Refresh recordings' : 'Refresh library';
+  const savedItem = gameplay ? 'recording' : 'moment';
+  const EmptyIcon = gameplay ? Video : Film;
+
+  function toggleSelection(id) {
+    if (busy || !availableIds.has(id)) return;
+    setSelection((previous) =>
+      previous.includes(id) ? previous.filter((value) => value !== id) : [...previous, id],
+    );
+  }
+
   return (
     <section
       className="library-panel panel"
-      aria-label="Saved gameplay recordings"
-      aria-busy={refreshing}
+      aria-label={gameplay ? 'Saved gameplay recordings' : 'Saved highlights'}
+      aria-busy={busy}
     >
       <div className="section-heading">
-        <p>
-          {recordings.length} {recordings.length === 1 ? 'saved recording' : 'saved recordings'}
-        </p>
-        <button
-          className="button library-refresh-button"
-          disabled={refreshing || !onRefresh}
-          onClick={onRefresh}
-          aria-label="Refresh recordings"
-        >
-          <RefreshCw size={14} className={refreshing ? 'spin' : ''} />
-          {refreshing ? 'Refreshing…' : 'Refresh recordings'}
-        </button>
-      </div>
-      {recordings.length ? (
-        <div className="clips-grid">
-          {recordings.map((recording) => (
-            <ClipCard key={recording.id} clip={recording} onOpen={onOpen} disabled={refreshing} />
-          ))}
+        <div>
+          {!gameplay && <h2>Library</h2>}
+          <p>
+            {clips.length} saved {savedItem}
+            {clips.length === 1 ? '' : 's'}
+            {gameplay ? '' : ' on your computer'}
+          </p>
         </div>
+        <div className="library-heading-actions">
+          {!gameplay && <span className="section-badge">All games</span>}
+          <button
+            className="button library-refresh-button"
+            disabled={busy || !onRefresh}
+            onClick={onRefresh}
+            aria-label={refreshLabel}
+            title="Check the videos saved in the folder"
+          >
+            <RefreshCw size={14} className={refreshing ? 'spin' : ''} />
+            {refreshing ? 'Refreshing…' : refreshLabel}
+          </button>
+        </div>
+      </div>
+      {clips.length ? (
+        <>
+          <div
+            className="library-selection-bar"
+            role="group"
+            aria-label={gameplay ? 'Gameplay recording selection' : 'Highlight selection'}
+          >
+            <div className="library-selection-actions">
+              <button
+                className="text-button"
+                disabled={busy || selectedIds.length === clips.length}
+                onClick={() => setSelection(clips.map((clip) => clip.id))}
+              >
+                Select all
+              </button>
+              <button
+                className="text-button"
+                disabled={busy || !selectedIds.length}
+                onClick={() => setSelection([])}
+              >
+                Clear selection
+              </button>
+            </div>
+            <span className="library-selection-count" role="status">
+              {selectedIds.length} selected
+            </span>
+            <button
+              className="button library-delete-selected"
+              disabled={busy || !selectedIds.length || !onDeleteMany}
+              onClick={() => onDeleteMany(selectedIds)}
+            >
+              {pendingDeleteIds.size ? (
+                <LoaderCircle size={14} className="spin" />
+              ) : (
+                <Trash2 size={14} />
+              )}
+              Delete selected ({selectedIds.length})
+            </button>
+          </div>
+          <div className="clips-grid">
+            {clips.map((clip) => (
+              <ClipCard
+                key={clip.id}
+                clip={clip}
+                kind={kind}
+                onOpen={onOpen}
+                onDelete={onDelete}
+                deleting={pendingDeleteIds.has(clip.id)}
+                disabled={busy}
+                selected={selectedIdSet.has(clip.id)}
+                onSelect={toggleSelection}
+              />
+            ))}
+          </div>
+        </>
       ) : (
         <div className="library-empty">
           <span className="empty-icon">
-            <Video size={32} />
+            <EmptyIcon size={32} />
           </span>
-          <h3>No gameplay recordings yet</h3>
-          <p>Choose Record gameplay in Overview to save a full session.</p>
+          <h3>{gameplay ? 'No gameplay recordings yet' : 'Your collection starts with a play'}</h3>
+          {gameplay ? (
+            <p>Choose Record gameplay in Overview to save a full session.</p>
+          ) : (
+            <p>
+              Start capture and save your first highlight.
+              <br />
+              Your videos will appear here, ready to watch.
+            </p>
+          )}
           <button className="button primary" onClick={onGoToCapture}>
             <Video size={17} /> Go to capture
           </button>
@@ -240,6 +352,7 @@ function QuickCaptureControls({
   test,
   disabled,
   hasSource,
+  sourceLabel,
   recording,
   cancelling,
   onStart,
@@ -253,12 +366,12 @@ function QuickCaptureControls({
       ? 'Stop capture before running a quick test.'
       : hasSource
         ? `Record a ${durationSeconds}-second sample with your current capture settings.`
-        : 'Select a game window to run a quick capture test.',
-    starting: 'Preparing the selected game window…',
+        : `Select a ${sourceLabel} to run a quick capture test.`,
+    starting: `Preparing the selected ${sourceLabel}…`,
     recording: 'Recording the test clip…',
     finishing: 'Preparing the test video…',
     ready: 'Preview the test clip here. Test clips stay outside your highlights.',
-    error: error || 'The test could not finish. Select the game window and try again.',
+    error: error || `The test could not finish. Select the ${sourceLabel} and try again.`,
   };
 
   return (
@@ -922,8 +1035,10 @@ export default function App({ controller }) {
     recordings = [],
     recordingsRefreshing = false,
     recordingsFolder = '',
+    deletingRecordingIds = [],
     quickCapture = INITIAL_QUICK_CAPTURE,
     quickCaptureCancelling = false,
+    sourceType = 'window',
     sourceId = '',
     sources = [],
     sourcesBusy = false,
@@ -951,7 +1066,8 @@ export default function App({ controller }) {
   } = state;
   const [page, setPage] = useState('capture');
   const [showSetup, setShowSetup] = useState(false);
-  const [selectedClipIds, setSelectedClipIds] = useState([]);
+  const [selectedClipIds, setSelectedClipIds] = useLibrarySelection(clips);
+  const [selectedRecordingIds, setSelectedRecordingIds] = useLibrarySelection(recordings);
   const [playerSelection, setPlayerSelection] = useState(null);
   const quickCaptureActive = isQuickCaptureActive(quickCapture);
   const recording = captureRecording && !quickCaptureActive;
@@ -959,10 +1075,19 @@ export default function App({ controller }) {
   const recordingTest = quickCapture.phase === 'recording';
   const busy = captureBusy || quickCaptureActive || quickCaptureCancelling;
   const gameplayFinishing = gameplayRecording && gameplayStartedAt !== null && busy;
-  const canStartCapture = Boolean(
-    sourceId && !sourcesBusy && !state.settingsBusy && !state.integrationBusy,
+  const screenMode = game === 'other' && sourceType === 'screen';
+  const sourceLabel = screenMode ? 'monitor' : 'game window';
+  const selectedSource = sources.find((source) => source.id === sourceId);
+  const hasSelectedSource = Boolean(
+    sourceId && isScreenSource(sourceId) === screenMode && (!screenMode || selectedSource),
   );
+  const canStartCapture = Boolean(
+    hasSelectedSource && !sourcesBusy && !state.settingsBusy && !state.integrationBusy,
+  );
+  const sourceSettingsLocked = hasCapture || busy || state.settingsBusy || state.integrationBusy;
+  const refreshSourceLabel = screenMode ? 'Refresh monitors' : 'Refresh windows';
   const showCaptureSettings = page === 'capture' || page === 'settings';
+  const recordingsPage = page === 'recordings';
   const captureSettingsState =
     quickCaptureActive || quickCaptureCancelling ? { ...state, recording, busy } : state;
   const testClipId = quickCapture.phase === 'ready' ? quickCapture.clipId : null;
@@ -972,14 +1097,10 @@ export default function App({ controller }) {
     playerKind === 'test'
       ? playerSelection.id === testClipId && { id: testClipId, label: 'Test capture' }
       : playableLibrary.find((clip) => clip.id === playerSelection?.id);
-  const clipIds = new Set(clips.map((clip) => clip.id));
-  const selectedIds = selectedClipIds.filter((id) => clipIds.has(id));
-  const selectedIdSet = new Set(selectedIds);
   const pendingDeleteIds = new Set(deletingClipIds);
   if (deletingClipId) pendingDeleteIds.add(deletingClipId);
   const libraryBusy = clipsRefreshing || pendingDeleteIds.size > 0;
   const integratedGame = isIntegratedGame(game);
-  const selectedSource = sources.find((source) => source.id === sourceId);
   const currentClips = clips.filter((clip) => clip.game === game);
   const currentEvents = events.filter((event) => event.game === game);
   const gameDetection = describeGameDetection(gsi, recording);
@@ -1020,21 +1141,6 @@ export default function App({ controller }) {
       void actions.setPreviewEnabled?.(false);
     };
   }, [page]);
-
-  useEffect(() => {
-    const availableIds = new Set(clips.map((clip) => clip.id));
-    setSelectedClipIds((selected) => {
-      const remaining = selected.filter((id) => availableIds.has(id));
-      return remaining.length === selected.length ? selected : remaining;
-    });
-  }, [clips]);
-
-  function toggleClipSelection(id) {
-    if (libraryBusy || !clipIds.has(id)) return;
-    setSelectedClipIds((selected) =>
-      selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id],
-    );
-  }
 
   function openClip(id) {
     setPlayerSelection({ id, kind: 'highlight' });
@@ -1127,16 +1233,16 @@ export default function App({ controller }) {
           <button className={page === 'capture' ? 'active' : ''} onClick={() => setPage('capture')}>
             <LayoutDashboard size={19} /> Overview <span className="nav-active-dot" />
           </button>
-          <button className={page === 'library' ? 'active' : ''} onClick={() => setPage('library')}>
-            <Film size={19} /> My highlights <span className="nav-count">{clips.length}</span>
-          </button>
           <button
             className={page === 'recordings' ? 'active' : ''}
             onClick={() => setPage('recordings')}
             aria-current={page === 'recordings' ? 'page' : undefined}
-            title="Recordings"
+            title="Gameplays"
           >
-            <Video size={19} /> Recordings
+            <Video size={19} /> Gameplays <span className="nav-count">{recordings.length}</span>
+          </button>
+          <button className={page === 'library' ? 'active' : ''} onClick={() => setPage('library')}>
+            <Film size={19} /> My highlights <span className="nav-count">{clips.length}</span>
           </button>
           <button
             className={page === 'settings' ? 'active' : ''}
@@ -1212,7 +1318,7 @@ export default function App({ controller }) {
                   </>
                 ) : page === 'recordings' ? (
                   <>
-                    Recordings<span>.</span>
+                    Gameplays<span>.</span>
                   </>
                 ) : (
                   <>
@@ -1275,109 +1381,22 @@ export default function App({ controller }) {
             </div>
           )}
 
-          {page === 'recordings' ? (
-            <RecordingsLibrary
-              recordings={recordings}
-              refreshing={recordingsRefreshing}
-              onRefresh={actions.refreshRecordings}
-              onOpen={(id) => setPlayerSelection({ id, kind: 'recording' })}
+          {recordingsPage || page === 'library' ? (
+            <MediaLibrary
+              kind={recordingsPage ? 'recording' : 'highlight'}
+              clips={recordingsPage ? recordings : clips}
+              refreshing={recordingsPage ? recordingsRefreshing : clipsRefreshing}
+              pendingDeleteIds={recordingsPage ? new Set(deletingRecordingIds) : pendingDeleteIds}
+              selection={recordingsPage ? selectedRecordingIds : selectedClipIds}
+              setSelection={recordingsPage ? setSelectedRecordingIds : setSelectedClipIds}
+              onRefresh={recordingsPage ? actions.refreshRecordings : actions.refreshClips}
+              onDelete={recordingsPage ? actions.deleteRecording : actions.deleteClip}
+              onDeleteMany={recordingsPage ? actions.deleteRecordings : actions.deleteClips}
+              onOpen={
+                recordingsPage ? (id) => setPlayerSelection({ id, kind: 'recording' }) : openClip
+              }
               onGoToCapture={() => setPage('capture')}
             />
-          ) : page === 'library' ? (
-            <section className="library-panel panel" aria-busy={libraryBusy}>
-              <div className="section-heading">
-                <div>
-                  <h2>Library</h2>
-                  <p>
-                    {clips.length} {clips.length === 1 ? 'saved moment' : 'saved moments'} on your
-                    computer
-                  </p>
-                </div>
-                <div className="library-heading-actions">
-                  <span className="section-badge">All games</span>
-                  <button
-                    className="button library-refresh-button"
-                    disabled={libraryBusy || !actions.refreshClips}
-                    onClick={actions.refreshClips}
-                    aria-label="Refresh library"
-                    title="Check the videos saved in the folder"
-                  >
-                    <RefreshCw size={14} className={clipsRefreshing ? 'spin' : ''} />
-                    {clipsRefreshing ? 'Refreshing…' : 'Refresh library'}
-                  </button>
-                </div>
-              </div>
-              {clips.length ? (
-                <>
-                  <div
-                    className="library-selection-bar"
-                    role="group"
-                    aria-label="Highlight selection"
-                  >
-                    <div className="library-selection-actions">
-                      <button
-                        className="text-button"
-                        disabled={libraryBusy || selectedIds.length === clips.length}
-                        onClick={() => setSelectedClipIds(clips.map((clip) => clip.id))}
-                      >
-                        Select all
-                      </button>
-                      <button
-                        className="text-button"
-                        disabled={libraryBusy || !selectedIds.length}
-                        onClick={() => setSelectedClipIds([])}
-                      >
-                        Clear selection
-                      </button>
-                    </div>
-                    <span className="library-selection-count" role="status">
-                      {selectedIds.length} {selectedIds.length === 1 ? 'selected' : 'selected'}
-                    </span>
-                    <button
-                      className="button library-delete-selected"
-                      disabled={libraryBusy || !selectedIds.length || !actions.deleteClips}
-                      onClick={() => actions.deleteClips(selectedIds)}
-                    >
-                      {pendingDeleteIds.size ? (
-                        <LoaderCircle size={14} className="spin" />
-                      ) : (
-                        <Trash2 size={14} />
-                      )}
-                      Delete selected ({selectedIds.length})
-                    </button>
-                  </div>
-                  <div className="clips-grid">
-                    {clips.map((clip) => (
-                      <ClipCard
-                        key={clip.id}
-                        clip={clip}
-                        onOpen={openClip}
-                        onDelete={actions.deleteClip}
-                        deleting={pendingDeleteIds.has(clip.id)}
-                        disabled={libraryBusy}
-                        selected={selectedIdSet.has(clip.id)}
-                        onSelect={toggleClipSelection}
-                      />
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <div className="library-empty">
-                  <span className="empty-icon">
-                    <Film size={32} />
-                  </span>
-                  <h3>Your collection starts with a play</h3>
-                  <p>
-                    Start capture and save your first highlight.
-                    <br />
-                    Your videos will appear here, ready to watch.
-                  </p>
-                  <button className="button primary" onClick={() => setPage('capture')}>
-                    <Video size={17} /> Go to capture
-                  </button>
-                </div>
-              )}
-            </section>
           ) : (
             <div className={`dashboard-grid ${page === 'settings' ? 'settings-layout' : ''}`}>
               <div className="main-column">
@@ -1433,8 +1452,8 @@ export default function App({ controller }) {
                               {quickCaptureActive
                                 ? 'Watch the test clip here when it is ready.'
                                 : recording
-                                  ? 'Your game is still being recorded. The preview is reduced to save resources.'
-                                  : 'Select your game window and start capture.'}
+                                  ? 'Capture continues while the preview is reduced to save resources.'
+                                  : `Select a ${sourceLabel} and start capture.`}
                             </p>
                           </div>
                         }
@@ -1449,8 +1468,11 @@ export default function App({ controller }) {
                           />
                           <span className="preview-source-name" title={selectedSource?.name}>
                             {recording || quickCaptureActive
-                              ? selectedSource?.name || 'Capturing game window'
-                              : 'Waiting for capture to start'}
+                              ? selectedSource?.name ||
+                                `Capturing ${isScreenSource(sourceId) ? 'monitor' : sourceLabel}`
+                              : screenMode && selectedSource
+                                ? selectedSource.name
+                                : 'Waiting for capture to start'}
                           </span>
                           <span className="preview-audio">
                             <AudioLines size={15} />
@@ -1571,13 +1593,14 @@ export default function App({ controller }) {
                       </div>
                       <QuickCaptureControls
                         test={quickCapture}
-                        hasSource={Boolean(sourceId)}
+                        hasSource={hasSelectedSource}
+                        sourceLabel={sourceLabel}
                         recording={recording}
                         cancelling={quickCaptureCancelling}
                         disabled={
                           !state.desktopReady ||
                           !actions.startQuickCapture ||
-                          !sourceId ||
+                          !hasSelectedSource ||
                           sourcesBusy ||
                           state.settingsBusy ||
                           state.integrationBusy ||
@@ -1782,16 +1805,55 @@ export default function App({ controller }) {
                     </div>
                   </div>
                   <div className="settings-group source-group">
+                    {game === 'other' && (
+                      <>
+                        <span id="capture-source-type" className="field-label">
+                          CAPTURE SOURCE
+                        </span>
+                        <div
+                          className="fps-picker source-type-picker"
+                          role="group"
+                          aria-labelledby="capture-source-type"
+                        >
+                          <button
+                            className={screenMode ? '' : 'selected'}
+                            aria-pressed={!screenMode}
+                            disabled={
+                              sourceSettingsLocked ||
+                              state.cameraPreviewActive ||
+                              state.cameraPreviewBusy ||
+                              !actions.selectSourceType
+                            }
+                            onClick={() => actions.selectSourceType('window')}
+                          >
+                            <AppWindow size={15} /> Window
+                          </button>
+                          <button
+                            className={screenMode ? 'selected' : ''}
+                            aria-pressed={screenMode}
+                            disabled={
+                              sourceSettingsLocked ||
+                              state.cameraPreviewActive ||
+                              state.cameraPreviewBusy ||
+                              !actions.selectSourceType
+                            }
+                            onClick={() => actions.selectSourceType('screen')}
+                          >
+                            <Monitor size={15} /> Screen
+                          </button>
+                        </div>
+                      </>
+                    )}
                     <div className="field-label-row">
                       <label className="field-label" htmlFor="game-source">
-                        GAME WINDOW
+                        {screenMode ? 'MONITOR' : 'GAME WINDOW'}
                       </label>
                       <button
                         className="text-button source-refresh-button"
-                        disabled={recording || busy || sourcesBusy || state.settingsBusy}
+                        disabled={sourceSettingsLocked || sourcesBusy}
                         onClick={actions.refreshSources}
-                        aria-label="Refresh windows"
-                        title="Refresh windows"
+                        aria-label={refreshSourceLabel}
+                        title={refreshSourceLabel}
                       >
                         <RefreshCw size={13} className={sourcesBusy ? 'spin' : ''} />
                         {sourcesBusy ? 'Searching…' : 'Refresh'}
@@ -1801,16 +1863,23 @@ export default function App({ controller }) {
                       <Monitor size={16} />
                       <select
                         id="game-source"
-                        disabled={recording || busy || sourcesBusy || state.settingsBusy}
-                        value={sourceId}
+                        disabled={sourceSettingsLocked || sourcesBusy}
+                        value={hasSelectedSource ? sourceId : ''}
+                        aria-describedby={screenMode ? 'capture-source-note' : undefined}
                         onChange={(event) => actions.selectSource(event.target.value)}
                       >
                         <option value="">
                           {sourcesBusy
-                            ? 'Searching for game window…'
+                            ? screenMode
+                              ? 'Searching for monitors…'
+                              : 'Searching for game window…'
                             : sourceStatus === 'empty'
-                              ? 'No windows found'
-                              : 'Select a window'}
+                              ? screenMode
+                                ? 'No monitors found'
+                                : 'No windows found'
+                              : screenMode
+                                ? 'Select a monitor'
+                                : 'Select a window'}
                         </option>
                         {sources.map((source) => (
                           <option key={source.id} value={source.id}>
@@ -1820,14 +1889,16 @@ export default function App({ controller }) {
                       </select>
                       <ChevronDown size={14} />
                     </div>
-                    <p className="field-help">
-                      {!integratedGame
-                        ? sourceStatus === 'empty'
-                          ? 'Open your game in windowed or borderless mode and click Refresh.'
-                          : 'Choose a game window and click Start capture. Mark plays with Save highlight or Ctrl+Shift+F8.'
-                        : sourceStatus === 'empty'
-                          ? `${state.gameInstallation?.found ? 'Executable found. ' : ''}Open the game in borderless windowed mode and click Refresh. This list shows open windows; minimized windows may not appear.`
-                          : 'Only the selected window appears in your video.'}
+                    <p className="field-help" id="capture-source-note">
+                      {screenMode
+                        ? 'Screen capture records everything visible on the selected monitor, including other apps and notifications.'
+                        : !integratedGame
+                          ? sourceStatus === 'empty'
+                            ? 'Open your game in windowed or borderless mode and click Refresh.'
+                            : 'Choose a game window and click Start capture. Mark plays with Save highlight or Ctrl+Shift+F8.'
+                          : sourceStatus === 'empty'
+                            ? `${state.gameInstallation?.found ? 'Executable found. ' : ''}Open the game in borderless windowed mode and click Refresh. This list shows open windows; minimized windows may not appear.`
+                            : 'Only the selected window appears in your video.'}
                     </p>
                     {connectedWithoutWindow && (
                       <div className="message error-message" role="status">

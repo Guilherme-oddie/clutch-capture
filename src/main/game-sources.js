@@ -19,12 +19,19 @@ function allGames(sources) {
   });
 }
 
-function manualWindows(sources, excludedIds) {
+function isWindowSourceId(id) {
+  return typeof id === 'string' && /^window:[^:\s]+:[^:\s]+$/.test(id);
+}
+
+export function isScreenSourceId(id) {
+  return typeof id === 'string' && /^screen:-?\d+:0$/.test(id);
+}
+
+function manualSources(sources, isSourceId, excludedIds = []) {
   const seen = new Set(excludedIds);
   return sources.filter((source) => {
     if (
-      typeof source?.id !== 'string' ||
-      !/^window:[^:\s]+:[^:\s]+$/.test(source.id) ||
+      !isSourceId(source?.id) ||
       typeof source.name !== 'string' ||
       !source.name.trim() ||
       seen.has(source.id)
@@ -35,9 +42,9 @@ function manualWindows(sources, excludedIds) {
   });
 }
 
-function enumerate(desktopCapturer) {
+function enumerate(desktopCapturer, sourceType = 'window') {
   return desktopCapturer.getSources({
-    types: ['window'],
+    types: [sourceType],
     thumbnailSize: { width: 0, height: 0 },
     fetchWindowIcons: false,
   });
@@ -45,23 +52,27 @@ function enumerate(desktopCapturer) {
 
 /** Share concurrent dashboard/automation requests, without retaining stale presence snapshots. */
 export function createGameSourceCatalog(desktopCapturer, { getExcludedWindowIds = () => [] } = {}) {
-  let pending = null;
-  const read = () => {
-    if (!pending) {
-      pending = Promise.resolve()
-        .then(() => enumerate(desktopCapturer))
-        .finally(() => {
-          pending = null;
-        });
+  const pending = new Map();
+  const read = (sourceType = 'window') => {
+    if (!pending.has(sourceType)) {
+      const request = Promise.resolve()
+        .then(() => enumerate(desktopCapturer, sourceType))
+        .finally(() => pending.delete(sourceType));
+      pending.set(sourceType, request);
     }
-    return pending;
+    return pending.get(sourceType);
   };
   return {
-    async forGame(game) {
+    async forGame(game, sourceType = 'window') {
       if (game !== 'other' && !isIntegratedGame(game)) throw new RangeError('Invalid game.');
-      const sources = await read();
+      if (sourceType !== 'window' && sourceType !== 'screen')
+        throw new RangeError('Invalid capture source type.');
+      if (sourceType === 'screen' && game !== 'other')
+        throw new RangeError('Monitor capture is available only for Other games.');
+      const sources = await read(sourceType);
+      if (sourceType === 'screen') return manualSources(sources, isScreenSourceId);
       return game === 'other'
-        ? manualWindows(sources, getExcludedWindowIds())
+        ? manualSources(sources, isWindowSourceId, getExcludedWindowIds())
         : forGame(sources, game);
     },
     async all() {
