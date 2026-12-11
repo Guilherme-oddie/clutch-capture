@@ -1,0 +1,2 @@
+edb7fcf8b66f37fcdc058506d2966a7e7b30ebbff1e563adbd1577199b3549a3  ClutchCapture-Setup-1.5.0-x64.exe
+ece4af8d713ba9dd211dcc7a240980de804328450fcf29b063d9861f97354437  ClutchCapture-1.5.0-win-x64.zip
